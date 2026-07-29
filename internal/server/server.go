@@ -2,38 +2,39 @@ package server
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
-	"os"
-	"strconv"
-	"time"
 
-	_ "github.com/joho/godotenv/autoload"
-
-	"security-hub/internal/database"
+	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
 )
 
 type Server struct {
-	port int
-
-	db database.Service
+	Echo *echo.Echo
 }
 
-func NewServer() *http.Server {
-	port, _ := strconv.Atoi(os.Getenv("PORT"))
-	NewServer := &Server{
-		port: port,
+func NewServer() (*Server, error) {
+	echoInstance := echo.New()
+	echoInstance.HideBanner = true
 
-		db: database.New(),
+	echoInstance.Use(middleware.RequestLogger())
+	echoInstance.Use(middleware.Recover())
+	echoInstance.Use(middleware.CORSWithConfig(middleware.CORSConfig{
+		AllowOrigins: []string{"*"},
+		AllowMethods: []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodOptions},
+	}))
+
+	server := &Server{
+		Echo: echoInstance,
 	}
 
-	// Declare Server config
-	server := &http.Server{
-		Addr:         fmt.Sprintf(":%d", NewServer.port),
-		Handler:      NewServer.RegisterRoutes(),
-		IdleTimeout:  time.Minute,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second,
-	}
+	RegisterRoutes(echoInstance, server)
 
-	return server
+	return server, nil
+}
+
+func (server *Server) Start() error {
+	address := fmt.Sprintf("%s:%d", "0.0.0.0", 5000)
+	slog.Info("Starting server", "address", address)
+	return server.Echo.Start(address)
 }

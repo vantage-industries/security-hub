@@ -4,27 +4,14 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v4"
-	"github.com/labstack/echo/v4/middleware"
 )
 
-func (s *Server) RegisterRoutes() http.Handler {
-	e := echo.New()
-	e.Use(middleware.Logger())
-	e.Use(middleware.Recover())
+func RegisterRoutes(echoInstance *echo.Echo, server *Server) {
+	api := echoInstance.Group("/api")
 
-	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-		AllowOrigins:     []string{"https://*", "http://*"},
-		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
-		AllowHeaders:     []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},
-		AllowCredentials: true,
-		MaxAge:           300,
-	}))
-
-	e.GET("/", s.HelloWorldHandler)
-
-	e.GET("/health", s.healthHandler)
-
-	return e
+	// Config
+	api.GET("/get-config", server.HandleGetConfig)
+	api.GET("/get-preset", server.HandleGetPreset)
 }
 
 func (s *Server) HelloWorldHandler(c echo.Context) error {
