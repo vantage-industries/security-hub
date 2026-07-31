@@ -1,0 +1,47 @@
+# SecurityHub API configuration.
+# Every key is overridable by environment variable, upper-cased and underscore-separated,
+# prefixed SECURITYHUB_ — e.g. SECURITYHUB_SERVER_PORT, SECURITYHUB_AUTH_SESSION_IDLE_MINUTES.
+
+# development | production. Guards `make seed-dev`, which refuses to run outside development.
+environment: development
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  read_timeout_seconds: 15
+  write_timeout_seconds: 30
+  shutdown_timeout_seconds: 10
+  body_limit: 1M
+
+database:
+  path: securityhub.db
+
+cors:
+  # Exact origins only. A wildcard is invalid with credentials and must never be used.
+  allowed_origins:
+    - http://localhost:5173
+    - http://localhost:3000
+
+auth:
+  session_idle_minutes: 30
+  session_absolute_hours: 12
+  # Constant floor for login responses, so account existence cannot be timed.
+  login_timing_floor_ms: 750
+  # Per-account lockout.
+  lockout_threshold: 10
+  lockout_minutes: 15
+  backoff_after_failures: 3
+  password_min_length: 12
+  password_max_length: 256
+  rate_limit:
+    login_per_minute: 10
+    login_per_hour: 60
+
+audit:
+  retention_days: 365
+
+secrets:
+  # Root secret for the mock SecretProvider. Every device-local key (TOTP encryption, CSRF
+  # signing) is derived from this via HKDF with a per-purpose info string.
+  # TODO(system): derive from hardware-bound storage (CPU serial or TPM) instead of config.
+  device_key: "CHANGE-ME-development-only-device-key"

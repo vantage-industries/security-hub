@@ -1,0 +1,149 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+// valid returns a Config that passes Validate, so each test can perturb exactly one field.
+func valid() *Config {
+	return &Config{
+		Environment: EnvProduction,
+		Server:      ServerConfig{Host: "0.0.0.0", Port: 8080},
+		Database:    DBConfig{Path: "securityhub.db"},
+		CORS:        CORSConfig{AllowedOrigins: []string{"http://localhost:5173"}},
+		Auth: AuthConfig{
+			SessionIdleMinutes:   30,
+			SessionAbsoluteHours: 12,
+			LockoutThreshold:     10,
+			PasswordMinLength:    12,
+			PasswordMaxLength:    256,
+		},
+		Audit:   AuditConfig{RetentionDays: 365},
+		Secrets: SecretsConfig{DeviceKey: "a-real-unique-key"},
+	}
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Config)
+		wantErr string // substring; empty means the config must validate
+	}{
+		{name: "baseline"},
+		{
+			name:    "wildcard CORS origin is rejected",
+			mutate:  func(c *Config) { c.CORS.AllowedOrigins = []string{"*"} },
+			wantErr: "wildcard",
+		},
+		{
+			name:    "origin with a path is rejected",
+			mutate:  func(c *Config) { c.CORS.AllowedOrigins = []string{"http://localhost:5173/app"} },
+			wantErr: "bare scheme://host",
+		},
+		{
+			name:    "placeholder device key is rejected in production",
+			mutate:  func(c *Config) { c.Secrets.DeviceKey = placeholderDeviceKey },
+			wantErr: "secrets.device_key",
+		},
+		{
+			name:    "empty device key is rejected in production",
+			mutate:  func(c *Config) { c.Secrets.DeviceKey = "" },
+			wantErr: "secrets.device_key",
+		},
+		{
+			name: "placeholder device key is tolerated in development",
+			mutate: func(c *Config) {
+				c.Environment = EnvDevelopment
+				c.Secrets.DeviceKey = placeholderDeviceKey
+			},
+		},
+		{
+			name:    "password minimum below the CLAUDE.md 6.2 floor is rejected",
+			mutate:  func(c *Config) { c.Auth.PasswordMinLength = 8 },
+			wantErr: "password_min_length",
+		},
+		{
+			name:    "password maximum above 256 is rejected",
+			mutate:  func(c *Config) { c.Auth.PasswordMaxLength = 4096 },
+			wantErr: "password_max_length",
+		},
+		{
+			name:    "idle timeout exceeding the absolute timeout is rejected",
+			mutate:  func(c *Config) { c.Auth.SessionIdleMinutes = 60 * 24 },
+			wantErr: "must not exceed",
+		},
+		{
+			name:    "unknown environment is rejected",
+			mutate:  func(c *Config) { c.Environment = "staging" },
+			wantErr: "environment must be",
+		},
+		{
+			name:    "out-of-range port is rejected",
+			mutate:  func(c *Config) { c.Server.Port = 70000 },
+			wantErr: "server.port",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := valid()
+			if tc.mutate != nil {
+				tc.mutate(cfg)
+			}
+			err := cfg.Validate()
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("expected config to validate, got: %v", err)
+			case tc.wantErr != "" && err == nil:
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			case tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr):
+				t.Fatalf("expected error containing %q, got: %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+// The pragmas are load-bearing: without foreign_keys(1) every ON DELETE CASCADE in the models
+// silently does nothing (CLAUDE.md 3.2).
+func TestDSNCarriesRequiredPragmas(t *testing.T) {
+	dsn := DBConfig{Path: "securityhub.db"}.DSN()
+	for _, want := range []string{
+		"file:securityhub.db",
+		"_pragma=foreign_keys(1)",
+		"_pragma=journal_mode(WAL)",
+		"_pragma=busy_timeout(5000)",
+		"_pragma=synchronous(NORMAL)",
+	} {
+		if !strings.Contains(dsn, want) {
+			t.Errorf("DSN missing %q\ngot: %s", want, dsn)
+		}
+	}
+}
+
+func TestLoadAppliesDefaultsWithoutAConfigFile(t *testing.T) {
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Environment != EnvDevelopment {
+		t.Errorf("environment = %q, want %q", cfg.Environment, EnvDevelopment)
+	}
+	if cfg.Auth.SessionIdleMinutes != 30 || cfg.Auth.SessionAbsoluteHours != 12 {
+		t.Errorf("session timeouts = %dm/%dh, want 30m/12h",
+			cfg.Auth.SessionIdleMinutes, cfg.Auth.SessionAbsoluteHours)
+	}
+	if cfg.Audit.RetentionDays != 365 {
+		t.Errorf("audit retention = %d, want 365", cfg.Audit.RetentionDays)
+	}
+}
+
+func TestLoadReadsConfigYAMLFromRepoRoot(t *testing.T) {
+	cfg, err := Load("../..")
+	if err != nil {
+		t.Fatalf("the committed config.yaml must load and validate: %v", err)
+	}
+	if len(cfg.CORS.AllowedOrigins) == 0 {
+		t.Error("config.yaml declares no CORS origins")
+	}
+}

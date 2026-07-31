@@ -28,6 +28,15 @@ tmp/
 # Project build
 main
 *templ.go
+bin/
+
+# SQLite database and its WAL sidecars
+securityhub.db
+securityhub.db-wal
+securityhub.db-shm
+
+# Local config override — config.yaml itself is committed
+config.local.yaml
 
 # OS X generated file
 .DS_Store
