@@ -15,8 +15,6 @@ import (
 	"security-hub/internal/system"
 )
 
-// SystemService reports appliance health and performs the two whole-appliance operations
-// (DECISIONS.md A24).
 type SystemService struct {
 	deps    Deps
 	dbPath  string
@@ -24,18 +22,10 @@ type SystemService struct {
 	started time.Time
 }
 
-// started is captured at construction rather than read from the OS, so uptime reports how long
-// this process has been serving — which is what a caller checking whether the API restarted wants
-// to know, not how long the box has been powered on.
 func NewSystemService(deps Deps, dbPath, version string) *SystemService {
 	return &SystemService{deps: deps, dbPath: dbPath, version: version, started: nowUTC()}
 }
 
-// Status aggregates the mock system layer and the database into GET /system/status
-// (DECISIONS.md A37).
-//
-// A degraded subsystem is reported, not returned as an error: a status endpoint that fails when
-// something is wrong is useless precisely when it is needed. Each service's health is a field.
 type Status struct {
 	Version       string
 	UptimeSeconds int64
@@ -115,16 +105,6 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
-// FactoryReset wipes the appliance back to first-run state.
-//
-// The audit entry is written *before* the reset is performed, and deliberately so: the reset
-// destroys the audit log along with everything else, so an entry written afterwards would either
-// vanish or become the genesis record of a fresh chain with no explanation of what happened. The
-// surviving trail is on the operator's side — the response and the system console — but the entry
-// still has to exist in the pre-reset chain for the record to be complete up to the moment of
-// destruction.
-//
-// Per CLAUDE.md 14 the mock never invokes a real system command.
 func (s *SystemService) FactoryReset(ctx context.Context, actor auth.Actor) error {
 	if err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		_, err := s.deps.Audit.Append(txCtx, tx, auth.Entry{
@@ -142,8 +122,6 @@ func (s *SystemService) FactoryReset(ctx context.Context, actor auth.Actor) erro
 	return nil
 }
 
-// Reboot restarts the appliance. The audit entry is committed first for the same reason as
-// FactoryReset: once the process is gone there is nothing left to write with.
 func (s *SystemService) Reboot(ctx context.Context, actor auth.Actor) error {
 	if err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		_, err := s.deps.Audit.Append(txCtx, tx, auth.Entry{
@@ -161,7 +139,6 @@ func (s *SystemService) Reboot(ctx context.Context, actor auth.Actor) error {
 	return nil
 }
 
-// LookupOUI backs GET /oui/lookup (CLAUDE.md 13.12).
 func (s *SystemService) LookupOUI(ctx context.Context, mac string) (vendor string, randomized bool, err error) {
 	return s.deps.OUI.Lookup(ctx, mac)
 }

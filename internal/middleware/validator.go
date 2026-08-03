@@ -14,12 +14,6 @@ import (
 	"security-hub/internal/models"
 )
 
-// Validator wires go-playground/validator into Echo (CLAUDE.md 3).
-//
-// Validation failures come back through the CLAUDE.md 10 envelope with a per-field breakdown,
-// rather than validator's default message, which quotes the offending value. Echoing a rejected
-// value back is how a password or a token ends up in a response body and then in a log
-// (CLAUDE.md 13.14).
 type Validator struct {
 	validate *validator.Validate
 }
@@ -28,17 +22,12 @@ var usernameRe = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
 
 func NewValidator() (*Validator, error) {
 	v := validator.New(validator.WithRequiredStructEnabled())
-
-	// username: CLAUDE.md 6.1's rule, enforced identically here and in the service layer. The
-	// service check is the authority; this one exists to produce a useful field error.
 	if err := v.RegisterValidation("username", func(fl validator.FieldLevel) bool {
 		return usernameRe.MatchString(strings.ToLower(fl.Field().String()))
 	}); err != nil {
 		return nil, err
 	}
 
-	// macaddr accepts any spelling models.NormalizeMAC accepts, so the API contract matches what
-	// the storage layer will actually take.
 	if err := v.RegisterValidation("macaddr", func(fl validator.FieldLevel) bool {
 		_, err := models.NormalizeMAC(fl.Field().String())
 		return err == nil
@@ -56,7 +45,6 @@ func NewValidator() (*Validator, error) {
 	return &Validator{validate: v}, nil
 }
 
-// Validate implements echo.Validator.
 func (v *Validator) Validate(i any) error {
 	if err := v.validate.Struct(i); err != nil {
 		var invalid *validator.InvalidValidationError
@@ -78,16 +66,11 @@ func (v *Validator) Validate(i any) error {
 	return nil
 }
 
-// fieldName prefers the json tag so the error names the field as the client sent it, not as Go
-// spells it.
 func fieldName(fe validator.FieldError) string {
 	name := fe.Field()
 	return strings.ToLower(name[:1]) + name[1:]
 }
 
-// describe renders a constraint as a sentence. The failing *value* is deliberately never included:
-// these messages are returned to the client and logged, and a validation error on a password field
-// would otherwise carry the password.
 func describe(fe validator.FieldError) string {
 	switch fe.Tag() {
 	case "required":
@@ -117,10 +100,6 @@ func describe(fe validator.FieldError) string {
 	}
 }
 
-// Bind parses and validates a request body in one step.
-//
-// Echo's bind error is replaced rather than wrapped: it can quote the raw body, which on the login
-// or bootstrap endpoint means quoting a password back to the caller.
 func Bind(c echo.Context, target any) error {
 	if err := c.Bind(target); err != nil {
 		return apierr.BadRequest(apierr.CodeInvalidRequest,

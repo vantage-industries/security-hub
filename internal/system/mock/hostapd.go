@@ -14,9 +14,8 @@ import (
 )
 
 // HostapdManager is the mock system.HostapdManager. Nothing here touches hostapd_cli or
-// wpa_psk_file (CLAUDE.md 14); GeneratePSK is the one method that must still be real, since the
-// secret it returns is handed to the caller exactly once and never persisted (DECISIONS.md A10,
-// A10b).
+// wpa_psk_file; GeneratePSK is the one method that must still be real, since the
+// secret it returns is handed to the caller exactly once and never persisted.
 type HostapdManager struct{}
 
 // NewHostapdManager builds a HostapdManager. It takes nothing because the mock has no state to
@@ -31,7 +30,7 @@ const pskEntropyBytes = 32
 
 // GeneratePSK returns a real high-entropy secret and an identifier for it. The signature carries
 // pskID because DevicePSK.PSKID and Device.PSKID need something to store — the raw secret itself
-// is never persisted (DECISIONS.md A10b).
+// is never persisted.
 func (m *HostapdManager) GeneratePSK(ctx context.Context, deviceID string) (psk string, pskID string, err error) {
 	// TODO(system): write a wpa_psk_file entry (pskID -> psk, dynamic_vlan target) and reload
 	// hostapd, instead of only minting the value and handing it back.

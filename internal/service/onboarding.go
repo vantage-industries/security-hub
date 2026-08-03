@@ -13,12 +13,6 @@ import (
 	"security-hub/internal/repository"
 )
 
-// OnboardingService implements the quarantine-first admission flow.
-//
-// It owns no state transition of its own. Approval is a reclassification with ClassifiedBy=user
-// and an onboarding.approve audit action; rejection is the one genuinely distinct operation,
-// because a rejected device is not moved anywhere — it stays in quarantine with its PSK revoked.
-// CLAUDE.md 8 is explicit that the move itself must not be reimplemented per caller.
 type OnboardingService struct {
 	deps           Deps
 	classification *ClassificationService
@@ -28,21 +22,12 @@ func NewOnboardingService(deps Deps, classification *ClassificationService) *Onb
 	return &OnboardingService{deps: deps, classification: classification}
 }
 
-// ErrNotPendingOnboarding is returned when a device is not awaiting a decision — already approved,
-// already rejected, or never in quarantine to begin with.
 var ErrNotPendingOnboarding = errors.New("device is not pending onboarding")
 
-// ListPending backs GET /onboarding/pending.
-//
-// Onboarding has no model of its own; it is a projection over Device, and :id is a Device UUID
-// (DECISIONS.md A22). "Pending" is quarantine + never classified, which is what separates a device
-// awaiting a human decision from one the IDS pulled back into quarantine — the IDS path sets
-// ClassifiedAt, so it drops out of this list and shows up under GET /quarantine instead.
 func (s *OnboardingService) ListPending(ctx context.Context, limit, offset int) ([]models.Device, int64, error) {
 	return repository.ListPendingOnboarding(s.deps.DB.WithContext(ctx), limit, offset)
 }
 
-// ApproveRequest admits a device into a target segment.
 type ApproveRequest struct {
 	DeviceID     string
 	TargetVLANID uint
@@ -50,7 +35,6 @@ type ApproveRequest struct {
 	Actor        auth.Actor
 }
 
-// Approve admits a pending device, delegating the whole move to the classification service.
 func (s *OnboardingService) Approve(ctx context.Context, req ApproveRequest) (ClassifyResult, error) {
 	if err := s.assertPending(ctx, req.DeviceID); err != nil {
 		return ClassifyResult{}, err
@@ -73,12 +57,6 @@ func (s *OnboardingService) Approve(ctx context.Context, req ApproveRequest) (Cl
 	})
 }
 
-// Reject refuses a device admission.
-//
-// The device is deliberately not moved: it is already in quarantine, and quarantine is where a
-// refused device belongs. What changes is that its PSK is revoked, so it cannot reassociate and
-// keep reappearing in the pending queue, and OnboardingState records the decision — without that
-// field the device would surface as pending again on its next DHCP lease (DECISIONS.md A22).
 func (s *OnboardingService) Reject(ctx context.Context, deviceID string, actor auth.Actor) error {
 	if err := s.assertPending(ctx, deviceID); err != nil {
 		return err
@@ -117,8 +95,6 @@ func (s *OnboardingService) Reject(ctx context.Context, deviceID string, actor a
 	})
 }
 
-// assertPending refuses a decision on a device that is not awaiting one, so a replayed or
-// mistargeted request cannot re-open a settled case.
 func (s *OnboardingService) assertPending(ctx context.Context, deviceID string) error {
 	device, err := repository.GetDevice(s.deps.DB.WithContext(ctx), deviceID)
 	if err != nil {
@@ -133,10 +109,6 @@ func (s *OnboardingService) assertPending(ctx context.Context, deviceID string) 
 	return nil
 }
 
-// revokePSK retires a device's PSK, on the access point and in the database.
-//
-// Device.PSKID becomes NULL rather than "": the column is unique, and a not-null empty string
-// would collide the moment a second device were revoked (DECISIONS.md A10).
 func (s *OnboardingService) revokePSK(ctx context.Context, tx *gorm.DB, device models.Device, reason string) error {
 	if device.PSKID == nil {
 		return nil
@@ -156,8 +128,6 @@ func (s *OnboardingService) revokePSK(ctx context.Context, tx *gorm.DB, device m
 	return nil
 }
 
-// translateNotFound maps a repository miss onto the caller's domain error, leaving anything else
-// wrapped for the log.
 func translateNotFound(err error, domain error) error {
 	if errors.Is(err, repository.ErrNotFound) {
 		return domain

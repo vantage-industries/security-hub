@@ -86,11 +86,6 @@ func (s Severity) Valid() bool {
 	return false
 }
 
-// RuleScope selects which foreign key a FirewallRule must populate. The invariant
-// (scope=vlan implies VLANID != nil, scope=device implies DeviceID != nil) is enforced in the
-// service layer for now; SQLite's limited ALTER TABLE support makes it awkward as a CHECK
-// constraint today.
-//
 // TODO(migrations): promote the invariant to a CHECK constraint once versioned migrations land.
 type RuleScope string
 
@@ -107,7 +102,6 @@ func (s RuleScope) Valid() bool {
 	return false
 }
 
-// Direction is a firewall rule's traffic direction.
 type Direction string
 
 const (

@@ -32,7 +32,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-// TestActiveFirewallRulesScope pins DECISIONS.md A20: the ipset the database describes still
+// TestActiveFirewallRulesScope pins a recorded defect: the ipset the database describes still
 // carries an expired rule in the kernel's absence, but the database itself never deletes the row —
 // "the kernel enforces expiry". Every read path must apply the ActiveFirewallRules scope rather
 // than reimplement the expiry condition, so this pins the scope's own behaviour directly.
@@ -94,7 +94,7 @@ func TestActiveFirewallRulesScope(t *testing.T) {
 	}
 }
 
-// TestRevokeAllForUserSparesExcepted pins CLAUDE.md 6.2/13.8: changing a password revokes every
+// TestRevokeAllForUserSparesExcepted pins the rule: changing a password revokes every
 // other session belonging to that user, but the session that authenticated the change itself must
 // survive, or the caller is logged out by their own password change.
 func TestRevokeAllForUserSparesExcepted(t *testing.T) {
@@ -139,7 +139,7 @@ func TestRevokeAllForUserSparesExcepted(t *testing.T) {
 	}
 }
 
-// TestDeviceSoftDeleteFreesMACForReOnboarding pins DECISIONS.md A8/A9: DeviceMAC.MAC carries a
+// TestDeviceSoftDeleteFreesMACForReOnboarding pins a recorded defect: DeviceMAC.MAC carries a
 // unique index that survives a soft delete, so re-onboarding the same physical hardware (which
 // presents the same MAC again) must not collide with a tombstoned row. SoftDelete hard-deletes
 // DeviceMAC rows specifically to keep that path open.
@@ -200,7 +200,7 @@ func TestDeviceSoftDeleteFreesMACForReOnboarding(t *testing.T) {
 		t.Fatalf("re-onboarding the same MAC failed, the unique index still blocks it: %v", err)
 	}
 
-	// Bonus assertions: the rest of SoftDelete's side effects (CLAUDE.md 8, DECISIONS.md A8).
+	// Bonus assertions: the rest of SoftDelete's side effects.
 	var reloadedLease models.IPLease
 	if err := db.First(&reloadedLease, lease.ID).Error; err != nil {
 		t.Fatalf("reload lease: %v", err)
@@ -226,7 +226,7 @@ func TestDeviceSoftDeleteFreesMACForReOnboarding(t *testing.T) {
 	}
 }
 
-// TestCountActiveOwnersIgnoresDisabledAndDeleted pins DECISIONS.md A27's last-owner guard: only a
+// TestCountActiveOwnersIgnoresDisabledAndDeleted pins the last-owner guard: only a
 // role=owner, status=active, not-soft-deleted row should count, or the guard could be defeated by
 // disabling or deleting every owner but one already-disabled account.
 func TestCountActiveOwnersIgnoresDisabledAndDeleted(t *testing.T) {

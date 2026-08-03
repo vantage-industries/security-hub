@@ -29,8 +29,6 @@ func NormalizeMAC(s string) (string, error) {
 	return b.String(), nil
 }
 
-// FormatMAC renders a normalised MAC as aa:bb:cc:dd:ee:ff for display. Input must already be
-// normalised; anything else is returned unchanged rather than silently mangled.
 func FormatMAC(mac string) string {
 	if len(mac) != 12 {
 		return mac

@@ -1,0 +1,4307 @@
+basePath: /api/v1
+definitions:
+  Alert:
+    properties:
+      acknowledged:
+        type: boolean
+      acknowledged_at:
+        type: string
+      acknowledged_by:
+        type: string
+      auto_quarantined:
+        type: boolean
+      category:
+        type: string
+      device_id:
+        type: string
+      device_name:
+        type: string
+      dst_ip:
+        type: string
+      dst_port:
+        type: integer
+      event_type:
+        type: string
+      id:
+        type: integer
+      is_false_positive:
+        type: boolean
+      protocol:
+        type: string
+      raw_payload:
+        type: string
+      severity:
+        type: string
+      signature:
+        type: string
+      signature_id:
+        type: integer
+      src_ip:
+        type: string
+      timestamp:
+        type: string
+    type: object
+  ApplyFirewallResponse:
+    properties:
+      generation:
+        type: integer
+    type: object
+  ApproveOnboardingRequest:
+    properties:
+      display_name:
+        maxLength: 128
+        type: string
+      vlan_id:
+        maximum: 4094
+        minimum: 1
+        type: integer
+    required:
+    - vlan_id
+    type: object
+  AuditEntry:
+    properties:
+      action:
+        type: string
+      actor_role:
+        type: string
+      actor_user_id:
+        type: string
+      actor_username:
+        type: string
+      details:
+        type: string
+      hash:
+        type: string
+      id:
+        type: integer
+      ip_address:
+        type: string
+      prev_hash:
+        type: string
+      resource_id:
+        type: string
+      resource_type:
+        type: string
+      result:
+        type: string
+      session_id:
+        type: string
+      timestamp:
+        type: string
+    type: object
+  BootstrapRequest:
+    properties:
+      full_name:
+        maxLength: 128
+        type: string
+      password:
+        maxLength: 256
+        minLength: 12
+        type: string
+      setup_token:
+        maxLength: 128
+        type: string
+      username:
+        type: string
+    required:
+    - password
+    - setup_token
+    - username
+    type: object
+  ChangePasswordRequest:
+    properties:
+      current_password:
+        maxLength: 256
+        type: string
+      new_password:
+        maxLength: 256
+        minLength: 12
+        type: string
+    required:
+    - current_password
+    - new_password
+    type: object
+  ClassifyDeviceRequest:
+    properties:
+      classification:
+        description: |-
+          Classification is optional: it is derived from the VLAN when omitted, and must agree with it
+          when supplied.
+        enum:
+        - quarantine
+        - trusted
+        - guest
+        - cloud_native
+        - cam
+        - iot
+        - services
+        type: string
+      vlan_id:
+        maximum: 4094
+        minimum: 1
+        type: integer
+    required:
+    - vlan_id
+    type: object
+  ClassifyResponse:
+    properties:
+      device:
+        $ref: '#/definitions/Device'
+      firewall_generation:
+        type: integer
+      new_lease_ip:
+        type: string
+      previous_vlan_id:
+        type: integer
+      rules_applied:
+        type: integer
+    type: object
+  Counts:
+    properties:
+      active_devices:
+        type: integer
+      devices:
+        type: integer
+      firewall_rules:
+        type: integer
+      quarantined:
+        type: integer
+      unacknowledged_alerts:
+        type: integer
+    type: object
+  CreateFirewallRuleRequest:
+    properties:
+      action:
+        enum:
+        - accept
+        - drop
+        - reject
+        type: string
+      comment:
+        maxLength: 256
+        type: string
+      device_id:
+        maxLength: 64
+        type: string
+      direction:
+        enum:
+        - egress
+        - ingress
+        - inter_vlan
+        type: string
+      dst_domain:
+        maxLength: 253
+        type: string
+      dst_ip:
+        type: string
+      dst_port:
+        maximum: 65535
+        minimum: 1
+        type: integer
+      dst_zone:
+        maxLength: 32
+        type: string
+      priority:
+        maximum: 65535
+        minimum: 0
+        type: integer
+      protocol:
+        enum:
+        - tcp
+        - udp
+        - icmp
+        type: string
+      scope:
+        enum:
+        - vlan
+        - device
+        type: string
+      vlan_id:
+        maximum: 4094
+        minimum: 1
+        type: integer
+    required:
+    - action
+    - direction
+    - scope
+    type: object
+  CreateUserRequest:
+    properties:
+      email:
+        maxLength: 254
+        type: string
+      full_name:
+        maxLength: 128
+        type: string
+      password:
+        maxLength: 256
+        minLength: 12
+        type: string
+      role:
+        enum:
+        - owner
+        - admin
+        - operator
+        - viewer
+        type: string
+      username:
+        type: string
+    required:
+    - password
+    - role
+    - username
+    type: object
+  DNSDomain:
+    properties:
+      device_id:
+        type: string
+      domain:
+        type: string
+      first_seen:
+        type: string
+      id:
+        type: integer
+      is_blocked:
+        type: boolean
+      is_new:
+        type: boolean
+      is_trusted:
+        type: boolean
+      last_seen:
+        type: string
+      query_count:
+        type: integer
+    type: object
+  DatabaseStatus:
+    properties:
+      ok:
+        type: boolean
+      path:
+        type: string
+      size_bytes:
+        type: integer
+    type: object
+  DeviationsResponse:
+    properties:
+      added:
+        items:
+          $ref: '#/definitions/FirewallRule'
+        type: array
+      modified:
+        items:
+          $ref: '#/definitions/ModifiedRule'
+        type: array
+      removed:
+        items:
+          $ref: '#/definitions/RemovedRule'
+        type: array
+      total:
+        type: integer
+    type: object
+  Device:
+    properties:
+      classification:
+        type: string
+      classified_at:
+        type: string
+      classified_by:
+        type: string
+      display_name:
+        type: string
+      first_seen:
+        type: string
+      has_psk:
+        description: |-
+          HasPSK reports whether the device currently holds a credential, without disclosing its
+          identifier. The PSK secret is never exposed here; even the identifier is need-to-know.
+        type: boolean
+      id:
+        type: string
+      is_active:
+        type: boolean
+      last_seen:
+        type: string
+      macs:
+        items:
+          $ref: '#/definitions/DeviceMAC'
+        type: array
+      model_name:
+        type: string
+      notes:
+        type: string
+      onboarding_state:
+        type: string
+      vendor_name:
+        type: string
+      vlan_id:
+        type: integer
+      vlan_name:
+        type: string
+    type: object
+  DeviceMAC:
+    properties:
+      first_seen:
+        type: string
+      is_randomized:
+        type: boolean
+      last_seen:
+        type: string
+      mac:
+        type: string
+      oui_vendor:
+        type: string
+    type: object
+  DeviceSession:
+    properties:
+      connected_at:
+        type: string
+      disconnect_code:
+        type: integer
+      disconnected_at:
+        type: string
+      id:
+        type: integer
+      mac:
+        type: string
+      vlan_id:
+        type: integer
+    type: object
+  ErrorResponse:
+    properties:
+      error:
+        $ref: '#/definitions/Payload'
+    type: object
+  Fingerprint:
+    properties:
+      confidence:
+        type: number
+      id:
+        type: integer
+      observed_at:
+        type: string
+      source:
+        type: string
+      value:
+        type: string
+    type: object
+  FirewallRule:
+    properties:
+      action:
+        type: string
+      comment:
+        type: string
+      created_at:
+        type: string
+      device_id:
+        type: string
+      direction:
+        type: string
+      dst_domain:
+        type: string
+      dst_ip:
+        type: string
+      dst_port:
+        type: integer
+      dst_zone:
+        type: string
+      enabled:
+        type: boolean
+      expires_at:
+        type: string
+      id:
+        type: integer
+      origin:
+        type: string
+      origin_ref:
+        type: integer
+      priority:
+        type: integer
+      protocol:
+        type: string
+      scope:
+        type: string
+      vlan_id:
+        type: integer
+    type: object
+  FirewallStatus:
+    properties:
+      applied_at:
+        type: string
+      last_generation:
+        type: integer
+    type: object
+  InternetWindowRequest:
+    properties:
+      minutes:
+        description: |-
+          Bounded at 24 hours: a "timed" grant longer than a day is a permanent rule wearing a
+          disguise, and should be authored as one so it shows up in the deviation report.
+        maximum: 1440
+        minimum: 1
+        type: integer
+    required:
+    - minutes
+    type: object
+  Lease:
+    properties:
+      id:
+        type: integer
+      ip_address:
+        type: string
+      is_current:
+        type: boolean
+      is_static:
+        type: boolean
+      lease_end:
+        type: string
+      lease_start:
+        type: string
+      mac:
+        type: string
+      vlan_id:
+        type: integer
+    type: object
+  ListResponse-FirewallRule:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/FirewallRule'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-PolicyRule:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/PolicyRule'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-User:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/User'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_Alert:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/Alert'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_AuditEntry:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/AuditEntry'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_DNSDomain:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/DNSDomain'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_Device:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/Device'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_DeviceSession:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/DeviceSession'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_Fingerprint:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/Fingerprint'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_Lease:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/Lease'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_PolicyProfile:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/PolicyProfile'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_Session:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/Session'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_VLAN:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/VLAN'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  LoginRequest:
+    properties:
+      password:
+        maxLength: 256
+        type: string
+      totp_code:
+        type: string
+      username:
+        maxLength: 64
+        type: string
+    required:
+    - password
+    - username
+    type: object
+  LoginResponse:
+    properties:
+      csrf_token:
+        type: string
+      mfa_required:
+        type: boolean
+      must_change_password:
+        type: boolean
+      role:
+        type: string
+      user_id:
+        type: string
+      username:
+        type: string
+    type: object
+  MFAConfirmRequest:
+    properties:
+      totp_code:
+        type: string
+    required:
+    - totp_code
+    type: object
+  MFADisableRequest:
+    properties:
+      password:
+        maxLength: 256
+        type: string
+      totp_code:
+        type: string
+    required:
+    - password
+    - totp_code
+    type: object
+  MFASetupResponse:
+    properties:
+      otpauth_uri:
+        type: string
+      secret:
+        type: string
+    type: object
+  MessageResponse:
+    properties:
+      message:
+        type: string
+    type: object
+  ModifiedRule:
+    properties:
+      changed_fields:
+        items:
+          type: string
+        type: array
+      policy_rule:
+        $ref: '#/definitions/PolicyRule'
+      rule:
+        $ref: '#/definitions/FirewallRule'
+    type: object
+  OUILookupResponse:
+    properties:
+      found:
+        type: boolean
+      mac:
+        type: string
+      randomized:
+        type: boolean
+      vendor:
+        type: string
+    type: object
+  PasswordPolicy:
+    properties:
+      common_passwords_count:
+        type: integer
+      max_length:
+        type: integer
+      min_length:
+        type: integer
+      reject_common_passwords:
+        type: boolean
+      require_digit:
+        type: boolean
+      require_mixed_case:
+        type: boolean
+      require_symbol:
+        type: boolean
+    type: object
+  Payload:
+    properties:
+      code:
+        type: string
+      fields:
+        additionalProperties:
+          type: string
+        type: object
+      message:
+        type: string
+    type: object
+  PolicyProfile:
+    properties:
+      description:
+        type: string
+      id:
+        type: integer
+      is_builtin:
+        type: boolean
+      name:
+        type: string
+      rules:
+        items:
+          $ref: '#/definitions/PolicyRule'
+        type: array
+    type: object
+  PolicyRule:
+    properties:
+      action:
+        type: string
+      comment:
+        type: string
+      direction:
+        type: string
+      dst_domain:
+        type: string
+      dst_port:
+        type: integer
+      dst_zone:
+        type: string
+      id:
+        type: integer
+      priority:
+        type: integer
+      protocol:
+        type: string
+    type: object
+  ReauthRequest:
+    properties:
+      confirm:
+        description: Confirm must be the literal resource name, so a misdirected click
+          cannot wipe an appliance.
+        type: string
+      password:
+        maxLength: 256
+        type: string
+      totp_code:
+        type: string
+    required:
+    - confirm
+    - password
+    type: object
+  RecoveryCodesResponse:
+    properties:
+      recovery_codes:
+        items:
+          type: string
+        type: array
+      warning:
+        type: string
+    type: object
+  RecoveryRequest:
+    properties:
+      new_password:
+        maxLength: 256
+        minLength: 12
+        type: string
+      recovery_code:
+        maxLength: 128
+        type: string
+      username:
+        maxLength: 64
+        type: string
+    required:
+    - new_password
+    - recovery_code
+    - username
+    type: object
+  ReleaseQuarantineRequest:
+    properties:
+      target_vlan_id:
+        maximum: 4094
+        minimum: 1
+        type: integer
+    required:
+    - target_vlan_id
+    type: object
+  RemovedRule:
+    properties:
+      policy_rule:
+        $ref: '#/definitions/PolicyRule'
+      vlan_id:
+        type: integer
+    type: object
+  ResetPasswordRequest:
+    properties:
+      new_password:
+        maxLength: 256
+        minLength: 12
+        type: string
+    required:
+    - new_password
+    type: object
+  RoleMatrixResponse:
+    properties:
+      roles:
+        additionalProperties:
+          items:
+            type: string
+          type: array
+        type: object
+    type: object
+  RollbackRequest:
+    properties:
+      generation:
+        minimum: 1
+        type: integer
+    required:
+    - generation
+    type: object
+  RotatePSKResponse:
+    properties:
+      psk:
+        type: string
+      warning:
+        type: string
+    type: object
+  ServiceHealth:
+    properties:
+      enabled:
+        type: boolean
+      name:
+        type: string
+      running:
+        type: boolean
+      since:
+        type: string
+      version:
+        type: string
+    type: object
+  ServicesStatus:
+    properties:
+      active_leases:
+        type: integer
+      connected_stations:
+        type: integer
+      dhcp_ok:
+        type: boolean
+      hostapd_ok:
+        type: boolean
+      suricata:
+        $ref: '#/definitions/ServiceHealth'
+    type: object
+  Session:
+    properties:
+      created_at:
+        type: string
+      expires_at:
+        type: string
+      id:
+        type: string
+      ip_address:
+        type: string
+      is_current:
+        type: boolean
+      last_active_at:
+        type: string
+      revoked_at:
+        type: string
+      user_agent:
+        type: string
+    type: object
+  SessionResponse:
+    properties:
+      csrf_token:
+        type: string
+      email:
+        type: string
+      expires_at:
+        type: string
+      full_name:
+        type: string
+      mfa_enabled:
+        type: boolean
+      must_change_password:
+        type: boolean
+      permissions:
+        items:
+          type: string
+        type: array
+      role:
+        type: string
+      session_id:
+        type: string
+      user_id:
+        type: string
+      username:
+        type: string
+    type: object
+  SetupStatusResponse:
+    properties:
+      setup_required:
+        type: boolean
+    type: object
+  StaticIPRequest:
+    properties:
+      ip_address:
+        type: string
+    required:
+    - ip_address
+    type: object
+  SystemStatus:
+    properties:
+      counts:
+        $ref: '#/definitions/Counts'
+      database:
+        $ref: '#/definitions/DatabaseStatus'
+      firewall:
+        $ref: '#/definitions/FirewallStatus'
+      services:
+        $ref: '#/definitions/ServicesStatus'
+      uptime_seconds:
+        type: integer
+      version:
+        type: string
+    type: object
+  UpdateDeviceRequest:
+    properties:
+      display_name:
+        maxLength: 128
+        type: string
+      notes:
+        maxLength: 2048
+        type: string
+    type: object
+  UpdateFirewallRuleRequest:
+    properties:
+      action:
+        enum:
+        - accept
+        - drop
+        - reject
+        type: string
+      clear_dst_port:
+        description: ClearDstPort and ClearExpiry make "set to null" explicit for
+          the nullable columns.
+        type: boolean
+      clear_expiry:
+        type: boolean
+      comment:
+        maxLength: 256
+        type: string
+      direction:
+        enum:
+        - egress
+        - ingress
+        - inter_vlan
+        type: string
+      dst_domain:
+        maxLength: 253
+        type: string
+      dst_ip:
+        type: string
+      dst_port:
+        maximum: 65535
+        minimum: 1
+        type: integer
+      dst_zone:
+        maxLength: 32
+        type: string
+      enabled:
+        type: boolean
+      priority:
+        maximum: 65535
+        minimum: 0
+        type: integer
+      protocol:
+        enum:
+        - tcp
+        - udp
+        - icmp
+        type: string
+    type: object
+  UpdateUserRequest:
+    properties:
+      email:
+        maxLength: 254
+        type: string
+      full_name:
+        maxLength: 128
+        type: string
+      role:
+        enum:
+        - owner
+        - admin
+        - operator
+        - viewer
+        type: string
+    type: object
+  UpdateVLANRequest:
+    properties:
+      client_isolation:
+        type: boolean
+      detach_profile:
+        description: |-
+          DetachProfile makes "set to null" explicit, since a missing key and an explicit null are
+          indistinguishable once decoded into *uint.
+        type: boolean
+      display_name:
+        maxLength: 64
+        type: string
+      policy_profile_id:
+        type: integer
+    type: object
+  UpdateWiFiRequest:
+    properties:
+      band:
+        enum:
+        - "2_4"
+        - "5"
+        - dual
+        type: string
+      channel:
+        maximum: 196
+        minimum: 0
+        type: integer
+      min_psk_entropy:
+        maximum: 63
+        minimum: 8
+        type: integer
+      pmf_enabled:
+        type: boolean
+      pmf_required:
+        type: boolean
+      security_mode:
+        enum:
+        - wpa2
+        - wpa3
+        - wpa2_wpa3_mixed
+        type: string
+      ssid:
+        maxLength: 32
+        minLength: 1
+        type: string
+    type: object
+  User:
+    properties:
+      created_at:
+        type: string
+      email:
+        type: string
+      full_name:
+        type: string
+      id:
+        type: string
+      is_locked:
+        description: |-
+          IsLocked is derived rather than exposing LockedUntil, which would let a caller time a
+          lockout window precisely.
+        type: boolean
+      last_login_at:
+        type: string
+      mfa_enabled:
+        type: boolean
+      must_change_password:
+        type: boolean
+      role:
+        type: string
+      status:
+        type: string
+      username:
+        type: string
+    type: object
+  VLAN:
+    properties:
+      client_isolation:
+        type: boolean
+      dhcp_pool_end:
+        type: string
+      dhcp_pool_start:
+        type: string
+      display_name:
+        type: string
+      gateway_ip:
+        type: string
+      is_deployed:
+        type: boolean
+      name:
+        type: string
+      policy_profile:
+        type: string
+      policy_profile_id:
+        type: integer
+      subnet_cidr:
+        type: string
+      vid:
+        type: integer
+    type: object
+  VerifyAuditResponse:
+    properties:
+      broken_at_id:
+        type: integer
+      checked:
+        type: integer
+      reason:
+        type: string
+      valid:
+        type: boolean
+    type: object
+  WiFiSettings:
+    properties:
+      band:
+        type: string
+      channel:
+        type: integer
+      min_psk_entropy:
+        type: integer
+      pmf_enabled:
+        type: boolean
+      pmf_required:
+        type: boolean
+      security_mode:
+        type: string
+      ssid:
+        type: string
+      updated_at:
+        type: string
+    type: object
+host: localhost:8080
+info:
+  contact:
+    name: SecurityHub
+  description: |-
+    Central security node for IoT networks: router, access point and IDS/IPS in one appliance.
+    Devices are identified by a per-device PSK rather than a MAC address, land in the
+    quarantine VLAN first, and are then classified into a target segment. The database is the
+    source of truth; the nftables ruleset is a rendered artifact.
+
+    Every route except /healthz, /setup/*, /auth/login, /auth/recovery, /auth/password-policy and
+    /swagger/* requires a session. The permission each route requires is stated in its description.
+
+    On a fresh appliance every route answers 503 setup_required until POST /setup/bootstrap has run
+    with the one-time token printed to the console.
+
+    One route is not listed below: `GET /healthz`, an unauthenticated liveness probe returning
+    `{"status":"ok"}`. It sits outside this document's base path, and swag resolves every route against
+    that base path, so listing it would publish it at the wrong address.
+  license:
+    name: Proprietary
+  title: SecurityHub API
+  version: 0.1.0-mockup
+paths:
+  /alerts:
+    get:
+      description: |-
+        Requires `alert:read`. Newest first. The raw event payload is omitted from list responses — it can
+        be large and nothing renders it here; GET /alerts/{id} carries it.
+
+        An alert with `auto_quarantined: true` is one where the IDS moved the device into quarantine on its
+        own, through the same reclassification service a user's move goes through.
+      parameters:
+      - description: Filter by severity
+        enum:
+        - info
+        - low
+        - medium
+        - high
+        - critical
+        in: query
+        name: severity
+        type: string
+      - description: Filter by device UUID
+        in: query
+        name: device_id
+        type: string
+      - description: Only events at or after this RFC3339 timestamp
+        in: query
+        name: since
+        type: string
+      - description: Filter by whether the alert has been acknowledged
+        in: query
+        name: acknowledged
+        type: boolean
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Alert'
+        "400":
+          description: invalid_severity or invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List detection events
+      tags:
+      - alerts
+  /alerts/{id}:
+    get:
+      description: |-
+        Requires `alert:read`. Unlike the list view, this includes `raw_payload` — the unparsed event as the
+        detection engine emitted it.
+      parameters:
+      - description: Alert ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Alert'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: alert_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get one detection event
+      tags:
+      - alerts
+  /alerts/{id}/acknowledge:
+    post:
+      description: |-
+        Requires `alert:acknowledge`. Records who acknowledged it and when. Acknowledging an already
+        acknowledged alert is a 409 rather than a silent success, so two operators working the same queue can
+        tell that someone got there first.
+      parameters:
+      - description: Alert ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: alert_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: already_acknowledged
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Acknowledge an alert
+      tags:
+      - alerts
+  /alerts/{id}/false-positive:
+    post:
+      description: |-
+        Requires `alert:false_positive`, which sits higher than plain acknowledgement: declaring a detection
+        wrong is a judgement about the ruleset, not just triage of one event.
+      parameters:
+      - description: Alert ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: alert_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Mark an alert as a false positive
+      tags:
+      - alerts
+  /audit:
+    get:
+      description: |-
+        Requires `audit:read`. Every security-relevant action produces a record: authentication, MFA,
+        credentials, authorization denials, user and session administration, network and policy changes,
+        detection triage and whole-appliance operations.
+
+        The log is **append-only** — there is no update or delete endpoint — and hash-chained, so each entry
+        carries the previous entry's hash. `actor_username` is stored alongside the reference so history stays
+        readable after an account is deleted, and an action taken by the system itself has no actor.
+
+        `details` never contains a password, hash, token, TOTP secret, recovery code or PSK: diffs are built
+        from a per-resource allow-list of fields rather than by reflecting over a struct.
+      parameters:
+      - description: Filter by actor user UUID
+        in: query
+        name: actor
+        type: string
+      - description: Filter by action, e.g. device.classify
+        in: query
+        name: action
+        type: string
+      - description: Filter by resource type
+        enum:
+        - device
+        - vlan
+        - firewall_rule
+        - user
+        - session
+        in: query
+        name: resource_type
+        type: string
+      - description: Filter by outcome
+        enum:
+        - success
+        - failure
+        - denied
+        in: query
+        name: result
+        type: string
+      - description: Only entries at or after this RFC3339 timestamp
+        in: query
+        name: from
+        type: string
+      - description: Only entries at or before this RFC3339 timestamp
+        in: query
+        name: to
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_AuditEntry'
+        "400":
+          description: invalid_result or invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Read the audit log
+      tags:
+      - audit
+  /audit/verify:
+    get:
+      description: |-
+        Requires `audit:read`. Walks the chain and reports the first inconsistent entry, so deleting or
+        editing any row is detectable rather than silent.
+
+        A broken chain is a **200 with `valid: false`**, not an error status: reporting integrity is this
+        endpoint's job, and a 500 would conflate "the log has been tampered with", which is a finding, with
+        "verification could not run", which is a fault.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: valid, with broken_at_id when the chain is broken
+          schema:
+            $ref: '#/definitions/VerifyAuditResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Verify the audit log's hash chain
+      tags:
+      - audit
+  /auth/login:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Unauthenticated. On success sets the httpOnly `sh_session` cookie and returns the CSRF token, so the
+        client can issue its first state-changing request without a further round trip.
+
+        When the account has TOTP enrolled and no code was supplied, the response is **200** with
+        `mfa_required: true` and no cookie; the client resubmits all three fields. Every failure — unknown
+        username, wrong password, wrong code, locked or disabled account — returns the same
+        `401 invalid_credentials`, and the response time is padded to a constant floor, so neither the body nor
+        the timing discloses which one it was.
+
+        Rate limited per IP: 10 attempts per minute and 60 per hour.
+      parameters:
+      - description: Credentials, with the TOTP code when enrolled
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/LoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Signed in, or mfa_required when a second factor is pending
+          headers:
+            Set-Cookie:
+              description: sh_session=<token>; HttpOnly; SameSite=Lax
+              type: string
+          schema:
+            $ref: '#/definitions/LoginResponse'
+        "401":
+          description: invalid_credentials
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: rate_limited
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Authenticate and open a session
+      tags:
+      - auth
+  /auth/logout:
+    post:
+      description: |-
+        Requires a session; no permission. The session row is marked revoked, never reused, and the cookie is
+        cleared in the same response.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Revoke the current session
+      tags:
+      - auth
+  /auth/logout-all:
+    post:
+      description: Requires a session; no permission. Signs the user out everywhere,
+        including the calling client.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Revoke every session this user holds
+      tags:
+      - auth
+  /auth/mfa/confirm:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires a session; no permission. Verifies a live code, activates MFA, rotates the session token, and
+        returns 10 single-use recovery codes.
+
+        The codes are **shown exactly once**: only their Argon2id hashes are stored, so they cannot be
+        re-displayed. They are the offline recovery path — this appliance has no email-based reset and may have
+        no internet at all.
+      parameters:
+      - description: A live TOTP code
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/MFAConfirmRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Recovery codes, shown once
+          schema:
+            $ref: '#/definitions/RecoveryCodesResponse'
+        "401":
+          description: invalid_credentials or unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: mfa_already_enabled
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Activate TOTP and issue recovery codes
+      tags:
+      - auth
+  /auth/mfa/disable:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires a session; no permission. Both factors are required: turning off a second factor is itself a
+        privileged act, so a stolen session alone cannot weaken the account. Outstanding recovery codes are
+        voided along with the secret.
+      parameters:
+      - description: Password and a live TOTP code
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/MFADisableRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "401":
+          description: invalid_credentials or unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: mfa_not_enabled
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Disable TOTP
+      tags:
+      - auth
+  /auth/mfa/recovery-codes:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires a session; no permission. Both factors are required. Issues 10 fresh single-use codes and
+        voids every previous one, so a set that may have been seen by someone else stops working immediately.
+        Like enrolment, the new codes are shown exactly once.
+      parameters:
+      - description: Password and a live TOTP code
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/MFADisableRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Fresh codes, shown once
+          schema:
+            $ref: '#/definitions/RecoveryCodesResponse'
+        "401":
+          description: invalid_credentials or unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: mfa_not_enabled
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Regenerate the recovery codes
+      tags:
+      - auth
+  /auth/mfa/setup:
+    post:
+      description: |-
+        Requires a session; no permission. Returns the shared secret and an `otpauth://` URI for an
+        authenticator app. Enrolment is two-phase: MFA does **not** become active until
+        POST /auth/mfa/confirm verifies a live code, so a client that never finishes cannot lock the user out.
+        The secret is stored encrypted at rest with a device-local key.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MFASetupResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: mfa_already_enabled
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Begin TOTP enrolment
+      tags:
+      - auth
+  /auth/password:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires a session; no permission. Verifies the current password, then revokes **all other** sessions
+        of this user and rotates the calling session's token — a privilege change never reuses a token.
+        The replacement cookie and a fresh CSRF token come back in the same response, so the caller stays
+        signed in while every other client is signed out.
+      parameters:
+      - description: Current and new password
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ChangePasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Carries the rotated CSRF token
+          headers:
+            Set-Cookie:
+              description: sh_session=<rotated token>; HttpOnly; SameSite=Lax
+              type: string
+          schema:
+            $ref: '#/definitions/LoginResponse'
+        "400":
+          description: weak_password or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: invalid_credentials or unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Change your own password
+      tags:
+      - auth
+  /auth/password-policy:
+    get:
+      description: |-
+        Unauthenticated: it is needed on the login and bootstrap screens, where no session exists.
+        Advisory only — the server enforces the policy regardless of what the client did with this.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/PasswordPolicy'
+      summary: Describe the password policy
+      tags:
+      - auth
+  /auth/recovery:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Unauthenticated by necessity — a user who cannot sign in cannot hold a session. This is the offline
+        recovery path: there is no email-based reset anywhere in this product, because the appliance may have
+        no internet.
+
+        The code is single-use and is consumed whether or not the new password is accepted. Every failure
+        returns the same `401 invalid_credentials`. Rate limited per IP alongside /auth/login.
+      parameters:
+      - description: Username, one recovery code and the new password
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/RecoveryRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: weak_password or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: invalid_credentials
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: rate_limited
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Reset a password with a recovery code
+      tags:
+      - auth
+  /auth/session:
+    get:
+      description: |-
+        Requires a session; no permission. Returns the user, the resolved permission list and the CSRF token
+        for this session.
+
+        The permission list is a **rendering hint only** — it exists so the UI can hide controls the user
+        cannot use. It is never authority: the server re-resolves permissions from the role on every request.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/SessionResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Describe the current session
+      tags:
+      - auth
+  /devices:
+    get:
+      description: |-
+        Requires `device:read`. Soft-deleted devices are excluded. The current IP address is deliberately
+        not a field here — see GET /devices/{id}/leases.
+      parameters:
+      - description: Filter by VLAN ID
+        in: query
+        name: vlan
+        type: integer
+      - description: Filter by classification
+        enum:
+        - quarantine
+        - trusted
+        - guest
+        - cloud_native
+        - cam
+        - iot
+        - services
+        in: query
+        name: classification
+        type: string
+      - description: Filter by whether the device is currently active
+        in: query
+        name: active
+        type: boolean
+      - description: Substring match on display name, vendor or model
+        in: query
+        name: search
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Device'
+        "400":
+          description: invalid_classification or invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List devices
+      tags:
+      - devices
+  /devices/{id}:
+    delete:
+      description: |-
+        Requires `device:delete`. A **soft** delete: the row is retained so the audit trail and history view
+        still resolve it. The service additionally closes the current lease, ends open sessions, disables
+        device-scoped firewall rules and revokes the PSK, and hard-deletes the MAC rows so the same hardware
+        can be onboarded again without colliding on the unique index.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Delete a device
+      tags:
+      - devices
+    get:
+      description: |-
+        Requires `device:read`. Includes the device's known MAC addresses. `has_psk` reports whether a
+        credential is currently issued without disclosing its identifier, and the PSK secret itself is never
+        returned here — only POST /devices/{id}/psk/rotate ever shows one.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Device'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get one device
+      tags:
+      - devices
+    patch:
+      consumes:
+      - application/json
+      description: |-
+        Requires `device:update`. Only the two user-authored fields are editable here; the VLAN and
+        classification move through POST /devices/{id}/classify, which is transactional.
+        Omitting a field leaves it alone; sending it empty clears it.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Fields to change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/UpdateDeviceRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Device'
+        "400":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Update a device's label and notes
+      tags:
+      - devices
+  /devices/{id}/alerts:
+    get:
+      description: |-
+        Requires `alert:read` — the permission follows the data returned, not the device the path names.
+        The raw event payload is omitted here; GET /alerts/{id} carries it.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Alert'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List a device's alerts
+      tags:
+      - devices
+  /devices/{id}/classify:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `device:classify`. The core reclassification flow, executed as **one transaction**:
+        the device's VLAN and classification are updated, the current lease is closed and a new one issued in
+        the target segment, firewall rules are materialised from that VLAN's policy profile, hostapd is told
+        the PSK's new VLAN, the ruleset is applied, and an audit entry records the before and after VLAN.
+
+        `classification` is optional: it is derived from the target VLAN when omitted, and must agree with it
+        when supplied. A VLAN that is reserved and not deployed is rejected with 409 rather than surfacing a
+        constraint error.
+
+        Onboarding approval, quarantine release and automatic IDS quarantine all run this same service; they
+        differ only in who is recorded as the classifier.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Target VLAN, and optionally the classification
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ClassifyDeviceRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'What the move did: previous VLAN, new lease, rules applied,
+            firewall generation'
+          schema:
+            $ref: '#/definitions/ClassifyResponse'
+        "400":
+          description: classification_mismatch or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found or vlan_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: vlan_not_deployed or address_pool_exhausted
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Move a device to another segment
+      tags:
+      - devices
+  /devices/{id}/domains:
+    get:
+      description: Requires `dns:read` — the permission follows the data returned,
+        not the device the path names.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_DNSDomain'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List the domains a device has queried
+      tags:
+      - devices
+  /devices/{id}/fingerprints:
+    get:
+      description: |-
+        Requires `device:read`. Passive identification signals — DHCP options 55 and 60, mDNS, SSDP, TLS JA4
+        and HTTP user agent — each with the confidence attached to it. This is what identifies hardware whose
+        MAC address is randomised.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Fingerprint'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List a device's fingerprints
+      tags:
+      - devices
+  /devices/{id}/internet-window:
+    delete:
+      description: |-
+        Requires `device:internet_window:grant`. Disables the window rule and drops the ipset entry rather
+        than waiting for the expiry.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Window revoked
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: End a device's internet window early
+      tags:
+      - devices
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `device:internet_window:grant`. Creates a device-scoped accept rule with an expiry and asks
+        the ipset layer for a matching timeout, so the database holds the intent while the kernel enforces the
+        expiry. Nothing sweeps expired rows: every read path filters on
+        `enabled AND (expires_at IS NULL OR expires_at > now)`.
+
+        Bounded at 24 hours — a "timed" grant longer than a day is a permanent rule in disguise and should be
+        authored as one, so that it shows up in the deviation report. Requires an active lease to attach to.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Window length in minutes (1–1440)
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/InternetWindowRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: The rule that was created, with its expiry
+          schema:
+            $ref: '#/definitions/FirewallRule'
+        "400":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: no_active_lease
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Grant a device timed internet access
+      tags:
+      - devices
+  /devices/{id}/leases:
+    get:
+      description: |-
+        Requires `device:read`. Newest first. Exactly one lease carries `is_current: true` — that is the
+        device's address now. Reclassification closes the old lease and opens a new one, so the segment history
+        is readable here.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Lease'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List a device's address history
+      tags:
+      - devices
+  /devices/{id}/psk:
+    delete:
+      description: |-
+        Requires `device:psk:revoke`. The device can no longer associate. Its credential row is retained in
+        the revoked state so the history stays readable, and the device's own PSK reference is cleared.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: no_active_psk
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Revoke a device's PSK
+      tags:
+      - devices
+  /devices/{id}/psk/rotate:
+    post:
+      description: |-
+        Requires `device:psk:rotate`. Device identity is anchored to a per-device PSK rather than to a MAC
+        address, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a
+        device's credential is replaced, and the previous one is marked revoked.
+
+        **This is the only response in the API that contains a live credential.** The key is shown exactly
+        once: nothing persists it and it never reaches a log or the audit trail, so it cannot be retrieved
+        again. If it is lost, rotate again.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The new key, shown once
+          schema:
+            $ref: '#/definitions/RotatePSKResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Rotate a device's PSK
+      tags:
+      - devices
+  /devices/{id}/sessions:
+    get:
+      description: |-
+        Requires `device:read`. 802.11 associations, newest first. An open session has no
+        `disconnected_at`; a closed one carries the 802.11 reason code where the radio reported it.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_DeviceSession'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List a device's association history
+      tags:
+      - devices
+  /devices/{id}/static-ip:
+    delete:
+      description: Requires `device:static_ip:manage`. The device returns to dynamic
+        allocation from its VLAN's pool.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Reservation removed
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Drop a device's address reservation
+      tags:
+      - devices
+    put:
+      consumes:
+      - application/json
+      description: |-
+        Requires `device:static_ip:manage`. Creates a DHCP reservation. The address must lie inside the
+        device's current VLAN subnet and must not already be leased to another device.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The address to reserve
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/StaticIPRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: ip_outside_subnet or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: ip_in_use
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Reserve a fixed address for a device
+      tags:
+      - devices
+  /dns/domains:
+    get:
+      description: |-
+        Requires `dns:read`. One row per device and domain, with a query count. `is_new` marks a domain seen
+        for the first time — an IoT device suddenly resolving something it never has before is exactly the
+        signal this view exists to surface.
+      parameters:
+      - description: Filter by device UUID
+        in: query
+        name: device_id
+        type: string
+      - description: Filter by whether the domain is newly seen
+        in: query
+        name: is_new
+        type: boolean
+      - description: Filter by whether the domain is blocked
+        in: query
+        name: blocked
+        type: boolean
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_DNSDomain'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List observed domains
+      tags:
+      - dns
+  /dns/domains/{id}/block:
+    delete:
+      description: |-
+        Requires `dns:block` — the same permission that blocks, since lifting a block and applying one are
+        the same authority over the same control.
+      parameters:
+      - description: DNS domain record ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Unblocked
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: dns_domain_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Unblock a domain
+      tags:
+      - dns
+    post:
+      description: Requires `dns:block`. Resolution of the domain is refused for the
+        device it was observed on.
+      parameters:
+      - description: DNS domain record ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: dns_domain_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Block a domain
+      tags:
+      - dns
+  /dns/domains/{id}/trust:
+    post:
+      description: |-
+        Requires `dns:trust`. Marks the domain trusted and clears its "newly seen" flag, so it stops
+        appearing in the review queue.
+      parameters:
+      - description: DNS domain record ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: dns_domain_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Trust a domain
+      tags:
+      - dns
+  /firewall/apply:
+    post:
+      description: |-
+        Requires `firewall:apply`. Renders the active rules and installs them atomically, recording a numbered
+        generation with the ruleset it contained, so POST /firewall/rollback has something to return to.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The generation that was installed
+          schema:
+            $ref: '#/definitions/ApplyFirewallResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Apply the ruleset
+      tags:
+      - firewall
+  /firewall/deviations:
+    get:
+      description: |-
+        Requires `firewall:read`. "Diverging from the preset" has three distinct meanings, so all three are
+        returned rather than one being picked:
+
+        - `added` — active rules a user or the IDS wrote, with no preset behind them.
+        - `modified` — rules materialised from a preset whose priority, direction, protocol, port, zone, domain,
+        action or enabled flag no longer matches the template, with the differing fields named.
+        - `removed` — preset templates with no active materialised rule left.
+
+        This is what lets the UI show an operator where the appliance has drifted from its declared policy.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/DeviationsResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Report how the enforced ruleset differs from the presets
+      tags:
+      - firewall
+  /firewall/preview:
+    get:
+      description: |-
+        Requires `firewall:read`. Renders the active rules into a syntactically valid nftables ruleset. The
+        database is the source of truth and this text is the rendered artifact — never the other way around.
+
+        Returned as `text/plain`, not JSON: it is a configuration artifact an operator may want to diff or
+        pipe to `nft -c`, and JSON escaping would make that awkward. Rendering does not install anything.
+      produces:
+      - text/plain
+      responses:
+        "200":
+          description: The rendered nftables ruleset
+          schema:
+            type: string
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Render the nftables ruleset
+      tags:
+      - firewall
+  /firewall/rollback:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `firewall:apply`. Reinstalls the ruleset recorded under the given generation. Not in the
+        original route list, but the renderer has always declared a rollback and the audit log has always had an
+        action for it — without a route neither was reachable.
+      parameters:
+      - description: The generation to return to
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/RollbackRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: firewall_generation_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Roll the ruleset back to an earlier generation
+      tags:
+      - firewall
+  /firewall/rules:
+    get:
+      description: |-
+        Requires `firewall:read`. By default only **active** rules are returned, meaning enabled and either
+        without an expiry or not yet expired. Nothing deletes expired rows — the kernel enforces expiry via
+        ipset timeouts while the database records intent — so `include_expired=true` is how the history is read.
+
+        `origin` distinguishes a rule materialised from a profile preset, one a user wrote, and one the IDS
+        added automatically; the UI needs that distinction to show deviation from the preset.
+      parameters:
+      - description: Filter by scope
+        enum:
+        - vlan
+        - device
+        in: query
+        name: scope
+        type: string
+      - description: Filter by where the rule came from
+        enum:
+        - profile
+        - user
+        - ids_auto
+        in: query
+        name: origin
+        type: string
+      - description: Filter by VLAN
+        in: query
+        name: vlan_id
+        type: integer
+      - description: Filter by device UUID
+        in: query
+        name: device_id
+        type: string
+      - description: Include disabled and expired rules (default false)
+        in: query
+        name: include_expired
+        type: boolean
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-FirewallRule'
+        "400":
+          description: invalid_scope, invalid_origin or invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List enforced firewall rules
+      tags:
+      - firewall
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `firewall:rule:write`. The rule is always recorded with origin `user`; the field is not
+        accepted from the request, because a hand-written rule laundered into the preset would be invisible to
+        the deviation report.
+
+        Scope decides which reference is required: a `vlan` rule needs `vlan_id`, a `device` rule needs
+        `device_id`. Writing a rule changes intent only — call POST /firewall/apply to install it.
+      parameters:
+      - description: The rule to create
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/CreateFirewallRuleRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/FirewallRule'
+        "400":
+          description: invalid_firewall_rule or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: vlan_not_found or device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Create a firewall rule
+      tags:
+      - firewall
+  /firewall/rules/{id}:
+    delete:
+      description: |-
+        Requires `firewall:rule:write`. A hard delete — the trail lives in the audit log, which is
+        append-only and hash-chained. Profile-derived rules are rejected with 409.
+      parameters:
+      - description: Firewall rule ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Deleted
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: firewall_rule_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: profile_rule_immutable
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Delete a firewall rule
+      tags:
+      - firewall
+    patch:
+      consumes:
+      - application/json
+      description: |-
+        Requires `firewall:rule:write`. Profile-derived rules are rejected with 409: they are owned by their
+        policy profile, and editing one in place would make the preset and the enforced ruleset disagree with
+        no record of why. Edit the profile instead.
+
+        Omitting a field leaves it alone. Clearing a nullable field is explicit — `clear_dst_port` and
+        `clear_expiry` — since a missing key and a null are indistinguishable once decoded.
+      parameters:
+      - description: Firewall rule ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Fields to change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/UpdateFirewallRuleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/FirewallRule'
+        "400":
+          description: invalid_firewall_rule or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: firewall_rule_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: profile_rule_immutable
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Update a firewall rule
+      tags:
+      - firewall
+  /onboarding/{id}/approve:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `onboarding:decide`. Runs the same reclassification transaction as
+        POST /devices/{id}/classify — the logic is not duplicated — and additionally sets the display name and
+        marks the device approved. `{id}` is the device UUID.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Target VLAN and the label to give the device
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ApproveOnboardingRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ClassifyResponse'
+        "400":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found or vlan_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: not_pending_onboarding or vlan_not_deployed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Approve a device and place it in a segment
+      tags:
+      - onboarding
+  /onboarding/{id}/reject:
+    post:
+      description: |-
+        Requires `onboarding:decide`. Marks the device rejected and revokes its PSK, so it can no longer
+        associate and stops reappearing in the pending list. The device row is kept — rejection is recorded in
+        its own field rather than by deactivating the device, which the history view still needs.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: not_pending_onboarding
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Reject a device awaiting onboarding
+      tags:
+      - onboarding
+  /onboarding/pending:
+    get:
+      description: |-
+        Requires `onboarding:read`. There is no separate onboarding record: this is a projection over
+        devices, defined as active, undeleted devices in the quarantine VLAN that have never been classified.
+        That last condition is what separates a newly seen device from one the IDS put in quarantine, which
+        appears under GET /quarantine instead.
+      parameters:
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Device'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List devices awaiting an onboarding decision
+      tags:
+      - onboarding
+  /oui/lookup:
+    get:
+      description: |-
+        Requires `device:read`. A MAC with the locally administered bit set is reported as
+        `randomized: true` and no lookup is attempted — there is no vendor behind a randomised address, and this
+        is why device identity is anchored to a PSK rather than to a MAC.
+
+        Otherwise the registry is searched by longest prefix, 36 then 28 then 24 bits, so an MA-S or MA-M
+        assignment wins over the MA-L block that contains it. `found: false` means the address is a real vendor
+        address that is simply not in the local registry.
+
+        The address may be given in any common separator form; it is normalised before lookup and returned
+        formatted.
+      parameters:
+      - description: MAC address, e.g. aa:bb:cc:dd:ee:ff
+        in: query
+        name: mac
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/OUILookupResponse'
+        "400":
+          description: invalid_mac or invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Resolve a MAC address to a vendor
+      tags:
+      - system
+  /policy-profiles:
+    get:
+      description: |-
+        Requires `policy:read`. A profile is a named set of rule templates; assigning one to a VLAN is what
+        makes reclassification materialise the right firewall rules. Built-in profiles cannot be deleted.
+        Unpaginated: the set is small.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_PolicyProfile'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List policy profiles
+      tags:
+      - policies
+  /policy-profiles/{id}:
+    get:
+      description: Requires `policy:read`. Includes the profile's rule templates.
+      parameters:
+      - description: Policy profile ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/PolicyProfile'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: policy_profile_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get one policy profile
+      tags:
+      - policies
+  /policy-profiles/{id}/rules:
+    get:
+      description: |-
+        Requires `policy:read`. These are templates, not enforced rules: they are materialised into
+        firewall rules per VLAN, and each materialised rule points back at the template it came from, which is
+        what makes GET /firewall/deviations possible.
+      parameters:
+      - description: Policy profile ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-PolicyRule'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: policy_profile_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List a profile's rule templates
+      tags:
+      - policies
+  /quarantine:
+    get:
+      description: |-
+        Requires `quarantine:read`. Everything currently in the quarantine VLAN, whether it arrived there as
+        a new device or was isolated automatically by the IDS. Defined this way deliberately, so it does not
+        accidentally coincide with GET /onboarding/pending.
+      parameters:
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Device'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List devices in quarantine
+      tags:
+      - quarantine
+  /quarantine/{device_id}/release:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `quarantine:release`. Runs the same reclassification transaction as
+        POST /devices/{id}/classify, recording the release in the audit log. The device must actually be in
+        quarantine.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: device_id
+        required: true
+        type: string
+      - description: Segment to release the device into
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ReleaseQuarantineRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ClassifyResponse'
+        "400":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found or vlan_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: not_in_quarantine or vlan_not_deployed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Release a device from quarantine
+      tags:
+      - quarantine
+  /roles:
+    get:
+      description: |-
+        Requires a session; no permission. The mapping lives in code and is versioned with the source — it is
+        not editable at runtime. It is exposed read-only so the UI can render permission-aware controls, and
+        is a rendering hint rather than authority.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/RoleMatrixResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get the role to permission matrix
+      tags:
+      - users
+    post:
+      description: |-
+        Requires `user:write`. Always returns **501**. Roles are static and defined in code, so there is
+        nothing to create; the route exists so that fact is explicit in this document rather than surfacing as
+        an undocumented 404.
+      produces:
+      - application/json
+      responses:
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "501":
+          description: not_implemented
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Create a role — not implemented
+      tags:
+      - users
+  /sessions:
+    get:
+      description: |-
+        Requires a session; no permission — a user may always see where they are signed in. The session
+        making the request is flagged `is_current`. Token hashes are never part of this representation.
+      parameters:
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Session'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List your own sessions
+      tags:
+      - sessions
+  /sessions/{id}:
+    delete:
+      description: |-
+        Revoking **your own** session needs no permission. Revoking someone else's requires
+        `session:revoke_any`.
+
+        A session belonging to another user, when the caller lacks that permission, returns **404 rather than
+        403** — a 403 would confirm the identifier exists and make session IDs enumerable.
+      parameters:
+      - description: Session UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Revoked
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: session_not_found — also returned when the session belongs
+            to someone else
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Revoke a session
+      tags:
+      - sessions
+  /setup/bootstrap:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Unauthenticated, and usable exactly once. Requires the one-time setup token printed to stdout and the
+        system console at boot, so bootstrapping demands physical or serial access to the hub.
+        No default credentials exist; this is the only way an owner account is ever created.
+        Returns 409 setup_already_completed once an owner exists.
+      parameters:
+      - description: Setup token and the owner's credentials
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/BootstrapRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/User'
+        "400":
+          description: invalid_setup_token, weak_password or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: setup_already_completed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Create the first owner account
+      tags:
+      - setup
+  /setup/status:
+    get:
+      description: |-
+        Unauthenticated. The one endpoint a client can always reach: it tells the UI whether to show the
+        bootstrap screen or the login screen.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/SetupStatusResponse'
+      summary: Report whether the appliance needs bootstrapping
+      tags:
+      - setup
+  /system/factory-reset:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        **Owner only**, and re-authenticated in the request body: possession of a live session is not enough
+        authority to wipe an appliance. Supply the current password, a TOTP code when enrolled, and
+        `confirm: "factory-reset"` — the literal operation name, so a misdirected click cannot do this.
+      parameters:
+      - description: Password, TOTP code when enrolled, and confirm=factory-reset
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ReauthRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: confirmation_mismatch, totp_required or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: invalid_credentials or unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Factory-reset the appliance
+      tags:
+      - system
+  /system/reboot:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        **Owner only**, re-authenticated in the request body exactly as the factory reset is. Supply the
+        current password, a TOTP code when enrolled, and `confirm: "reboot"`.
+      parameters:
+      - description: Password, TOTP code when enrolled, and confirm=reboot
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ReauthRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: confirmation_mismatch, totp_required or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: invalid_credentials or unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Reboot the appliance
+      tags:
+      - system
+  /system/status:
+    get:
+      description: |-
+        Requires `system:read`. Aggregates the database, the detection and radio services, the headline
+        counts and the last applied firewall generation.
+
+        A degraded subsystem is reported as a field rather than raised as an error: a status endpoint that
+        fails when something is wrong is useless exactly when it is needed.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/SystemStatus'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Report appliance status
+      tags:
+      - system
+  /users:
+    get:
+      description: |-
+        Requires `user:read`. No credential material appears in this representation at all — no hash, no
+        TOTP secret, no recovery codes. `is_locked` is derived rather than exposing the lockout expiry, which
+        would let a caller time the window precisely.
+      parameters:
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-User'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List users
+      tags:
+      - users
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `user:write`, plus an explicit role check on top of it: an **admin may create only
+        operators and viewers**, never an owner or another admin. Escalation to one's own or a higher role is
+        refused regardless of permission bits.
+
+        Every refusal returns the same generic 403, so a caller learns the action was refused rather than
+        which rule refused it — spelling out the boundary would map the authority model for them.
+      parameters:
+      - description: The account to create
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/CreateUserRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/User'
+        "400":
+          description: invalid_username, weak_password or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: username_taken
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Create a user
+      tags:
+      - users
+  /users/{id}:
+    delete:
+      description: |-
+        Requires `user:delete` — **owner only**. A soft delete, with the username rewritten so it can be
+        claimed again: the unique index survives soft deletion, so leaving it in place would make the name
+        permanently unusable. History is unaffected, because the audit log stores the actor's username
+        alongside the reference and therefore outlives the account.
+
+        You cannot delete your own account, and the last active owner cannot be deleted.
+      parameters:
+      - description: User UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: user_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: self_delete
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Delete a user
+      tags:
+      - users
+    get:
+      description: Requires `user:read`.
+      parameters:
+      - description: User UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/User'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: user_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get one user
+      tags:
+      - users
+    patch:
+      consumes:
+      - application/json
+      description: |-
+        Requires `user:write`, plus the same explicit role check as creation. Two further guards apply:
+        **nobody changes their own role**, and the **last active owner cannot be demoted** — an appliance with
+        no owner is permanently unadministrable, which is the same denial-of-service the auto-expiring account
+        lockout exists to avoid.
+
+        Changing a role revokes that user's sessions, so the new authority takes effect immediately rather
+        than at their next sign-in.
+      parameters:
+      - description: User UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Fields to change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/UpdateUserRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/User'
+        "400":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: user_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Update a user
+      tags:
+      - users
+  /users/{id}/disable:
+    post:
+      description: |-
+        Requires `user:write`, plus the role check. The account can no longer sign in and its sessions are
+        revoked immediately. The **last active owner cannot be disabled**.
+      parameters:
+      - description: User UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: user_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Disable a user
+      tags:
+      - users
+  /users/{id}/password-reset:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `user:write`, plus the role check. This is the administrator-driven half of account
+        recovery — there is no email-based reset in this product, because the appliance may have no internet.
+        The new password is marked as requiring a change at next sign-in, and the target's sessions are revoked.
+      parameters:
+      - description: User UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The new password
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/ResetPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: weak_password or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: user_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Reset another user's password
+      tags:
+      - users
+  /users/{id}/sessions:
+    get:
+      description: Requires `session:read_all`.
+      parameters:
+      - description: User UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Session'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: user_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List another user's sessions
+      tags:
+      - sessions
+  /vlans:
+    get:
+      description: |-
+        Requires `vlan:read`. All eight segments, including VLAN 99, which is reserved and carries
+        `is_deployed: false` — devices cannot be placed in it. Unpaginated: the set is fixed and small.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_VLAN'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List network segments
+      tags:
+      - vlans
+  /vlans/{vid}:
+    get:
+      description: Requires `vlan:read`. The VLAN ID matches the third octet of the
+        segment's subnet.
+      parameters:
+      - description: VLAN ID
+        enum:
+        - 5
+        - 10
+        - 20
+        - 30
+        - 40
+        - 50
+        - 60
+        - 99
+        in: path
+        name: vid
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/VLAN'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: vlan_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get one network segment
+      tags:
+      - vlans
+    patch:
+      consumes:
+      - application/json
+      description: |-
+        Requires `vlan:update`. The addressing scheme is fixed and not editable; what can change is the
+        label, client isolation and which policy profile the segment uses.
+
+        A missing `policy_profile_id` and an explicit null are indistinguishable once decoded, so detaching a
+        profile is expressed by sending `detach_profile: true` rather than by sending a null.
+      parameters:
+      - description: VLAN ID
+        in: path
+        name: vid
+        required: true
+        type: integer
+      - description: Fields to change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/UpdateVLANRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/VLAN'
+        "400":
+          description: validation_failed or invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: vlan_not_found or policy_profile_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Update a network segment
+      tags:
+      - vlans
+  /vlans/{vid}/devices:
+    get:
+      description: Requires `device:read` — the permission follows the data returned,
+        not the VLAN the path names.
+      parameters:
+      - description: VLAN ID
+        in: path
+        name: vid
+        required: true
+        type: integer
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_Device'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: vlan_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List the devices in a segment
+      tags:
+      - vlans
+  /wifi/settings:
+    get:
+      description: |-
+        Requires `wifi:read`. There is exactly one SSID by design: an SSID per VLAN would break the
+        reclassification flow, since a device would have to be reconfigured to move between segments. Segment
+        assignment comes from the device's PSK instead.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/WiFiSettings'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: wifi_not_configured
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get the radio configuration
+      tags:
+      - wifi
+    patch:
+      consumes:
+      - application/json
+      description: |-
+        Requires `wifi:update`. Omitting a field leaves it alone. Combinations that would weaken the radio
+        are rejected — notably requiring protected management frames while disabling them.
+      parameters:
+      - description: Fields to change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/UpdateWiFiRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/WiFiSettings'
+        "400":
+          description: invalid_wifi_settings or validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: wifi_not_configured
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Update the radio configuration
+      tags:
+      - wifi
+schemes:
+- http
+- https
+securityDefinitions:
+  CSRFToken:
+    description: Required on POST, PUT, PATCH and DELETE. Obtain it from POST /auth/login
+      or GET /auth/session; it is bound to the session and rotates with it.
+    in: header
+    name: X-CSRF-Token
+    type: apiKey
+  CookieAuth:
+    description: Opaque session token. Set by POST /auth/login as an httpOnly cookie;
+      only its SHA-256 is stored server-side.
+    in: cookie
+    name: sh_session
+    type: apiKey
+swagger: "2.0"

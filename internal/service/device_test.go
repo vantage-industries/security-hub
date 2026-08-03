@@ -21,7 +21,7 @@ func deviceFixture(t *testing.T) (*gorm.DB, *service.DeviceService, models.Devic
 	return db, service.NewDeviceService(newDeps(t, db)), device
 }
 
-// TestRotatePSKNeverPersistsTheSecret is CLAUDE.md 13.14 for the PSK path. The secret is returned
+// TestRotatePSKNeverPersistsTheSecret is the storage discipline for the PSK path. The secret is returned
 // to the caller exactly once; only its identifier may reach storage. This scans every text column
 // in the database plus the audit trail, because "we didn't write it" is not something a code read
 // can establish confidently.
@@ -114,7 +114,7 @@ func TestRotatePSKRetiresThePrevious(t *testing.T) {
 	}
 }
 
-// TestRevokePSKLeavesNullNotEmptyString pins DECISIONS.md A10. Device.PSKID is unique, and SQLite
+// TestRevokePSKLeavesNullNotEmptyString pins a recorded defect. Device.PSKID is unique, and SQLite
 // treats NULLs as distinct — a not-null "" would collide on the second revoked device.
 func TestRevokePSKLeavesNullNotEmptyString(t *testing.T) {
 	db, svc, device := deviceFixture(t)
@@ -147,7 +147,7 @@ func TestRevokePSKLeavesNullNotEmptyString(t *testing.T) {
 	}
 }
 
-// TestGrantInternetWindowShape pins DECISIONS.md A20: one device-scoped, user-origin, expiring rule
+// TestGrantInternetWindowShape pins a recorded defect: one device-scoped, user-origin, expiring rule
 // matched on the device's current lease address.
 func TestGrantInternetWindowShape(t *testing.T) {
 	db, svc, device := deviceFixture(t)
@@ -248,7 +248,7 @@ func TestSetStaticIPValidatesSubnetAndCollision(t *testing.T) {
 	}
 }
 
-// TestUpdateDoesNotRevertTheSegment is the regression test for DECISIONS.md A47. GetDevice preloads
+// TestUpdateDoesNotRevertTheSegment is the regression test for the preload-revert defect. GetDevice preloads
 // VLAN, so a plain Save would write vlan_id back from the stale association and silently undo a
 // reclassification.
 func TestUpdateDoesNotRevertTheSegment(t *testing.T) {
@@ -272,7 +272,7 @@ func TestUpdateDoesNotRevertTheSegment(t *testing.T) {
 	reloaded, _ := repository.GetDevice(db, device.ID)
 	if reloaded.VLANID != models.VLANIoT {
 		t.Errorf("renaming the device reverted it to VLAN %d; the preloaded association overwrote "+
-			"the foreign key (DECISIONS.md A47)", reloaded.VLANID)
+			"the foreign key", reloaded.VLANID)
 	}
 	if reloaded.DisplayName != name {
 		t.Errorf("DisplayName = %q, want %q", reloaded.DisplayName, name)
@@ -280,7 +280,7 @@ func TestUpdateDoesNotRevertTheSegment(t *testing.T) {
 }
 
 // TestDeleteUnwindsEverything: soft delete must not leave a live PSK, an active lease or enabled
-// device rules behind, since CASCADE is inert for a soft delete (DECISIONS.md A8).
+// device rules behind, since CASCADE is inert for a soft delete.
 func TestDeleteUnwindsEverything(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
@@ -320,7 +320,7 @@ func TestDeleteUnwindsEverything(t *testing.T) {
 		t.Errorf("deleted device still has %d active PSKs; it could reassociate", activePSKs)
 	}
 
-	// The MAC must be freed, or the same hardware could never be re-onboarded (DECISIONS.md A9).
+	// The MAC must be freed, or the same hardware could never be re-onboarded.
 	var macs int64
 	db.Model(&models.DeviceMAC{}).Where("device_id = ?", device.ID).Count(&macs)
 	if macs != 0 {

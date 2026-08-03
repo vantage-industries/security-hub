@@ -20,11 +20,11 @@ import (
 	"security-hub/internal/system/mock"
 )
 
-// CLAUDE.md 13.10 requires the reclassification flow to change the VLAN, close the old lease,
+// The spec requires the reclassification flow to change the VLAN, close the old lease,
 // create a new one, materialise firewall rules and write an audit entry — all observable
 // afterwards. Every test here runs under a deadline: the flow spans four repositories and two
 // system calls inside one transaction on a single connection, so its characteristic failure is a
-// hang, not a wrong answer (DECISIONS.md A38/A38b).
+// hang, not a wrong answer.
 
 const testTimeout = 5 * time.Second
 
@@ -82,7 +82,7 @@ func seedTopology(t *testing.T, db *gorm.DB) models.Device {
 		DHCPPoolStart: "10.0.50.100", DHCPPoolEnd: "10.0.50.200",
 		PolicyProfileID: &profile.ID, IsDeployed: true,
 	}
-	// VLAN 99 is reserved and must never accept a device (CLAUDE.md 1).
+	// VLAN 99 is reserved and must never accept a device.
 	management := models.VLAN{
 		VID: models.VLANManagement, Name: "management", DisplayName: "Management",
 		SubnetCIDR: "10.0.99.0/24", GatewayIP: "10.0.99.1", IsDeployed: false,
@@ -148,13 +148,12 @@ func classifyUnderDeadline(t *testing.T, svc *service.ClassificationService, req
 	case o := <-done:
 		return o.res, o.err
 	case <-ctx.Done():
-		t.Fatal("Classify deadlocked: some step is not using the caller's transaction handle " +
-			"(DECISIONS.md A38/A38b)")
+		t.Fatal("Classify deadlocked: some step is not using the caller's transaction handle")
 		return service.ClassifyResult{}, nil
 	}
 }
 
-// TestClassifyAppliesAllFiveSteps is CLAUDE.md 13.10 end to end.
+// TestClassifyAppliesAllFiveSteps exercises the reclassification flow end to end.
 func TestClassifyAppliesAllFiveSteps(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
@@ -239,7 +238,6 @@ func TestClassifyAppliesAllFiveSteps(t *testing.T) {
 			t.Errorf("rule %d has origin %q, want profile", r.ID, r.Origin)
 		}
 		// OriginRef is what makes the deviation report able to diff field by field
-		// (DECISIONS.md A19).
 		if r.OriginRef == nil {
 			t.Errorf("rule %d has no OriginRef back to its template", r.ID)
 		}
@@ -279,7 +277,7 @@ func TestClassifyAppliesAllFiveSteps(t *testing.T) {
 	}
 }
 
-// TestClassifyRejectsUndeployedVLAN pins DECISIONS.md A7. VLAN 99 exists, so the foreign key would
+// TestClassifyRejectsUndeployedVLAN pins a recorded defect. VLAN 99 exists, so the foreign key would
 // happily accept it — the service must refuse, or a device ends up in a segment that was never
 // configured.
 func TestClassifyRejectsUndeployedVLAN(t *testing.T) {
@@ -388,7 +386,7 @@ func TestClassifyRollsBackWhenSystemCallFails(t *testing.T) {
 	assertNoAuditEntries(t, db)
 }
 
-// TestIDSQuarantineUsesTheSameFlow is CLAUDE.md 8's "do not duplicate this logic". The automatic
+// TestIDSQuarantineUsesTheSameFlow is the "do not duplicate this logic". The automatic
 // path differs only in ClassifiedBy and a null actor.
 func TestIDSQuarantineUsesTheSameFlow(t *testing.T) {
 	db := newServiceDB(t)
@@ -429,7 +427,7 @@ func TestIDSQuarantineUsesTheSameFlow(t *testing.T) {
 	if auto.Action != "quarantine.auto" {
 		t.Errorf("Action = %q, want quarantine.auto", auto.Action)
 	}
-	// CLAUDE.md 6.4 records the automatic path with a null actor.
+	// The automatic path is recorded with a null actor.
 	if auto.ActorUserID != nil {
 		t.Errorf("ActorUserID = %v, want nil for an automatic action", *auto.ActorUserID)
 	}
@@ -529,7 +527,7 @@ func TestLeaseAddressesDoNotCollide(t *testing.T) {
 	}
 }
 
-// TestValidateRuleScope pins the invariant CLAUDE.md 5.2 states but SQLite cannot yet enforce.
+// TestValidateRuleScope pins the invariant the spec states but SQLite cannot yet enforce.
 func TestValidateRuleScope(t *testing.T) {
 	vid := uint(models.VLANIoT)
 	devID := "device-1"

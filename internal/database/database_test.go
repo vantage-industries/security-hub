@@ -15,7 +15,7 @@ import (
 )
 
 // This file is the gate for the whole build: everything downstream assumes the schema parses and
-// behaves. Each test corresponds to a defect recorded in DECISIONS.md that would otherwise surface
+// behaves. Each test corresponds to a defect recorded here that would otherwise surface
 // as a startup crash or, worse, as a silent data fault on the second write.
 
 func newTestDB(t *testing.T) *gorm.DB {
@@ -37,7 +37,7 @@ func newTestDB(t *testing.T) *gorm.DB {
 }
 
 // TestMigrateAllModels is the broadest assertion available: every model in models.All() parses
-// and its table is created. DECISIONS.md A5 is the reason this is not trivially true — a relation
+// and its table is created. A recorded defect is the reason this is not trivially true — a relation
 // whose foreign key GORM cannot guess fails schema parsing outright, and the server never starts.
 func TestMigrateAllModels(t *testing.T) {
 	db := newTestDB(t)
@@ -49,7 +49,7 @@ func TestMigrateAllModels(t *testing.T) {
 	}
 }
 
-// TestPolicyProfileRulesRelation pins DECISIONS.md A5. PolicyRule names its foreign key ProfileID,
+// TestPolicyProfileRulesRelation pins a recorded defect. PolicyRule names its foreign key ProfileID,
 // but GORM guesses PolicyProfileID from the owning type. Without an explicit foreignKey tag,
 // AutoMigrate returns an error and the process dies at startup.
 func TestPolicyProfileRulesRelation(t *testing.T) {
@@ -81,7 +81,7 @@ func TestPolicyProfileRulesRelation(t *testing.T) {
 	}
 }
 
-// TestUUIDPrimaryKeysAreGenerated pins DECISIONS.md A6, the defect most likely to reach production
+// TestUUIDPrimaryKeysAreGenerated pins the defect most likely to reach production
 // unnoticed: a string primary key skips GORM's auto-increment path, so without a BeforeCreate hook
 // nothing assigns a value. The *first* insert succeeds with id = ” — only the second collides.
 // Creating two of each is therefore the whole point of this test.
@@ -131,8 +131,8 @@ func assertDistinctIDs(t *testing.T, db *gorm.DB, first, second any, ids func() 
 	}
 }
 
-// TestForeignKeysEnforced pins the consequence of DECISIONS.md A7 and the foreign_keys(1) pragma
-// from CLAUDE.md 3.2. Without the pragma this insert would quietly succeed and the constraint
+// TestForeignKeysEnforced pins the consequence of the relation defect and the foreign_keys(1) pragma
+// . Without the pragma this insert would quietly succeed and the constraint
 // would be decorative.
 func TestForeignKeysEnforced(t *testing.T) {
 	db := newTestDB(t)
@@ -145,7 +145,7 @@ func TestForeignKeysEnforced(t *testing.T) {
 	}
 }
 
-// TestSoftDeletedDeviceKeepsUniquePSKID pins DECISIONS.md A10: PSKID is a pointer so that revoking
+// TestSoftDeletedDeviceKeepsUniquePSKID pins a recorded defect: PSKID is a pointer so that revoking
 // it leaves NULL, and SQLite treats NULLs as distinct in a unique index. A not-null "" would let
 // the first revoked device through and collide on the second.
 func TestSoftDeletedDeviceKeepsUniquePSKID(t *testing.T) {
@@ -161,7 +161,7 @@ func TestSoftDeletedDeviceKeepsUniquePSKID(t *testing.T) {
 	}
 }
 
-// TestAuditLogIsAppendOnly pins the ORM-level guard rails on CLAUDE.md 6.4. They are not the real
+// TestAuditLogIsAppendOnly pins the ORM-level guard rails on the append-only log. They are not the real
 // guarantee — that is the absence of any update path, and eventually SQLite triggers — but a
 // refactor that starts calling Save on an audit row should fail loudly.
 func TestAuditLogIsAppendOnly(t *testing.T) {
@@ -188,7 +188,7 @@ func TestAuditLogIsAppendOnly(t *testing.T) {
 	}
 }
 
-// TestTxJoinsExistingTransaction pins DECISIONS.md A38. With SetMaxOpenConns(1), a helper that
+// TestTxJoinsExistingTransaction pins a recorded defect. With SetMaxOpenConns(1), a helper that
 // unconditionally opened its own transaction would block forever on the connection pool rather
 // than return an error — so this test runs under a deadline and treats a hang as the failure it is.
 func TestTxJoinsExistingTransaction(t *testing.T) {
@@ -216,7 +216,7 @@ func TestTxJoinsExistingTransaction(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("nested Tx deadlocked on the single connection — Tx is not joining the caller's " +
-			"transaction (DECISIONS.md A38)")
+			"transaction")
 	}
 
 	var count int64
@@ -226,7 +226,7 @@ func TestTxJoinsExistingTransaction(t *testing.T) {
 	}
 }
 
-// TestTxRollsBackOnError confirms the whole unit is atomic, which is what CLAUDE.md 8's
+// TestTxRollsBackOnError confirms the whole unit is atomic, which is what the
 // reclassification flow depends on.
 func TestTxRollsBackOnError(t *testing.T) {
 	db := newTestDB(t)

@@ -8,7 +8,7 @@ import (
 	"security-hub/internal/system/mock"
 )
 
-// TestOUIResolver_LocallyAdministeredShortCircuits pins CLAUDE.md 13.12: a randomised address
+// TestOUIResolver_LocallyAdministeredShortCircuits pins the rule: a randomised address
 // carries no vendor registration, and the resolver must report that without ever querying
 // oui_vendors. The nibble set {2,3,6,7,a,b,e,f} is every possible low nibble of a MAC's second hex
 // digit that has bit 1 set (models.IsLocallyAdministered) — all eight are exercised so a future
@@ -43,8 +43,7 @@ func TestOUIResolver_LocallyAdministeredShortCircuits(t *testing.T) {
 	}
 }
 
-// TestOUIResolver_LongestPrefixWins pins the 36 -> 28 -> 24 bit search order (CLAUDE.md 7,
-// 13.12). A 36-bit MA-S row is deliberately seeded nested inside a 24-bit MA-L row that shares the
+// TestOUIResolver_LongestPrefixWins pins the 36 -> 28 -> 24 bit search order. A 36-bit MA-S row is deliberately seeded nested inside a 24-bit MA-L row that shares the
 // same leading six hex digits, so matching on prefix alone (ignoring prefix_len) would find either
 // row depending on query order and could return the wrong, less specific vendor.
 func TestOUIResolver_LongestPrefixWins(t *testing.T) {
@@ -76,7 +75,7 @@ func TestOUIResolver_LongestPrefixWins(t *testing.T) {
 }
 
 // TestOUIResolver_NotFoundIsNotAnError pins that an unregistered prefix is a normal, successful
-// miss (CLAUDE.md 7): most addresses on a home network are not in the seeded lab vendor list.
+// miss: most addresses on a home network are not in the seeded lab vendor list.
 func TestOUIResolver_NotFoundIsNotAnError(t *testing.T) {
 	db := newTestDB(t)
 	resolver := mock.NewOUIResolver(db)

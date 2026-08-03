@@ -2,6 +2,7 @@ package server
 
 import (
 	"github.com/labstack/echo/v4"
+	echoswagger "github.com/swaggo/echo-swagger"
 
 	"security-hub/internal/auth"
 	"security-hub/internal/config"
@@ -10,35 +11,21 @@ import (
 	"security-hub/internal/models"
 )
 
-// registerRoutes wires the whole API surface.
-//
-// Every route except /healthz, /setup/*, /auth/login, /auth/recovery, /auth/password-policy and
-// /swagger/* carries Authenticated. There are no unauthenticated data routes (CLAUDE.md 6.3).
-// CLAUDE.md 6.3's list omits recovery and password-policy, which are unauthenticated by definition
-// — a user who cannot sign in cannot fetch the rules for the password they are about to set
-// (DECISIONS.md A15).
-//
-// The required permission is attached at the route, not checked inside the handler, so the
-// authority for an endpoint is visible in one place and an unprotected route is obvious by its
-// absence.
 func registerRoutes(e *echo.Echo, deps handlers.Deps, mw *middleware.Set, cfg *config.Config) {
 	authH := handlers.NewAuthHandler(deps)
 	deviceH := handlers.NewDeviceHandler(deps)
 	networkH := handlers.NewNetworkHandler(deps)
 	eventsH := handlers.NewEventsHandler(deps)
-
-	// Unauthenticated liveness. Deliberately outside /api/v1 and free of any detail.
 	e.GET("/healthz", eventsH.Healthz)
+
+	// TODO(hardening): reconsider for production images, where the contract has no reader left
+	e.GET("/swagger/*", echoswagger.WrapHandler)
 
 	api := e.Group("/api/v1")
 
 	registerSetupRoutes(api, authH)
 	registerAuthRoutes(api, authH, mw, cfg)
-
-	// Everything below requires a session. NoStore marks the responses uncacheable, and CSRF
-	// guards the state-changing methods.
 	secured := api.Group("", mw.Authenticated(), middleware.NoStore(), mw.CSRF())
-
 	registerDeviceRoutes(secured, deviceH, mw)
 	registerOnboardingRoutes(secured, deviceH, mw)
 	registerNetworkRoutes(secured, networkH, mw)
@@ -50,8 +37,6 @@ func registerRoutes(e *echo.Echo, deps handlers.Deps, mw *middleware.Set, cfg *c
 	registerSystemRoutes(secured, eventsH, mw)
 }
 
-// registerSetupRoutes: reachable before the appliance has an owner. SetupGate lets these through;
-// once bootstrapped, Bootstrap itself returns 409 (DECISIONS.md A12).
 func registerSetupRoutes(api *echo.Group, h *handlers.AuthHandler) {
 	setup := api.Group("/setup")
 	setup.GET("/status", h.SetupStatus)
@@ -61,16 +46,12 @@ func registerSetupRoutes(api *echo.Group, h *handlers.AuthHandler) {
 func registerAuthRoutes(api *echo.Group, h *handlers.AuthHandler, mw *middleware.Set, cfg *config.Config) {
 	group := api.Group("/auth")
 
-	// The credential endpoints carry the per-IP rate limits. They are applied here rather than
-	// globally so that an attacker grinding on /auth/login cannot also exhaust the limit for
-	// legitimate traffic elsewhere (CLAUDE.md 6.2, DECISIONS.md A29).
 	limits := middleware.LoginRateLimit(cfg.Auth.RateLimit)
 
 	group.POST("/login", h.Login, limits...)
 	group.POST("/recovery", h.Recover, limits...)
 	group.GET("/password-policy", h.PasswordPolicy)
 
-	// Authenticated auth routes.
 	secured := group.Group("", mw.Authenticated(), middleware.NoStore(), mw.CSRF())
 	secured.POST("/logout", h.Logout)
 	secured.POST("/logout-all", h.LogoutAll)
@@ -94,9 +75,6 @@ func registerDeviceRoutes(g *echo.Group, h *handlers.DeviceHandler, mw *middlewa
 	devices.GET("/:id/sessions", h.Sessions, mw.RequirePermission(auth.PermDeviceRead))
 	devices.GET("/:id/leases", h.Leases, mw.RequirePermission(auth.PermDeviceRead))
 	devices.GET("/:id/fingerprints", h.Fingerprints, mw.RequirePermission(auth.PermDeviceRead))
-
-	// These two are device sub-resources but carry the permission of the data they return, not of
-	// the device (CLAUDE.md 8).
 	devices.GET("/:id/domains", h.Domains, mw.RequirePermission(auth.PermDNSRead))
 	devices.GET("/:id/alerts", h.Alerts, mw.RequirePermission(auth.PermAlertRead))
 
@@ -139,7 +117,7 @@ func registerFirewallRoutes(g *echo.Group, h *handlers.NetworkHandler, mw *middl
 	firewall.GET("/deviations", h.Deviations, mw.RequirePermission(auth.PermFirewallRead))
 	firewall.GET("/preview", h.Preview, mw.RequirePermission(auth.PermFirewallRead))
 	firewall.POST("/apply", h.ApplyFirewall, mw.RequirePermission(auth.PermFirewallApply))
-	// Rollback is not in CLAUDE.md 8 but Rollback() and firewall.rollback are (DECISIONS.md A13).
+	// Rollback has no route in the original surface, but Rollback() and firewall.rollback exist.
 	firewall.POST("/rollback", h.RollbackFirewall, mw.RequirePermission(auth.PermFirewallApply))
 }
 
@@ -181,17 +159,12 @@ func registerUserRoutes(g *echo.Group, h *handlers.EventsHandler, a *handlers.Au
 	users.DELETE("/:id", h.DeleteUser, mw.RequirePermission(auth.PermUserDelete))
 	users.GET("/:id/sessions", h.ListUserSessions, mw.RequirePermission(auth.PermSessionReadAll))
 
-	// Own sessions need no permission: a user may always see and revoke their own. Revoking
-	// someone else's is checked in the service, which returns 404 rather than 403 so session IDs
-	// stay unenumerable (DECISIONS.md A25).
 	sessions := g.Group("/sessions")
 	sessions.GET("", h.ListOwnSessions)
 	sessions.DELETE("/:id", h.RevokeSession)
 
 	roles := g.Group("/roles")
 	roles.GET("", a.Roles)
-	// Registered as 501 so the contract is explicit in OpenAPI rather than an undocumented 404
-	// (DECISIONS.md A26).
 	roles.POST("", a.CreateRole, mw.RequirePermission(auth.PermUserWrite))
 
 	audit := g.Group("/audit")
@@ -202,10 +175,6 @@ func registerUserRoutes(g *echo.Group, h *handlers.EventsHandler, a *handlers.Au
 func registerSystemRoutes(g *echo.Group, h *handlers.EventsHandler, mw *middleware.Set) {
 	system := g.Group("/system")
 	system.GET("/status", h.SystemStatus, mw.RequirePermission(auth.PermSystemRead))
-
-	// Whole-appliance operations are owner-only and re-authenticate in the handler. The permission
-	// matrix has no finer-grained bit for them, and owner-only is the intended bar
-	// (DECISIONS.md A24).
 	system.POST("/factory-reset", h.FactoryReset, mw.RequireRole(models.RoleOwner))
 	system.POST("/reboot", h.Reboot, mw.RequireRole(models.RoleOwner))
 

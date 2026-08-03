@@ -28,7 +28,7 @@ func migratedDB(t *testing.T) *gorm.DB {
 
 // TestNoMangledIdentifiers guards against GORM's naming strategy splitting an initialism character
 // by character. It knows ID, API and a few others; it does not know VID, CIDR, OUI, PSK or TOTP,
-// and turns them into v_id, subnet_c_id_r, o_ui_vendor and so on (DECISIONS.md A46).
+// and turns them into v_id, subnet_c_id_r, o_ui_vendor and so on.
 //
 // This is worth a standing test rather than a one-off fix. The names are only visible in generated
 // DDL, so a field added later goes unnoticed until someone writes SQL against it — and by then the
@@ -119,7 +119,7 @@ func TestExpectedColumnNames(t *testing.T) {
 	}
 }
 
-// TestExpectedTableNames pins the table names the spec refers to.
+// TestExpectedTableNames pins the table names hand-written SQL refers to.
 func TestExpectedTableNames(t *testing.T) {
 	db := migratedDB(t)
 

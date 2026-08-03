@@ -44,51 +44,29 @@ type PolicyRule struct {
 	Comment string
 }
 
-// FirewallRule is a rule actually enforced. The database holds intent; nftables is rendered from
-// it and applied atomically, never the reverse (CLAUDE.md 1).
-//
-// Invariant, enforced in the service layer: Scope=vlan implies VLANID != nil, Scope=device
-// implies DeviceID != nil. SQLite's limited ALTER TABLE support and GORM AutoMigrate's lack of
-// CHECK support make this awkward in the schema today.
 // TODO(migrations): promote to a CHECK constraint with versioned migrations.
 type FirewallRule struct {
-	ID       uint      `gorm:"primaryKey"`
-	Scope    RuleScope `gorm:"not null;index"`
-	VLANID   *uint     `gorm:"index"`
-	DeviceID *string   `gorm:"index"`
-
-	// Origin makes deviation from the preset visible in the UI and lets automatic rules expire
-	// (CLAUDE.md 1). OriginRef points at the PolicyRule this was materialised from when
-	// Origin=profile, which is what makes the field-by-field deviation diff possible
-	// (DECISIONS.md A19).
+	ID        uint       `gorm:"primaryKey"`
+	Scope     RuleScope  `gorm:"not null;index"`
+	VLANID    *uint      `gorm:"index"`
+	DeviceID  *string    `gorm:"index"`
 	Origin    RuleOrigin `gorm:"not null;index"`
 	OriginRef *uint
 
 	Priority  int       `gorm:"not null"`
 	Direction Direction `gorm:"not null"`
 	Protocol  string
-
-	// DstZone mirrors PolicyRule.DstZone and is carried through materialisation. Without it
-	// DstZone=internet would have to collapse into a DstIP string, which is lossy, and DstIP=""
-	// would be ambiguous with "any" (DECISIONS.md A21).
 	DstZone   string
-	DstIP     string // resolved or explicitly configured address
+	DstIP     string
 	DstPort   *int
 	DstDomain string
 
-	Action RuleAction `gorm:"not null"`
-
-	// ExpiresAt ultimately maps onto an ipset with a native timeout: the database holds intent,
-	// the kernel enforces expiry. Nothing deletes expired rows, so every read path must apply the
-	// canonical active predicate — see repository.ActiveFirewallRules (DECISIONS.md A20).
+	Action    RuleAction `gorm:"not null"`
 	ExpiresAt *time.Time `gorm:"index:idx_fw_active"`
 	Enabled   bool       `gorm:"not null;default:true;index:idx_fw_active"`
 
 	Comment   string
 	CreatedAt time.Time
-	// UpdatedAt is not in CLAUDE.md 5.2, but PATCH /firewall/rules/:id exists and
-	// firewall.rule_update is audited, so the row needs somewhere to record it
-	// (DECISIONS.md A18).
 	UpdatedAt time.Time
 }
 

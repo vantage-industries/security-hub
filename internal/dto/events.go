@@ -5,10 +5,6 @@ import (
 	"security-hub/internal/service"
 )
 
-// Alert is one detection event.
-//
-// RawPayload is deliberately omitted from list responses: it is the unparsed EVE JSON, it can be
-// large, and nothing in the UI renders it. GET /alerts/:id includes it for the detail view.
 type Alert struct {
 	ID              uint    `json:"id"`
 	Timestamp       string  `json:"timestamp"`
@@ -83,10 +79,6 @@ func NewDNSDomains(domains []models.DNSDomain) []DNSDomain {
 	return out
 }
 
-// SystemStatus is GET /system/status (DECISIONS.md A37).
-//
-// A degraded subsystem is reported as a field rather than an error: a status endpoint that fails
-// when something is wrong is useless exactly when it is needed.
 type SystemStatus struct {
 	Version       string         `json:"version"`
 	UptimeSeconds int64          `json:"uptime_seconds"`
@@ -160,7 +152,6 @@ func NewSystemStatus(s service.Status) SystemStatus {
 	}
 }
 
-// VerifyAuditResponse is GET /audit/verify (CLAUDE.md 13.9).
 type VerifyAuditResponse struct {
 	Valid      bool   `json:"valid"`
 	BrokenAtID *uint  `json:"broken_at_id,omitempty"`

@@ -15,12 +15,6 @@ import (
 	"security-hub/internal/repository"
 )
 
-// AuthService implements CLAUDE.md 6.2: authentication, sessions, MFA and credential changes.
-//
-// One rule shapes every error path here: authentication failures return a single generic error
-// regardless of cause. Whether the username exists, whether the password or the TOTP code was
-// wrong, whether the account is locked or disabled — all of it collapses to ErrInvalidCredentials
-// (CLAUDE.md 6.1, 10). Anything else is a username oracle.
 type AuthService struct {
 	deps     Deps
 	sessions *auth.SessionManager
@@ -33,7 +27,6 @@ func NewAuthService(deps Deps, sessions *auth.SessionManager, totp *auth.TOTPMan
 }
 
 var (
-	// ErrInvalidCredentials is the only authentication failure a caller ever sees.
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrMFARequired        = errors.New("mfa code required")
 	ErrSessionNotFound    = errors.New("session not found")
@@ -42,7 +35,6 @@ var (
 	ErrUserNotFound       = errors.New("user not found")
 )
 
-// LoginRequest is a login attempt.
 type LoginRequest struct {
 	Username  string
 	Password  string
@@ -50,8 +42,6 @@ type LoginRequest struct {
 	IPAddress string
 	UserAgent string
 }
-
-// LoginResult is either a established session or a demand for a second factor.
 type LoginResult struct {
 	MFARequired bool
 	Token       string
@@ -60,12 +50,6 @@ type LoginResult struct {
 	User        models.User
 }
 
-// Login authenticates a user and establishes a session.
-//
-// The response time is padded to a constant floor before returning, on every path including
-// failure (CLAUDE.md 6.2). Without it, a nonexistent username returns measurably faster than a
-// real one with a wrong password, because only the latter pays for Argon2id — the generic error
-// message would be undermined by the clock.
 func (s *AuthService) Login(ctx context.Context, req LoginRequest) (LoginResult, error) {
 	defer s.padTiming(time.Now())
 
@@ -91,15 +75,11 @@ func (s *AuthService) Login(ctx context.Context, req LoginRequest) (LoginResult,
 		return LoginResult{}, ErrInvalidCredentials
 	}
 
-	// MFA. The password verified, so reporting that a code is needed discloses only that the
-	// credentials were right — unavoidable, and accepted (DECISIONS.md A28).
 	if user.TOTPEnabled {
 		if req.TOTPCode == "" {
 			return LoginResult{MFARequired: true}, ErrMFARequired
 		}
 		if err := s.totp.Verify(ctx, s.deps.DB.WithContext(ctx), user.ID, user.TOTPSecret, req.TOTPCode); err != nil {
-			// A wrong code counts as one failed attempt, exactly like a wrong password, and
-			// returns the same generic error.
 			if err := s.recordFailure(ctx, user); err != nil {
 				return LoginResult{}, err
 			}
@@ -117,8 +97,6 @@ func (s *AuthService) Login(ctx context.Context, req LoginRequest) (LoginResult,
 		if err := repository.CreateSession(tx, &issued.Session); err != nil {
 			return fmt.Errorf("create session: %w", err)
 		}
-
-		// Transparent rehash: parameters can be raised later without forcing a password reset.
 		if auth.NeedsRehash(user.PasswordHash) {
 			if rehashed, err := auth.HashPassword(req.Password); err == nil {
 				user.PasswordHash = rehashed
@@ -149,7 +127,6 @@ func (s *AuthService) Login(ctx context.Context, req LoginRequest) (LoginResult,
 	return result, nil
 }
 
-// Logout revokes the current session.
 func (s *AuthService) Logout(ctx context.Context, sessionID string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		if err := repository.RevokeSession(tx, sessionID, models.RevokedLogout); err != nil {
@@ -163,7 +140,6 @@ func (s *AuthService) Logout(ctx context.Context, sessionID string, actor auth.A
 	})
 }
 
-// LogoutAll revokes every session the user holds, including the current one.
 func (s *AuthService) LogoutAll(ctx context.Context, userID string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		if err := repository.RevokeAllForUser(tx, userID, "", models.RevokedLogoutAll); err != nil {
@@ -177,10 +153,6 @@ func (s *AuthService) LogoutAll(ctx context.Context, userID string, actor auth.A
 	})
 }
 
-// Authenticate resolves a session token into its session and user, sliding the idle window.
-//
-// This is what the authn middleware calls on every request. The token is looked up by hash, never
-// by value, so the database never holds anything that could be replayed if disclosed.
 func (s *AuthService) Authenticate(ctx context.Context, token string) (models.Session, models.User, error) {
 	db := s.deps.DB.WithContext(ctx)
 
@@ -192,8 +164,6 @@ func (s *AuthService) Authenticate(ctx context.Context, token string) (models.Se
 	now := time.Now().UTC()
 	refreshed, err := s.sessions.Validate(session, now)
 	if err != nil {
-		// An expired session is revoked so it cannot linger as a valid-looking row, and the event
-		// is auditable (CLAUDE.md 6.4 lists auth.session_expired).
 		if errors.Is(err, auth.ErrSessionExpired) {
 			_ = repository.RevokeSession(db, session.ID, models.RevokedExpired)
 		}
@@ -206,9 +176,6 @@ func (s *AuthService) Authenticate(ctx context.Context, token string) (models.Se
 		// working immediately rather than at its next expiry.
 		return models.Session{}, models.User{}, ErrInvalidCredentials
 	}
-
-	// Slide the idle window. This is a write on every request, which the single connection makes
-	// cheap enough, and it is what makes the idle timeout mean "inactive" rather than "old".
 	session.LastActiveAt = now
 	session.IdleExpiresAt = refreshed
 	if err := db.Model(&models.Session{}).Where("id = ?", session.ID).
@@ -219,22 +186,14 @@ func (s *AuthService) Authenticate(ctx context.Context, token string) (models.Se
 	return session, user, nil
 }
 
-// CSRFTokenFor returns the token GET /auth/session must hand back (DECISIONS.md A14).
 func (s *AuthService) CSRFTokenFor(ctx context.Context, session models.Session) (string, error) {
 	return s.sessions.DeriveCSRFToken(ctx, session.ID, session.CSRFEpoch)
 }
 
-// VerifyCSRF checks a presented token against its session.
 func (s *AuthService) VerifyCSRF(ctx context.Context, session models.Session, presented string) error {
 	return s.sessions.VerifyCSRFToken(ctx, session, presented)
 }
 
-// ChangePassword updates a password and rotates every credential that depended on it.
-//
-// Three things happen together, and CLAUDE.md 6.2/13.8 require all three: the password changes,
-// *other* sessions are revoked, and the current session's token is rotated. Revoking the current
-// session too would log the user out of the request they are making; leaving it unrotated would
-// let a token captured before the change survive it.
 func (s *AuthService) ChangePassword(ctx context.Context, userID, sessionID, currentPassword, newPassword string, actor auth.Actor) (newToken, newCSRF string, err error) {
 	err = database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		user, err := repository.GetUser(tx, userID)
@@ -292,9 +251,6 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID, sessionID, cur
 	return newToken, newCSRF, err
 }
 
-// SetupMFA begins TOTP enrolment. Enrolment is two-phase: the secret is issued here but MFA only
-// becomes active once ConfirmMFA verifies a live code (CLAUDE.md 6.2), so a user cannot lock
-// themselves out with a secret they failed to scan.
 func (s *AuthService) SetupMFA(ctx context.Context, userID string, actor auth.Actor) (auth.Enrolment, error) {
 	var enrolment auth.Enrolment
 
@@ -312,7 +268,7 @@ func (s *AuthService) SetupMFA(ctx context.Context, userID string, actor auth.Ac
 			return err
 		}
 		user.TOTPSecret = enrolment.EncryptedSecret
-		user.TOTPEnabled = false // still pending confirmation
+		user.TOTPEnabled = false
 		if err := repository.UpdateUser(tx, &user); err != nil {
 			return fmt.Errorf("store pending totp secret: %w", err)
 		}
@@ -326,7 +282,6 @@ func (s *AuthService) SetupMFA(ctx context.Context, userID string, actor auth.Ac
 	return enrolment, err
 }
 
-// ConfirmMFA activates TOTP and issues recovery codes, shown exactly once.
 func (s *AuthService) ConfirmMFA(ctx context.Context, userID, code string, actor auth.Actor) ([]string, error) {
 	var codes []string
 
@@ -376,8 +331,6 @@ func (s *AuthService) ConfirmMFA(ctx context.Context, userID, code string, actor
 	return codes, err
 }
 
-// DisableMFA turns TOTP off. It requires both the password and a live code: disabling a second
-// factor is itself a privileged act, and a hijacked session must not be able to do it alone.
 func (s *AuthService) DisableMFA(ctx context.Context, userID, password, code string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		user, err := repository.GetUser(tx, userID)
@@ -412,7 +365,6 @@ func (s *AuthService) DisableMFA(ctx context.Context, userID, password, code str
 	})
 }
 
-// RegenerateRecoveryCodes issues a fresh set, voiding the old ones.
 func (s *AuthService) RegenerateRecoveryCodes(ctx context.Context, userID, password, code string, actor auth.Actor) ([]string, error) {
 	var codes []string
 
@@ -454,11 +406,6 @@ func (s *AuthService) RegenerateRecoveryCodes(ctx context.Context, userID, passw
 	return codes, err
 }
 
-// Recover resets a password using a single-use recovery code.
-//
-// This is the offline account-recovery path: no email, because there may be no internet
-// (CLAUDE.md 6.2). Every failure mode returns the generic error, and the timing floor applies, for
-// the same reason it does on login.
 func (s *AuthService) Recover(ctx context.Context, username, recoveryCode, newPassword, ip, userAgent string) error {
 	defer s.padTiming(time.Now())
 
@@ -483,15 +430,12 @@ func (s *AuthService) Recover(ctx context.Context, username, recoveryCode, newPa
 		user.PasswordAlgo = auth.PasswordAlgoArgon2id
 		user.PasswordChangedAt = time.Now().UTC()
 		user.MustChangePassword = false
-		// Recovery clears a lockout: the whole point is to restore access to the rightful owner,
-		// and leaving them locked out would defeat it.
 		user.FailedLoginCount = 0
 		user.LockedUntil = nil
 		if err := repository.UpdateUser(tx, &user); err != nil {
 			return fmt.Errorf("reset password: %w", err)
 		}
 
-		// Every existing session dies: recovery implies the account may have been compromised.
 		if err := repository.RevokeAllForUser(tx, user.ID, "", models.RevokedPasswordChange); err != nil {
 			return fmt.Errorf("revoke sessions: %w", err)
 		}
@@ -507,16 +451,10 @@ func (s *AuthService) Recover(ctx context.Context, username, recoveryCode, newPa
 	})
 }
 
-// PasswordPolicy describes the rules for GET /auth/password-policy.
 func (s *AuthService) PasswordPolicy() auth.PasswordPolicy {
 	return auth.PolicyFor(s.cfg.PasswordMinLength, s.cfg.PasswordMaxLength)
 }
 
-// recordFailure applies CLAUDE.md 6.2's per-account brute-force controls.
-//
-// The lockout auto-expires deliberately: a permanent lock would turn the login form into a
-// denial-of-service vector against the household's own administrator, who has no support desk to
-// call.
 func (s *AuthService) recordFailure(ctx context.Context, user models.User) error {
 	user.FailedLoginCount++
 
@@ -532,14 +470,10 @@ func (s *AuthService) recordFailure(ctx context.Context, user models.User) error
 	}).Error
 }
 
-// BackoffFor returns how long a caller should be delayed after n failures, per CLAUDE.md 6.2's
-// exponential backoff from the third failure. It is exposed so the handler can apply it without
-// reimplementing the schedule.
 func (s *AuthService) BackoffFor(failures int) time.Duration {
 	if failures < s.cfg.BackoffAfterFailures {
 		return 0
 	}
-	// 1s, 2s, 4s, ... capped so a wrong guess never blocks a request thread indefinitely.
 	shift := failures - s.cfg.BackoffAfterFailures
 	if shift > 5 {
 		shift = 5
@@ -547,10 +481,6 @@ func (s *AuthService) BackoffFor(failures int) time.Duration {
 	return time.Duration(1<<shift) * time.Second
 }
 
-// padTiming sleeps until the configured floor has elapsed since start.
-//
-// It runs after the rate limiter, never before: padding applied to an unlimited request stream
-// would be a resource-exhaustion amplifier rather than a defence (DECISIONS.md A29).
 func (s *AuthService) padTiming(start time.Time) {
 	floor := time.Duration(s.cfg.LoginTimingFloorMS) * time.Millisecond
 	if elapsed := time.Since(start); elapsed < floor {
@@ -567,9 +497,6 @@ func (s *AuthService) auditLoginFailure(ctx context.Context, req LoginRequest, u
 	if err != nil {
 		return
 	}
-	// Best-effort: a failure to record must not turn a rejected login into a 500, but the reason
-	// is recorded here even though it is never returned to the caller — that asymmetry is the
-	// point of an audit log.
 	_, _ = s.deps.Audit.Append(ctx, s.deps.DB.WithContext(ctx), auth.Entry{
 		Action: "auth.login", ResourceType: "session", ResourceID: "",
 		Result: models.AuditFailure, Details: details,
@@ -586,8 +513,6 @@ func (s *AuthService) auditPolicyViolation(ctx context.Context, tx *gorm.DB, act
 	}.WithActor(actor))
 }
 
-// lockReason names why an account could not authenticate, for the audit log only. It is never
-// returned to the caller.
 func lockReason(user models.User, now time.Time) string {
 	switch {
 	case user.IsLockedAt(now):
@@ -608,13 +533,6 @@ func actorFor(user models.User, sessionID, ip, userAgent string) auth.Actor {
 	}
 }
 
-// AuditDenial records an authz.denied entry for a rejected request.
-//
-// CLAUDE.md 6.4 requires every 403 to be audited with the required permission in Details, and 13.6
-// asserts it: without this the audit log would show which actions succeeded but never which were
-// attempted and refused, which is exactly the pattern an intrusion produces.
-//
-// Best-effort by design — a failure to write must not turn a correct 403 into a 500.
 func (s *AuthService) AuditDenial(ctx context.Context, actor auth.Actor, details string) {
 	_, _ = s.deps.Audit.Append(ctx, s.deps.DB.WithContext(ctx), auth.Entry{
 		Action:       "authz.denied",

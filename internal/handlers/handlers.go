@@ -1,12 +1,3 @@
-// Package handlers holds the Echo handlers.
-//
-// Handlers are deliberately thin: bind, call one service method, convert to a DTO. Domain logic
-// lives in internal/service, so the same operation behaves identically however it is reached — the
-// reclassification flow is the clearest case, with four callers and one implementation
-// (CLAUDE.md 8).
-//
-// A handler never returns a GORM model (CLAUDE.md 10, DECISIONS.md C4) and never carries a
-// TODO(system) marker (CLAUDE.md 13.13).
 package handlers
 
 import (
@@ -24,8 +15,6 @@ import (
 	"security-hub/internal/service"
 )
 
-// Deps is everything the handlers need. One struct, assembled once in cmd/api, so adding a domain
-// does not ripple through every constructor signature.
 type Deps struct {
 	Config         *config.Config
 	Auth           *service.AuthService
@@ -42,8 +31,6 @@ type Deps struct {
 	System         *service.SystemService
 }
 
-// Error codes returned by more than one handler. Domain-specific codes are declared beside the
-// handler that returns them (DECISIONS.md C6).
 const (
 	codeDeviceNotFound     = "device_not_found"
 	codeVLANNotFound       = "vlan_not_found"
@@ -61,11 +48,6 @@ const (
 	codeInvalidCredentials = "invalid_credentials"
 )
 
-// translate maps a domain error onto the CLAUDE.md 10 envelope.
-//
-// It is the single place service errors become HTTP, so a status cannot drift between two handlers
-// that return the same error. Anything unrecognised becomes an opaque 500 — a service error whose
-// text was written for an operator must not be echoed to a client.
 func translate(err error) error {
 	if err == nil {
 		return nil
@@ -75,14 +57,9 @@ func translate(err error) error {
 	}
 
 	switch {
-	// Authentication and authorization. Every credential failure collapses to one code and one
-	// message, whatever actually went wrong (CLAUDE.md 6.1, 10).
 	case errors.Is(err, service.ErrInvalidCredentials):
 		return apierr.New(http.StatusUnauthorized, codeInvalidCredentials,
 			"Invalid credentials.")
-	// Every role-management refusal returns the same generic 403. The caller learns the action was
-	// refused, not which internal rule refused it — telling an admin "you may not create another
-	// admin" versus "you may not escalate" maps out the authority model for them.
 	case errors.Is(err, auth.ErrCannotManageRole),
 		errors.Is(err, auth.ErrCannotEscalate),
 		errors.Is(err, auth.ErrCannotChangeOwnRole),
@@ -91,7 +68,6 @@ func translate(err error) error {
 		return apierr.Forbidden(apierr.CodePermissionDenied,
 			"You do not have permission to perform this action.")
 
-	// Not found.
 	case errors.Is(err, service.ErrDeviceNotFound):
 		return apierr.NotFound(codeDeviceNotFound, "Device not found.")
 	case errors.Is(err, service.ErrVLANNotFound):
@@ -113,7 +89,6 @@ func translate(err error) error {
 	case errors.Is(err, service.ErrWiFiNotConfigured):
 		return apierr.NotFound("wifi_not_configured", "WiFi settings have not been initialised.")
 
-	// Conflicts: the request is well-formed but the resource is in the wrong state.
 	case errors.Is(err, service.ErrVLANNotDeployed):
 		return apierr.Conflict(codeVLANNotDeployed,
 			"That VLAN is reserved and not deployed; devices cannot be placed in it.")
@@ -148,7 +123,6 @@ func translate(err error) error {
 		return apierr.Conflict("address_pool_exhausted",
 			"No addresses are available in that VLAN's pool.")
 
-	// Bad requests.
 	case errors.Is(err, service.ErrInvalidRule):
 		return apierr.BadRequest(codeInvalidRule, err.Error())
 	case errors.Is(err, service.ErrInvalidUsername):
@@ -162,7 +136,6 @@ func translate(err error) error {
 	case errors.Is(err, service.ErrInvalidSetupToken):
 		return apierr.BadRequest("invalid_setup_token", "The setup token is not valid.")
 
-	// The password policy message is safe to display: it describes the rule, never the value.
 	case errors.Is(err, auth.ErrWeakPassword):
 		return apierr.BadRequest("weak_password", err.Error())
 
@@ -171,7 +144,6 @@ func translate(err error) error {
 	}
 }
 
-// page reads the list envelope's pagination parameters.
 func page(c echo.Context) dto.Page {
 	p := dto.Page{
 		Limit:  intQuery(c, "limit", 0),
@@ -193,7 +165,6 @@ func intQuery(c echo.Context, name string, fallback int) int {
 	return v
 }
 
-// uintParam reads a numeric path parameter.
 func uintParam(c echo.Context, name string) (uint, error) {
 	raw := c.Param(name)
 	v, err := strconv.ParseUint(raw, 10, 32)
@@ -203,11 +174,8 @@ func uintParam(c echo.Context, name string) (uint, error) {
 	return uint(v), nil
 }
 
-// actor is the audit identity for the current request.
 func actor(c echo.Context) auth.Actor { return middleware.ActorFrom(c) }
 
-// principal is the authenticated identity. Handlers reached through Authenticated can rely on it
-// being present; the false branch is a programming error rather than a client one.
 func principal(c echo.Context) (middleware.Principal, error) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
@@ -217,8 +185,6 @@ func principal(c echo.Context) (middleware.Principal, error) {
 	return p, nil
 }
 
-// boolQuery parses an optional boolean filter. A malformed value is ignored rather than rejected:
-// list filters are conveniences, and failing the whole request over one is unhelpful.
 func boolQuery(c echo.Context, name string) *bool {
 	raw := c.QueryParam(name)
 	if raw == "" {
@@ -231,11 +197,8 @@ func boolQuery(c echo.Context, name string) *bool {
 	return &v
 }
 
-// apiBadRequest is a shorthand for the common 400.
 func apiBadRequest(code, message string) error { return apierr.BadRequest(code, message) }
 
-// uintQuery parses a numeric query parameter, rejecting a malformed one rather than ignoring it:
-// a filter the caller meant to apply must not silently widen the result set.
 func uintQuery(raw string) (uint, error) {
 	v, err := strconv.ParseUint(raw, 10, 32)
 	if err != nil {

@@ -30,7 +30,7 @@ func openAuditDB(t *testing.T, path string) *gorm.DB {
 	return db
 }
 
-// TestChainSurvivesReopen is the test that matters (CLAUDE.md 13.9).
+// TestChainSurvivesReopen is the test that matters.
 //
 // Verifying a chain in the same process that wrote it proves very little: the in-memory values are
 // whatever the code just computed. The failure this guards against is a hash preimage that is not
@@ -92,7 +92,7 @@ func TestChainSurvivesReopen(t *testing.T) {
 	}
 }
 
-// TestVerifyDetectsTampering covers CLAUDE.md 13.9's second half: editing a row must be detected,
+// TestVerifyDetectsTampering covers the second half: editing a row must be detected,
 // and the reported ID must be the right one.
 func TestVerifyDetectsTampering(t *testing.T) {
 	ctx := context.Background()
@@ -274,7 +274,7 @@ func TestCanonicalJSONIsStable(t *testing.T) {
 	}
 }
 
-// TestDiffRedactsUnknownFields is CLAUDE.md 13.14 at the unit level: a field that is not on the
+// TestDiffRedactsUnknownFields is the redaction rule at the unit level: a field that is not on the
 // allow-list must not reach Details, even when the caller passes it in.
 func TestDiffRedactsUnknownFields(t *testing.T) {
 	before := map[string]any{
@@ -327,7 +327,7 @@ func TestDiffUnknownResourceTypeLogsNothing(t *testing.T) {
 	}
 }
 
-// TestDeniedDetailsNamesPermission backs CLAUDE.md 13.6, which requires the required permission to
+// TestDeniedDetailsNamesPermission backs the requirement that the required permission
 // appear in the authz.denied entry.
 func TestDeniedDetailsNamesPermission(t *testing.T) {
 	details, err := auth.DeniedDetails(auth.PermDeviceClassify, "POST", "/api/v1/devices/:id/classify")
@@ -353,7 +353,7 @@ func TestAppendRejectsInvalidEntries(t *testing.T) {
 }
 
 // TestAppendJoinsCallerTransaction confirms an audit write composes with the reclassification
-// transaction (CLAUDE.md 8) rather than deadlocking against it on the single connection.
+// transaction rather than deadlocking against it on the single connection.
 func TestAppendJoinsCallerTransaction(t *testing.T) {
 	db := openAuditDB(t, filepath.Join(t.TempDir(), "tx.db"))
 	appender := auth.NewAppender()
@@ -379,7 +379,7 @@ func TestAppendJoinsCallerTransaction(t *testing.T) {
 			t.Fatalf("append inside a transaction: %v", err)
 		}
 	case <-ctx.Done():
-		t.Fatal("append deadlocked inside the caller's transaction (DECISIONS.md A38)")
+		t.Fatal("append deadlocked inside the caller's transaction")
 	}
 }
 

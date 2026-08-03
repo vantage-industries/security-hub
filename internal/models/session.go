@@ -58,16 +58,7 @@ func (r AuditResult) Valid() bool {
 
 const GenesisPrevHash = "0000000000000000000000000000000000000000000000000000000000000000"
 
-// AuditLog is one tamper-evident accountability record.
-//
-// This is the "second A" most implementations skip, and for this product it is a feature rather
-// than overhead (CLAUDE.md 6.4).
-//
-// Append-only by design. It must never gain UpdatedAt or DeletedAt: mutable-row semantics would
-// undermine the hash chain (CLAUDE.md 5.4). The repository exposes only Append and read methods,
-// and no update or delete endpoint exists.
-// TODO(migrations): add SQLite triggers rejecting UPDATE and DELETE on audit_logs, to enforce
-// this at the storage layer rather than by convention.
+// TODO(migrations): add SQLite triggers rejecting UPDATE and DELETE on audit_logs, to enforce this at the storage layer rather than by convention.
 type AuditLog struct {
 	ID            uint      `gorm:"primaryKey"`
 	Timestamp     time.Time `gorm:"not null;index:idx_audit_ts,sort:desc"`

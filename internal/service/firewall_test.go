@@ -134,7 +134,7 @@ func TestDeviationsReportsRemoved(t *testing.T) {
 	}
 }
 
-// TestExpiredRuleIsNotEnforced pins the canonical active predicate (DECISIONS.md A20). Nothing
+// TestExpiredRuleIsNotEnforced pins the canonical active predicate. Nothing
 // deletes expired rows, so a read path that forgot the predicate would keep reporting — and
 // rendering — a rule the kernel stopped enforcing.
 func TestExpiredRuleIsNotEnforced(t *testing.T) {
@@ -170,8 +170,8 @@ func TestExpiredRuleIsNotEnforced(t *testing.T) {
 	}
 }
 
-// TestRenderProducesValidNftablesStructure is CLAUDE.md 13.11. CLAUDE.md 14 forbids invoking nft,
-// so this asserts structure rather than shelling out to a parser.
+// TestRenderProducesValidNftablesStructure asserts structure rather than shelling out to a
+// parser, since invoking a real nft is forbidden.
 func TestRenderProducesValidNftablesStructure(t *testing.T) {
 	_, _, deps := deviationFixture(t)
 
@@ -246,7 +246,7 @@ func TestCreateForcesUserOrigin(t *testing.T) {
 	}
 }
 
-// TestCreateRejectsScopeViolations pins the CLAUDE.md 5.2 invariant the schema cannot express yet.
+// TestCreateRejectsScopeViolations pins the invariant the schema cannot express yet.
 func TestCreateRejectsScopeViolations(t *testing.T) {
 	_, fw, _ := deviationFixture(t)
 
@@ -259,7 +259,7 @@ func TestCreateRejectsScopeViolations(t *testing.T) {
 	}
 }
 
-// TestApplyAndRollback covers the generation bookkeeping DECISIONS.md A13 added.
+// TestApplyAndRollback covers the generation bookkeeping.
 func TestApplyAndRollback(t *testing.T) {
 	_, fw, _ := deviationFixture(t)
 	ctx := context.Background()

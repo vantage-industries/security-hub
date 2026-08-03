@@ -13,18 +13,18 @@ import (
 )
 
 // OUIResolver is the mock system.OUIResolver. Unlike the rest of this package it performs a real
-// lookup against the database rather than returning synthetic data — CLAUDE.md 13.12 makes this
+// lookup against the database rather than returning synthetic data — this makes
 // one of the two acceptance-critical implementations.
 type OUIResolver struct {
 	db *gorm.DB
 }
 
 // NewOUIResolver builds an OUIResolver backed by db. The oui_vendors table is expected to be
-// populated by the seed (CLAUDE.md 9); an empty table simply means every lookup misses.
+// populated by the seed; an empty table simply means every lookup misses.
 //
 // db is only the fallback: every query resolves its handle through database.FromContext, so a
 // lookup performed inside a caller's transaction joins it. A read blocks on the single connection
-// just as readily as a write (DECISIONS.md A38b), and device onboarding does look up a vendor
+// just as readily as a write, and device onboarding does look up a vendor
 // inside the classification transaction.
 func NewOUIResolver(db *gorm.DB) *OUIResolver {
 	return &OUIResolver{db: db}
@@ -33,7 +33,7 @@ func NewOUIResolver(db *gorm.DB) *OUIResolver {
 var _ system.OUIResolver = (*OUIResolver)(nil)
 
 // Lookup normalises mac via models.NormalizeMAC — never with ad-hoc string surgery, per
-// DECISIONS.md C5, since the OUI prefix match below slices this exact normal form by character
+// Normalisation lives in exactly one place, since the OUI prefix match below slices this exact normal form by character
 // offset and a second, slightly different normaliser would silently desync the two.
 //
 // A locally administered address is randomised by construction and was never assigned an OUI, so
@@ -74,6 +74,6 @@ func (r *OUIResolver) Lookup(ctx context.Context, mac string) (vendor string, ra
 	}
 
 	// Not found is not an error: most addresses in a home network's OUI space simply are not in
-	// the seeded lab vendor list (CLAUDE.md 14 keeps real IEEE ingestion out of scope).
+	// the seeded lab vendor list.
 	return "", false, nil
 }

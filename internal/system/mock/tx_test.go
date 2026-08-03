@@ -15,10 +15,9 @@ import (
 )
 
 // The reclassification flow runs as one transaction and calls into the system layer from inside it
-// (CLAUDE.md 8, step 4). CLAUDE.md 7 declares those interfaces without a *gorm.DB parameter, so an
+// The spec declares those interfaces without a *gorm.DB parameter, so an
 // implementation that kept its own handle would open a second connection against
 // SetMaxOpenConns(1) and block on the pool forever — no error, no timeout, the request just hangs
-// (DECISIONS.md A38b).
 //
 // Every test here therefore runs under a deadline. A regression does not produce a wrong value; it
 // produces silence, and a test without a deadline would hang the whole suite instead of failing.
@@ -84,7 +83,7 @@ func runUnderDeadline(t *testing.T, what string, fn func(ctx context.Context) er
 		}
 	case <-ctx.Done():
 		t.Fatalf("%s deadlocked inside the caller's transaction: the implementation is not "+
-			"resolving its handle via database.FromContext (DECISIONS.md A38b)", what)
+			"resolving its handle via database.FromContext", what)
 	}
 }
 

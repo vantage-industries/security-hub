@@ -25,7 +25,72 @@ import (
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.1.0-mockup"
+const version = "0.2.0-mockup"
+
+//	@title SecurityHub API
+//	@version 0.2.0-mockup
+//	@description Central security node for IoT networks: router, access point and IDS/IPS in one appliance.
+//	@description Devices are identified by a per-device PSK rather than a MAC address, land in the
+//	@description quarantine VLAN first, and are then classified into a target segment. The database is the
+//	@description source of truth; the nftables ruleset is a rendered artifact.
+//	@description
+//	@description Every route except /healthz, /setup/*, /auth/login, /auth/recovery, /auth/password-policy and
+//	@description /swagger/* requires a session. The permission each route requires is stated in its description.
+//	@description
+//	@description On a fresh appliance every route answers 503 setup_required until POST /setup/bootstrap has run
+//	@description with the one-time token printed to the console.
+//	@description
+//	@description One route is not listed below: `GET /healthz`, an unauthenticated liveness probe returning
+//	@description `{"status":"ok"}`. It sits outside this document's base path, and swag resolves every route against
+//	@description that base path, so listing it would publish it at the wrong address.
+//
+//	@contact.name SecurityHub
+//	@license.name Proprietary
+//
+//	@host localhost:8080
+//	@BasePath /api/v1
+//	@schemes http https
+//
+//	@securityDefinitions.apikey	CookieAuth
+//	@in cookie
+//	@name sh_session
+//	@description Opaque session token. Set by POST /auth/login as an httpOnly cookie; only its SHA-256 is stored server-side.
+//
+//	@securityDefinitions.apikey	CSRFToken
+//	@in header
+//	@name X-CSRF-Token
+//	@description Required on POST, PUT, PATCH and DELETE. Obtain it from POST /auth/login or GET /auth/session; it is bound to the session and rotates with it.
+//
+//	@tag.name setup
+//	@tag.description First-run bootstrap. Reachable before the appliance has an owner.
+//	@tag.name auth
+//	@tag.description Sessions, passwords, multi-factor and offline recovery.
+//	@tag.name users
+//	@tag.description User administration. An admin may manage operators and viewers, never an owner or another admin.
+//	@tag.name sessions
+//	@tag.description Active sessions and their revocation.
+//	@tag.name audit
+//	@tag.description Append-only, hash-chained audit log.
+//	@tag.name devices
+//	@tag.description Devices, their classification, credentials and timed access.
+//	@tag.name onboarding
+//	@tag.description Devices awaiting an onboarding decision. A projection over devices in the quarantine VLAN.
+//	@tag.name vlans
+//	@tag.description Network segments.
+//	@tag.name policies
+//	@tag.description Policy profiles: the rule templates materialised into firewall rules.
+//	@tag.name firewall
+//	@tag.description Enforced rules, deviation from the preset, and the rendered ruleset.
+//	@tag.name alerts
+//	@tag.description Detection events.
+//	@tag.name quarantine
+//	@tag.description Devices in the quarantine VLAN, however they got there.
+//	@tag.name dns
+//	@tag.description Observed domains per device.
+//	@tag.name wifi
+//	@tag.description Radio configuration. There is exactly one SSID by design.
+//	@tag.name system
+//	@tag.description Appliance status, OUI lookup and whole-appliance operations.
 
 // hostname is reported by GET /system/status. A failure is not fatal: the appliance still works
 // without knowing its own name, and refusing to start over it would be absurd.
@@ -63,9 +128,6 @@ func run() error {
 		return err
 	}
 
-	// The system layer is entirely mocked in this phase. Swapping in a real implementation means
-	// constructing different values here and touching nothing else — no handler, service or route
-	// changes (CLAUDE.md 7).
 	secrets := mock.NewSecretProvider(cfg.Secrets.DeviceKey)
 	deps := service.Deps{
 		DB:       db,
@@ -103,9 +165,6 @@ func run() error {
 		System:         service.NewSystemService(deps, cfg.Database.Path, version),
 	}
 
-	// Reference data. Idempotent: it returns immediately once the VLAN table is populated
-	// (CLAUDE.md 9). No user is ever created here — the first run must go through
-	// /setup/bootstrap (CLAUDE.md 14).
 	if err := seed.Run(context.Background(), db); err != nil {
 		return err
 	}
@@ -113,9 +172,6 @@ func run() error {
 		return err
 	}
 
-	// First-run bootstrap. A token is minted only while the appliance is unclaimed, and any
-	// previous one is invalidated first: a token printed to a console nobody read must not stay
-	// valid across reboots (CLAUDE.md 6.2, DECISIONS.md A12).
 	token, err := setupSvc.EnsureSetupToken(context.Background())
 	if err != nil {
 		return err
@@ -130,7 +186,6 @@ func run() error {
 	return serve(srv, cfg)
 }
 
-// serve runs the server until interrupted, then drains in-flight requests.
 func serve(srv *server.Server, cfg *config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -161,11 +216,6 @@ func serve(srv *server.Server, cfg *config.Config) error {
 	return nil
 }
 
-// gormLogger keeps SQL out of the log outside development.
-//
-// Query logging is useful while developing and actively harmful on a deployed appliance:
-// statements carry their parameter values, and a login query's parameters include a username
-// (CLAUDE.md 13.14).
 func gormLogger(cfg *config.Config) gormlogger.Interface {
 	if cfg.IsDevelopment() {
 		return gormlogger.Default.LogMode(gormlogger.Warn)

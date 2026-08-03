@@ -1,5 +1,3 @@
-// Package config loads the application configuration from config.yaml with environment
-// overrides, and validates the invariants the rest of the system relies on.
 package config
 
 import (
@@ -12,15 +10,11 @@ import (
 	"github.com/spf13/viper"
 )
 
-// Environment names. The value gates development-only behaviour such as `make seed-dev`.
 const (
 	EnvDevelopment = "development"
 	EnvProduction  = "production"
 )
 
-// placeholderDeviceKey is the value shipped in config.yaml. Booting production with it still in
-// place would mean every hub derives identical TOTP-encryption and CSRF-signing keys, so
-// Validate rejects it. See DECISIONS.md A45.
 const placeholderDeviceKey = "CHANGE-ME-development-only-device-key"
 
 type Config struct {
@@ -60,8 +54,6 @@ type DBConfig struct {
 	Path string `mapstructure:"path"`
 }
 
-// DSN builds the connection string. The pragmas are not optional: without foreign_keys(1) every
-// ON DELETE CASCADE declared in the models silently does nothing (CLAUDE.md 3.2).
 func (c DBConfig) DSN() string {
 	return "file:" + c.Path +
 		"?_pragma=foreign_keys(1)" +
@@ -71,15 +63,12 @@ func (c DBConfig) DSN() string {
 }
 
 type CORSConfig struct {
-	// Exact origins only. A wildcard is invalid alongside AllowCredentials and Validate rejects it.
 	AllowedOrigins []string `mapstructure:"allowed_origins"`
 }
 
 type AuthConfig struct {
-	SessionIdleMinutes   int `mapstructure:"session_idle_minutes"`
-	SessionAbsoluteHours int `mapstructure:"session_absolute_hours"`
-	// LoginTimingFloorMS pads every login response to a constant floor so account existence
-	// cannot be timed (CLAUDE.md 6.2).
+	SessionIdleMinutes   int             `mapstructure:"session_idle_minutes"`
+	SessionAbsoluteHours int             `mapstructure:"session_absolute_hours"`
 	LoginTimingFloorMS   int             `mapstructure:"login_timing_floor_ms"`
 	LockoutThreshold     int             `mapstructure:"lockout_threshold"`
 	LockoutMinutes       int             `mapstructure:"lockout_minutes"`
@@ -115,14 +104,9 @@ type AuditConfig struct {
 }
 
 type SecretsConfig struct {
-	// DeviceKey is the root from which every device-local key is derived (TOTP encryption,
-	// CSRF signing), via system.SecretProvider.
 	DeviceKey string `mapstructure:"device_key"`
 }
 
-// Load reads config.yaml from the given directories, applies SECURITYHUB_-prefixed environment
-// overrides, and validates the result. A missing config file is not an error — defaults plus
-// environment variables are enough to boot in development.
 func Load(paths ...string) (*Config, error) {
 	v := viper.New()
 	v.SetConfigName("config")
@@ -185,8 +169,6 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("audit.retention_days", 365)
 }
 
-// IsDevelopment reports whether development-only features may run. `make seed-dev` and any other
-// non-production affordance must gate on this and refuse otherwise (CLAUDE.md 9).
 func (c *Config) IsDevelopment() bool { return c.Environment == EnvDevelopment }
 
 func (c *Config) Validate() error {
@@ -206,8 +188,6 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("database.path must not be empty"))
 	}
 
-	// A wildcard origin is invalid with AllowCredentials and would let any site drive the hub
-	// with the user's cookie (CLAUDE.md 10). Reject it at startup rather than at request time.
 	for _, o := range c.CORS.AllowedOrigins {
 		if o == "*" {
 			errs = append(errs, errors.New(`cors.allowed_origins must not contain "*": a wildcard is invalid with credentials`))
@@ -228,7 +208,7 @@ func (c *Config) Validate() error {
 	if c.Auth.SessionIdle() > c.Auth.SessionAbsolute() {
 		errs = append(errs, errors.New("auth.session_idle_minutes must not exceed auth.session_absolute_hours"))
 	}
-	// CLAUDE.md 6.2: minimum 12 characters, maximum 256 to bound the Argon2id hashing cost.
+	// Policy: minimum 12 characters, maximum 256 to bound the Argon2id hashing cost.
 	if c.Auth.PasswordMinLength < 12 {
 		errs = append(errs, fmt.Errorf("auth.password_min_length must be at least 12, got %d", c.Auth.PasswordMinLength))
 	}
@@ -242,9 +222,6 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("audit.retention_days must be at least 1"))
 	}
 
-	// DECISIONS.md A45: a known device key means every hub derives identical TOTP-encryption and
-	// CSRF-signing material. Tolerated in development so the tree runs out of the box; never in
-	// production.
 	if !c.IsDevelopment() {
 		if c.Secrets.DeviceKey == "" || c.Secrets.DeviceKey == placeholderDeviceKey {
 			errs = append(errs, errors.New("secrets.device_key must be set to a unique value outside development"))

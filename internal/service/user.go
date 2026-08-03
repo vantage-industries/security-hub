@@ -18,8 +18,6 @@ import (
 	"security-hub/internal/repository"
 )
 
-// UserService implements CLAUDE.md 6.1 and 6.3's user management, including the privilege-escalation
-// guards that must be explicit checks rather than emergent properties of the permission matrix.
 type UserService struct {
 	deps Deps
 	cfg  config.AuthConfig
@@ -35,11 +33,8 @@ var (
 	ErrSelfDelete      = errors.New("a user cannot delete their own account")
 )
 
-// usernamePattern is CLAUDE.md 6.1's rule: lowercase, 3-32 characters, [a-z0-9._-].
 var usernamePattern = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
 
-// normaliseUsername lowercases and trims. Usernames are stored lowercase and compared
-// case-insensitively (CLAUDE.md 6.1), so "Owner" and "owner" must never become two accounts.
 func normaliseUsername(username string) string {
 	return strings.ToLower(strings.TrimSpace(username))
 }
@@ -64,7 +59,6 @@ func (s *UserService) Get(ctx context.Context, id string) (models.User, error) {
 	return user, nil
 }
 
-// CreateUserRequest describes a new account.
 type CreateUserRequest struct {
 	Username  string
 	Email     string
@@ -75,11 +69,6 @@ type CreateUserRequest struct {
 	ActorRole models.Role
 }
 
-// Create adds a user.
-//
-// CanManage is consulted before anything is written. CLAUDE.md 6.3 is explicit that an admin may
-// not create an owner or another admin, and that this must be an explicit check — relying on the
-// permission bits alone would let user:write imply the ability to mint a peer.
 func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (models.User, error) {
 	var created models.User
 
@@ -90,9 +79,6 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (models
 	if !req.Role.Valid() {
 		return models.User{}, fmt.Errorf("%w: unknown role %q", ErrInvalidUsername, req.Role)
 	}
-	// A new account has no current role, so the target's current and new roles are the same: the
-	// question is simply whether the actor may manage an account at that level. Passing an empty
-	// role here would fail CanManage's validity check and make every creation a 403.
 	if err := auth.CanManage(req.ActorRole, req.Role, req.Role); err != nil {
 		return models.User{}, err
 	}
@@ -116,8 +102,7 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (models
 			Username: username, Email: req.Email, FullName: req.FullName,
 			Role: req.Role, Status: models.UserActive,
 			PasswordHash: hash, PasswordAlgo: auth.PasswordAlgoArgon2id,
-			PasswordChangedAt: time.Now().UTC(),
-			// A password chosen by someone else is a shared secret until the owner replaces it.
+			PasswordChangedAt:  time.Now().UTC(),
 			MustChangePassword: true,
 			CreatedBy:          req.Actor.UserID,
 		}
@@ -131,7 +116,6 @@ func (s *UserService) Create(ctx context.Context, req CreateUserRequest) (models
 	return created, err
 }
 
-// UpdateUserRequest carries the mutable profile fields plus an optional role change.
 type UpdateUserRequest struct {
 	Email     *string
 	FullName  *string
@@ -140,11 +124,6 @@ type UpdateUserRequest struct {
 	ActorRole models.Role
 }
 
-// Update edits a user, enforcing the role-change guards.
-//
-// A role change also revokes the target's sessions: their permission set just changed, and a live
-// session carrying the old authority is exactly what CLAUDE.md 6.2's rotation-on-privilege-change
-// rule exists to prevent.
 func (s *UserService) Update(ctx context.Context, id string, req UpdateUserRequest) (models.User, error) {
 	var updated models.User
 
@@ -196,7 +175,6 @@ func (s *UserService) Update(ctx context.Context, id string, req UpdateUserReque
 	return updated, err
 }
 
-// Disable deactivates an account and revokes its sessions.
 func (s *UserService) Disable(ctx context.Context, id string, actor auth.Actor, actorRole models.Role) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		user, err := repository.GetUser(tx, id)
@@ -223,12 +201,6 @@ func (s *UserService) Disable(ctx context.Context, id string, actor auth.Actor, 
 	})
 }
 
-// Delete soft-deletes a user.
-//
-// The username is rewritten on the way out. Its unique index survives a soft delete, so a
-// tombstone would permanently reserve the name — and an administrator who deletes "alice" would
-// find they can never create an "alice" again. The audit log keeps the original in its
-// denormalised ActorUsername (DECISIONS.md A9).
 func (s *UserService) Delete(ctx context.Context, id string, actor auth.Actor, actorRole models.Role) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		if derefOrEmpty(actor.UserID) == id {
@@ -262,7 +234,6 @@ func (s *UserService) Delete(ctx context.Context, id string, actor auth.Actor, a
 	})
 }
 
-// ResetPassword sets a new password on someone else's account and forces a change at next login.
 func (s *UserService) ResetPassword(ctx context.Context, id, newPassword string, actor auth.Actor, actorRole models.Role) error {
 	if err := auth.ValidatePassword(newPassword, s.cfg.PasswordMinLength, s.cfg.PasswordMaxLength); err != nil {
 		return err
@@ -285,8 +256,6 @@ func (s *UserService) ResetPassword(ctx context.Context, id, newPassword string,
 		user.PasswordAlgo = auth.PasswordAlgoArgon2id
 		user.PasswordChangedAt = time.Now().UTC()
 		user.MustChangePassword = true
-		// A reset also clears a lockout — otherwise an administrator would restore the password
-		// and the user still could not log in.
 		user.FailedLoginCount = 0
 		user.LockedUntil = nil
 		if err := repository.UpdateUser(tx, &user); err != nil {
@@ -304,11 +273,6 @@ func (s *UserService) ResetPassword(ctx context.Context, id, newPassword string,
 	})
 }
 
-// assertNotLastOwner refuses any change that would leave the appliance with no active owner.
-//
-// Nothing in CLAUDE.md forbids this, but the appliance would become permanently unadministrable —
-// which is the same failure mode 6.2 rejects when it insists lockouts must auto-expire
-// (DECISIONS.md A27).
 func (s *UserService) assertNotLastOwner(tx *gorm.DB, user models.User, newRole models.Role, newStatus models.UserStatus) error {
 	count, err := repository.CountActiveOwners(tx)
 	if err != nil {
@@ -317,17 +281,10 @@ func (s *UserService) assertNotLastOwner(tx *gorm.DB, user models.User, newRole 
 	stillOwner := newRole == models.RoleOwner && newStatus == models.UserActive
 	return auth.CheckLastOwner(user.Role, int(count), stillOwner)
 }
-
-// ListSessions backs GET /users/:id/sessions and GET /sessions.
 func (s *UserService) ListSessions(ctx context.Context, userID string, limit, offset int) ([]models.Session, int64, error) {
 	return repository.ListSessionsForUser(s.deps.DB.WithContext(ctx), userID, limit, offset)
 }
 
-// RevokeSession revokes one session.
-//
-// A session belonging to someone else, when the caller lacks session:revoke_any, reports
-// ErrSessionNotFound rather than a permission error — a 403 would confirm the ID exists and make
-// session identifiers enumerable (DECISIONS.md A25).
 func (s *UserService) RevokeSession(ctx context.Context, sessionID string, actor auth.Actor, canRevokeAny bool) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		session, err := repository.GetSession(tx, sessionID)
@@ -349,8 +306,6 @@ func (s *UserService) RevokeSession(ctx context.Context, sessionID string, actor
 	})
 }
 
-// userFields is the allow-listed projection for the audit log. Credential fields are absent by
-// construction, not by filtering (CLAUDE.md 13.14).
 func userFields(user models.User) map[string]any {
 	return map[string]any{
 		"username": user.Username, "email": user.Email, "full_name": user.FullName,

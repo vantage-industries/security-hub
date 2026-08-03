@@ -8,9 +8,9 @@ import (
 	"security-hub/internal/system"
 )
 
-// SystemController is the mock system.SystemController (DECISIONS.md A24). Both destructive
+// SystemController is the mock system.SystemController. Both destructive
 // operations are owner-only and re-authenticated at the handler layer; here they only log, since
-// CLAUDE.md 14 forbids invoking a real command under any circumstance, mock or not.
+// The spec forbids invoking a real command under any circumstance, mock or not.
 type SystemController struct {
 	hostname string
 	bootedAt time.Time
@@ -28,7 +28,7 @@ var _ system.SystemController = (*SystemController)(nil)
 // FactoryReset never wipes anything. It only logs that it was asked to.
 func (c *SystemController) FactoryReset(ctx context.Context) error {
 	// TODO(system): wipe persistent state and restore config.yaml defaults, then reboot — as an
-	// in-process, privilege-checked sequence, never a shelled-out script (CLAUDE.md 14).
+	// in-process, privilege-checked sequence, never a shelled-out script.
 	slog.WarnContext(ctx, "mock systemctl: factory reset requested (no-op)")
 	return nil
 }
@@ -41,7 +41,7 @@ func (c *SystemController) Reboot(ctx context.Context) error {
 	return nil
 }
 
-// Info returns plausible synthetic host figures, for GET /system/status (DECISIONS.md A37).
+// Info returns plausible synthetic host figures, for GET /system/status.
 func (c *SystemController) Info(ctx context.Context) (system.HostInfo, error) {
 	// TODO(system): read /proc/loadavg, /proc/meminfo, statfs on the data partition, and
 	// /etc/os-release for the real figures.

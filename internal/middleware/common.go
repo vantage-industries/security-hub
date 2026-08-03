@@ -15,11 +15,6 @@ import (
 	"security-hub/internal/config"
 )
 
-// RequestID attaches a correlation id to every request and echoes it back.
-//
-// A client-supplied id is accepted so a request can be traced across the PWA and the appliance,
-// but it is length-capped: the value is logged, and an unbounded header would let a caller write
-// arbitrarily large records into the log.
 func RequestID() echo.MiddlewareFunc {
 	const maxLen = 64
 
@@ -36,11 +31,6 @@ func RequestID() echo.MiddlewareFunc {
 	}
 }
 
-// Logger emits one structured line per request.
-//
-// It deliberately logs the session ID and never the token (CLAUDE.md 10). Query strings are
-// omitted as well: they are the easiest place for a credential to end up by accident, and no
-// endpoint here needs one for diagnosis.
 func Logger(logger *slog.Logger) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -76,26 +66,15 @@ func Logger(logger *slog.Logger) echo.MiddlewareFunc {
 	}
 }
 
-// SecurityHeaders sets the headers CLAUDE.md 10 requires on every response.
-//
-// Echo's Secure middleware covers most of them but not Cache-Control, which is applied by NoStore
-// below because it depends on whether the response is authenticated.
 func SecurityHeaders() echo.MiddlewareFunc {
 	return echomw.SecureWithConfig(echomw.SecureConfig{
 		XSSProtection:      "0", // the header is obsolete and its legacy filter is itself a risk
 		ContentTypeNosniff: "nosniff",
 		XFrameOptions:      "DENY",
 		ReferrerPolicy:     "no-referrer",
-		// HSTS is intentionally not set here: the appliance is reached over a LAN address, often
-		// with a self-signed certificate, and a max-age would pin browsers to HTTPS for a name the
-		// household may not be able to serve.
 	})
 }
 
-// NoStore prevents caching of authenticated responses (CLAUDE.md 10).
-//
-// It applies to authenticated responses specifically. Marking everything no-store would also stop
-// the browser caching /healthz and the Swagger assets, where caching is harmless and useful.
 func NoStore() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
@@ -108,11 +87,6 @@ func NoStore() echo.MiddlewareFunc {
 	}
 }
 
-// CORS allows the exact origins from configuration, with credentials.
-//
-// A wildcard origin is invalid alongside AllowCredentials and must never be used (CLAUDE.md 10) —
-// browsers reject the combination outright, and a server that tried it would simply break
-// cross-origin auth rather than loosen it.
 func CORS(cfg config.CORSConfig) echo.MiddlewareFunc {
 	return echomw.CORSWithConfig(echomw.CORSConfig{
 		AllowOrigins:     cfg.AllowedOrigins,
@@ -130,14 +104,6 @@ func CORS(cfg config.CORSConfig) echo.MiddlewareFunc {
 	})
 }
 
-// LoginRateLimit applies CLAUDE.md 6.2's per-IP limits to the unauthenticated credential
-// endpoints.
-//
-// Two limiters are stacked because Echo's rate limiter carries a single rate per store, and the
-// spec asks for both a per-minute and a per-hour ceiling: the first stops a burst, the second
-// stops a slow grind that would stay under it all day (DECISIONS.md A29).
-//
-// Both stores are in-memory and reset on restart.
 // TODO(hardening): persist the counters so a restart cannot be used to clear them.
 func LoginRateLimit(cfg config.RateLimitConfig) []echo.MiddlewareFunc {
 	return []echo.MiddlewareFunc{

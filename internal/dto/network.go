@@ -5,7 +5,6 @@ import (
 	"security-hub/internal/service"
 )
 
-// VLAN is a network segment.
 type VLAN struct {
 	VID             uint   `json:"vid"`
 	Name            string `json:"name"`
@@ -42,21 +41,13 @@ func NewVLANs(vlans []models.VLAN) []VLAN {
 	return out
 }
 
-// UpdateVLANRequest is PATCH /vlans/:vid.
-//
-// PolicyProfileID is a double pointer in the service layer so that detaching a profile (null) is
-// distinguishable from leaving it alone. Here the JSON null does the same job, and the handler
-// translates.
 type UpdateVLANRequest struct {
 	DisplayName     *string `json:"display_name" validate:"omitempty,max=64"`
 	ClientIsolation *bool   `json:"client_isolation"`
 	PolicyProfileID *uint   `json:"policy_profile_id"`
-	// DetachProfile makes "set to null" explicit, since a missing key and an explicit null are
-	// indistinguishable once decoded into *uint.
-	DetachProfile bool `json:"detach_profile"`
+	DetachProfile   bool    `json:"detach_profile"`
 }
 
-// PolicyProfile is a named rule template set.
 type PolicyProfile struct {
 	ID          uint         `json:"id"`
 	Name        string       `json:"name"`
@@ -111,7 +102,6 @@ func NewPolicyRules(rules []models.PolicyRule) []PolicyRule {
 	return out
 }
 
-// FirewallRule is an enforced rule.
 type FirewallRule struct {
 	ID        uint    `json:"id"`
 	Scope     string  `json:"scope"`
@@ -152,10 +142,6 @@ func NewFirewallRules(rules []models.FirewallRule) []FirewallRule {
 	return out
 }
 
-// CreateFirewallRuleRequest is POST /firewall/rules.
-//
-// Origin is absent by design: the service forces Origin=user. Accepting it would let a request
-// launder a hand-written rule into the preset and make it invisible to the deviation report.
 type CreateFirewallRuleRequest struct {
 	Scope     string  `json:"scope" validate:"required,oneof=vlan device"`
 	VLANID    *uint   `json:"vlan_id" validate:"omitempty,gte=1,lte=4094"`
@@ -173,22 +159,19 @@ type CreateFirewallRuleRequest struct {
 
 // UpdateFirewallRuleRequest is PATCH /firewall/rules/:id.
 type UpdateFirewallRuleRequest struct {
-	Priority  *int    `json:"priority" validate:"omitempty,gte=0,lte=65535"`
-	Direction *string `json:"direction" validate:"omitempty,oneof=egress ingress inter_vlan"`
-	Protocol  *string `json:"protocol" validate:"omitempty,oneof=tcp udp icmp"`
-	DstZone   *string `json:"dst_zone" validate:"omitempty,max=32"`
-	DstIP     *string `json:"dst_ip" validate:"omitempty,ip"`
-	DstPort   *int    `json:"dst_port" validate:"omitempty,gte=1,lte=65535"`
-	DstDomain *string `json:"dst_domain" validate:"omitempty,max=253"`
-	Action    *string `json:"action" validate:"omitempty,oneof=accept drop reject"`
-	Enabled   *bool   `json:"enabled"`
-	Comment   *string `json:"comment" validate:"omitempty,max=256"`
-	// ClearDstPort and ClearExpiry make "set to null" explicit for the nullable columns.
-	ClearDstPort bool `json:"clear_dst_port"`
-	ClearExpiry  bool `json:"clear_expiry"`
+	Priority     *int    `json:"priority" validate:"omitempty,gte=0,lte=65535"`
+	Direction    *string `json:"direction" validate:"omitempty,oneof=egress ingress inter_vlan"`
+	Protocol     *string `json:"protocol" validate:"omitempty,oneof=tcp udp icmp"`
+	DstZone      *string `json:"dst_zone" validate:"omitempty,max=32"`
+	DstIP        *string `json:"dst_ip" validate:"omitempty,ip"`
+	DstPort      *int    `json:"dst_port" validate:"omitempty,gte=1,lte=65535"`
+	DstDomain    *string `json:"dst_domain" validate:"omitempty,max=253"`
+	Action       *string `json:"action" validate:"omitempty,oneof=accept drop reject"`
+	Enabled      *bool   `json:"enabled"`
+	Comment      *string `json:"comment" validate:"omitempty,max=256"`
+	ClearDstPort bool    `json:"clear_dst_port"`
+	ClearExpiry  bool    `json:"clear_expiry"`
 }
-
-// DeviationsResponse is GET /firewall/deviations (DECISIONS.md A19).
 type DeviationsResponse struct {
 	Added    []FirewallRule `json:"added"`
 	Modified []ModifiedRule `json:"modified"`
@@ -228,18 +211,13 @@ func NewDeviations(d service.Deviations) DeviationsResponse {
 	return out
 }
 
-// ApplyFirewallResponse reports the generation that was installed.
 type ApplyFirewallResponse struct {
 	Generation int `json:"generation"`
 }
-
-// RollbackRequest is POST /firewall/rollback (DECISIONS.md A13).
 type RollbackRequest struct {
 	Generation int `json:"generation" validate:"required,gte=1"`
 }
 
-// WiFiSettings is the radio configuration. There is exactly one SSID: SSID-per-VLAN is forbidden
-// because it breaks the reclassification flow (CLAUDE.md 1).
 type WiFiSettings struct {
 	SSID          string `json:"ssid"`
 	SecurityMode  string `json:"security_mode"`
@@ -260,7 +238,6 @@ func NewWiFiSettings(w models.WiFiSettings) WiFiSettings {
 	}
 }
 
-// UpdateWiFiRequest is PATCH /wifi/settings.
 type UpdateWiFiRequest struct {
 	SSID          *string `json:"ssid" validate:"omitempty,min=1,max=32"`
 	SecurityMode  *string `json:"security_mode" validate:"omitempty,oneof=wpa2 wpa3 wpa2_wpa3_mixed"`

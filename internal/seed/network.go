@@ -9,9 +9,6 @@ import (
 	"security-hub/internal/models"
 )
 
-// Policy profile names. CLAUDE.md 9 lists five; cloud_native_egress is the sixth, added because
-// five profiles cannot cover seven deployed VLANs — VLAN 30 (devices requiring vendor cloud) has
-// no sensible match among them (DECISIONS.md A34).
 const (
 	ProfileQuarantineLockdown = "quarantine_lockdown"
 	ProfileIoTStrict          = "iot_strict"
@@ -23,7 +20,6 @@ const (
 
 func port(p int) *int { return &p }
 
-// seedPolicyProfiles creates the built-in profiles and returns their IDs by name.
 func seedPolicyProfiles(tx *gorm.DB) (map[string]uint, error) {
 	profiles := []models.PolicyProfile{
 		{
@@ -105,11 +101,6 @@ func seedPolicyProfiles(tx *gorm.DB) (map[string]uint, error) {
 	return ids, nil
 }
 
-// seedVLANs creates the eight segments from CLAUDE.md 1.
-//
-// The VID matches the third octet of the addressing scheme, so VLAN 40 is 10.0.40.0/24. VLAN 99 is
-// reserved and not deployed: it exists so the UI can show it, but no device may ever be classified
-// into it (DECISIONS.md A7).
 func seedVLANs(tx *gorm.DB, profiles map[string]uint) error {
 	profileID := func(name string) *uint {
 		id, ok := profiles[name]
@@ -169,11 +160,6 @@ func seedVLANs(tx *gorm.DB, profiles map[string]uint) error {
 	return nil
 }
 
-// seedWiFiSettings creates the singleton row.
-//
-// CLAUDE.md 9 omits it, which would leave GET /wifi/settings returning 404 on a fresh appliance
-// (DECISIONS.md A32). One SSID only: SSID-per-VLAN is forbidden because it breaks the
-// reclassification flow (CLAUDE.md 1).
 func seedWiFiSettings(tx *gorm.DB) error {
 	settings := models.WiFiSettings{
 		ID: models.WiFiSettingsID, SSID: "SecurityHub",
@@ -188,8 +174,6 @@ func seedWiFiSettings(tx *gorm.DB) error {
 	return nil
 }
 
-// seedOUIVendors covers the lab vendors, including one MA-M and one MA-S entry so the longest-
-// prefix match is genuinely exercised rather than always resolving at 24 bits (CLAUDE.md 9, 13.12).
 func seedOUIVendors(tx *gorm.DB) error {
 	vendors := []models.OUIVendor{
 		// MA-L, 24-bit.
@@ -205,15 +189,8 @@ func seedOUIVendors(tx *gorm.DB) error {
 		{Prefix: "001a11", PrefixLen: 24, Vendor: "Google", Registry: models.RegistryMAL},
 		{Prefix: "f0272d", PrefixLen: 24, Vendor: "Synology", Registry: models.RegistryMAL},
 
-		// MA-M, 28-bit: a smaller block carved out of a 24-bit prefix. A lookup for
-		// 8c1f640... must resolve here, not to the MA-L entry below it.
 		{Prefix: "8c1f64c", PrefixLen: 28, Vendor: "Shenzhen Sensor Works (MA-M)", Registry: models.RegistryMAM},
-
-		// MA-S, 36-bit: smaller still, and nested inside the same space, so the 36 -> 28 -> 24
-		// ordering is what decides the answer.
 		{Prefix: "8c1f64c1a", PrefixLen: 36, Vendor: "Precision IoT Modules (MA-S)", Registry: models.RegistryMAS},
-
-		// The 24-bit block containing both of the above.
 		{Prefix: "8c1f64", PrefixLen: 24, Vendor: "IEEE Registration Authority", Registry: models.RegistryMAL},
 	}
 
@@ -225,8 +202,6 @@ func seedOUIVendors(tx *gorm.DB) error {
 	return nil
 }
 
-// seedNonProfileRules adds the hand-authored and automatic rules that make the deviation report
-// meaningful (DECISIONS.md A33).
 func seedNonProfileRules(tx *gorm.DB) error {
 	now := time.Now().UTC()
 	future := now.Add(45 * time.Minute)
@@ -248,8 +223,6 @@ func seedNonProfileRules(tx *gorm.DB) error {
 			Enabled: true, Comment: "operator exception: firmware updates",
 			CreatedAt: now, UpdatedAt: now},
 
-		// An automatic isolation rule with a future expiry, so the active predicate has something
-		// non-trivial to filter on.
 		{Scope: models.ScopeVLAN, VLANID: &cam, Origin: models.OriginIDSAuto,
 			Priority: 1, Direction: models.DirectionEgress, DstZone: "internet",
 			Action: models.ActionDrop, ExpiresAt: &future, Enabled: true,

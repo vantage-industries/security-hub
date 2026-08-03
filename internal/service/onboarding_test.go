@@ -31,7 +31,7 @@ func onboardingFixture(t *testing.T) (*service.OnboardingService, *service.Devic
 	return onboarding, service.NewDeviceService(deps), device, pending
 }
 
-// TestPendingQueueReflectsDecisions pins DECISIONS.md A22. Without OnboardingState a rejected
+// TestPendingQueueReflectsDecisions pins a recorded defect. Without OnboardingState a rejected
 // device reappears in the queue forever, because nothing else distinguishes "refused" from
 // "still waiting" — both sit in quarantine with no ClassifiedAt.
 func TestPendingQueueReflectsDecisions(t *testing.T) {
@@ -132,7 +132,7 @@ func TestDecisionsAreNotReplayable(t *testing.T) {
 	}
 }
 
-// TestIDSQuarantinedDeviceIsNotPendingOnboarding keeps the two lists disjoint (DECISIONS.md A22).
+// TestIDSQuarantinedDeviceIsNotPendingOnboarding keeps the two lists disjoint.
 // A device the IDS isolated sits in quarantine just like a brand-new one, but it is not awaiting a
 // human admission decision — surfacing it in the onboarding queue would invite an operator to
 // "approve" a device that was quarantined for cause. ClassifiedAt is what separates them.

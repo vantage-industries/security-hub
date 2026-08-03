@@ -5,21 +5,12 @@ import (
 	"security-hub/internal/models"
 )
 
-// Nothing in this file carries a hash, a token hash, a TOTP secret or a recovery-code hash. The
-// `make lint` check greps this package for those field names precisely so a future edit cannot
-// quietly introduce one (CLAUDE.md 13.14).
-
-// LoginRequest is POST /auth/login.
 type LoginRequest struct {
 	Username string `json:"username" validate:"required,max=64"`
 	Password string `json:"password" validate:"required,max=256"`
 	TOTPCode string `json:"totp_code" validate:"omitempty,len=6,numeric"`
 }
 
-// LoginResponse is returned on success, or with MFARequired set when a second factor is pending.
-//
-// CSRFToken is included so a client can issue its first state-changing request without an extra
-// round trip to GET /auth/session (DECISIONS.md A14).
 type LoginResponse struct {
 	MFARequired        bool   `json:"mfa_required,omitempty"`
 	UserID             string `json:"user_id,omitempty"`
@@ -29,10 +20,6 @@ type LoginResponse struct {
 	MustChangePassword bool   `json:"must_change_password,omitempty"`
 }
 
-// SessionResponse is GET /auth/session.
-//
-// Permissions are sent so the UI can hide controls the user cannot use. They are a rendering hint
-// and never authority: the server re-resolves from the role on every request (CLAUDE.md 6.3).
 type SessionResponse struct {
 	UserID             string   `json:"user_id"`
 	Username           string   `json:"username"`
@@ -62,58 +49,44 @@ func NewSessionResponse(user models.User, session models.Session, csrfToken stri
 	}
 }
 
-// ChangePasswordRequest is POST /auth/password.
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"current_password" validate:"required,max=256"`
 	NewPassword     string `json:"new_password" validate:"required,min=12,max=256"`
 }
 
-// MFASetupResponse is POST /auth/mfa/setup. The secret is displayed once, for enrolment.
 type MFASetupResponse struct {
 	Secret     string `json:"secret"`
 	OTPAuthURI string `json:"otpauth_uri"`
 }
 
-// MFAConfirmRequest is POST /auth/mfa/confirm.
 type MFAConfirmRequest struct {
 	TOTPCode string `json:"totp_code" validate:"required,len=6,numeric"`
 }
 
-// RecoveryCodesResponse carries codes shown exactly once. They are hashed on the way into storage
-// and cannot be re-displayed.
 type RecoveryCodesResponse struct {
 	RecoveryCodes []string `json:"recovery_codes"`
 	Warning       string   `json:"warning"`
 }
 
-// MFADisableRequest is POST /auth/mfa/disable. Both factors are required: turning off a second
-// factor is itself a privileged act.
 type MFADisableRequest struct {
 	Password string `json:"password" validate:"required,max=256"`
 	TOTPCode string `json:"totp_code" validate:"required,len=6,numeric"`
 }
-
-// RecoveryRequest is POST /auth/recovery — the offline account-recovery path.
 type RecoveryRequest struct {
 	Username     string `json:"username" validate:"required,max=64"`
 	RecoveryCode string `json:"recovery_code" validate:"required,max=128"`
 	NewPassword  string `json:"new_password" validate:"required,min=12,max=256"`
 }
-
-// SetupStatusResponse is GET /setup/status.
 type SetupStatusResponse struct {
 	SetupRequired bool `json:"setup_required"`
 }
 
-// BootstrapRequest is POST /setup/bootstrap.
 type BootstrapRequest struct {
 	SetupToken string `json:"setup_token" validate:"required,max=128"`
 	Username   string `json:"username" validate:"required,username"`
 	Password   string `json:"password" validate:"required,min=12,max=256"`
 	FullName   string `json:"full_name" validate:"omitempty,max=128"`
 }
-
-// User is the user representation. No credential field appears here at all.
 type User struct {
 	ID                 string  `json:"id"`
 	Username           string  `json:"username"`
@@ -125,9 +98,7 @@ type User struct {
 	MustChangePassword bool    `json:"must_change_password"`
 	LastLoginAt        *string `json:"last_login_at"`
 	CreatedAt          string  `json:"created_at"`
-	// IsLocked is derived rather than exposing LockedUntil, which would let a caller time a
-	// lockout window precisely.
-	IsLocked bool `json:"is_locked"`
+	IsLocked           bool    `json:"is_locked"`
 }
 
 func NewUser(u models.User) User {
@@ -148,7 +119,6 @@ func NewUsers(users []models.User) []User {
 	return out
 }
 
-// CreateUserRequest is POST /users.
 type CreateUserRequest struct {
 	Username string `json:"username" validate:"required,username"`
 	Email    string `json:"email" validate:"omitempty,email,max=254"`
@@ -156,20 +126,14 @@ type CreateUserRequest struct {
 	Role     string `json:"role" validate:"required,oneof=owner admin operator viewer"`
 	Password string `json:"password" validate:"required,min=12,max=256"`
 }
-
-// UpdateUserRequest is PATCH /users/:id.
 type UpdateUserRequest struct {
 	Email    *string `json:"email" validate:"omitempty,email,max=254"`
 	FullName *string `json:"full_name" validate:"omitempty,max=128"`
 	Role     *string `json:"role" validate:"omitempty,oneof=owner admin operator viewer"`
 }
-
-// ResetPasswordRequest is POST /users/:id/password-reset.
 type ResetPasswordRequest struct {
 	NewPassword string `json:"new_password" validate:"required,min=12,max=256"`
 }
-
-// Session is a session as its owner sees it. TokenHash and CSRFTokenHash are absent.
 type Session struct {
 	ID           string  `json:"id"`
 	IPAddress    string  `json:"ip_address"`
@@ -194,7 +158,6 @@ func NewSessions(sessions []models.Session, currentID string) []Session {
 	return out
 }
 
-// RoleMatrixResponse is GET /roles, so the UI can render permission-aware controls.
 type RoleMatrixResponse struct {
 	Roles map[string][]string `json:"roles"`
 }
@@ -212,8 +175,6 @@ func NewRoleMatrix() RoleMatrixResponse {
 	return RoleMatrixResponse{Roles: out}
 }
 
-// AuditEntry is one audit record. The hash chain fields are exposed deliberately: they are what
-// make the log verifiable by a third party, and they reveal nothing on their own.
 type AuditEntry struct {
 	ID            uint    `json:"id"`
 	Timestamp     string  `json:"timestamp"`
@@ -246,10 +207,8 @@ func NewAuditEntries(entries []models.AuditLog) []AuditEntry {
 	return out
 }
 
-// ReauthRequest guards the whole-appliance operations (DECISIONS.md A24).
 type ReauthRequest struct {
 	Password string `json:"password" validate:"required,max=256"`
 	TOTPCode string `json:"totp_code" validate:"omitempty,len=6,numeric"`
-	// Confirm must be the literal resource name, so a misdirected click cannot wipe an appliance.
-	Confirm string `json:"confirm" validate:"required"`
+	Confirm  string `json:"confirm" validate:"required"`
 }

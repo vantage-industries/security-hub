@@ -15,8 +15,6 @@ import (
 	"security-hub/internal/repository"
 )
 
-// DeviceService owns everything about a device except the segment it lives in, which belongs to
-// ClassificationService.
 type DeviceService struct {
 	deps Deps
 }
@@ -31,8 +29,6 @@ var (
 
 func nowUTC() time.Time { return time.Now().UTC() }
 
-// List and Get are thin pass-throughs; the filtering lives in the repository so GET /devices and
-// GET /vlans/:vid/devices cannot drift apart.
 func (s *DeviceService) List(ctx context.Context, filter repository.DeviceFilter, limit, offset int) ([]models.Device, int64, error) {
 	return repository.ListDevices(s.deps.DB.WithContext(ctx), filter, limit, offset)
 }
@@ -45,8 +41,6 @@ func (s *DeviceService) Get(ctx context.Context, id string) (models.Device, erro
 	return device, nil
 }
 
-// UpdateRequest carries the two fields PATCH /devices/:id may change. Both are pointers so
-// "absent" and "set to empty" stay distinguishable — clearing a note is a legitimate edit.
 type UpdateRequest struct {
 	DisplayName *string
 	Notes       *string
@@ -81,10 +75,6 @@ func (s *DeviceService) Update(ctx context.Context, id string, req UpdateRequest
 	return updated, err
 }
 
-// Delete soft-deletes a device and unwinds everything that would otherwise outlive it.
-//
-// The PSK is revoked as part of this: leaving a live PSK for a deleted device would let it
-// reassociate and reappear, which is the one thing deletion must prevent (DECISIONS.md A8).
 func (s *DeviceService) Delete(ctx context.Context, id string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, id)
@@ -105,10 +95,6 @@ func (s *DeviceService) Delete(ctx context.Context, id string, actor auth.Actor)
 	})
 }
 
-// RotatePSK issues a new PSK and retires the old one.
-//
-// The secret is returned to the caller and never stored: GeneratePSK hands it back, the handler
-// shows it once, and only the identifier reaches the database (CLAUDE.md 13.14, DECISIONS.md A10).
 func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor auth.Actor) (string, error) {
 	var secret string
 
@@ -141,16 +127,11 @@ func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor au
 			return fmt.Errorf("point device at new psk: %w", err)
 		}
 
-		// The device must be told which VLAN this PSK maps to, or it would associate into
-		// whatever the AP defaults to rather than its assigned segment.
 		if err := s.deps.Hostapd.AssignVLAN(txCtx, pskID, device.VLANID); err != nil {
 			return fmt.Errorf("assign vlan for new psk: %w", err)
 		}
 
 		secret = psk
-
-		// The audit records that a rotation happened and which identifier is now current. The
-		// secret itself must never appear here.
 		details, err := auth.CanonicalJSON(map[string]any{
 			"previous_psk_id": derefOrEmpty(previous),
 			"new_psk_id":      pskID,
@@ -170,8 +151,6 @@ func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor au
 	return secret, nil
 }
 
-// RevokePSK retires a device's PSK without issuing a replacement, cutting it off the network until
-// an administrator rotates a new one.
 func (s *DeviceService) RevokePSK(ctx context.Context, deviceID string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, deviceID)
@@ -199,11 +178,6 @@ func (s *DeviceService) RevokePSK(ctx context.Context, deviceID string, actor au
 	})
 }
 
-// SetStaticIP pins a device to an address via a DHCP reservation.
-//
-// The address is validated against the device's own VLAN subnet before anything is written. A
-// reservation outside the subnet is not merely wrong, it is unreachable — the device would take the
-// lease and then be unroutable, which looks like a hardware fault rather than a configuration one.
 func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, deviceID)
@@ -246,7 +220,6 @@ func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, ac
 	})
 }
 
-// ClearStaticIP releases the reservation, returning the device to dynamic assignment.
 func (s *DeviceService) ClearStaticIP(ctx context.Context, deviceID string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		lease, err := repository.GetCurrentDeviceLease(tx, deviceID)
@@ -272,12 +245,6 @@ func (s *DeviceService) ClearStaticIP(ctx context.Context, deviceID string, acto
 	})
 }
 
-// GrantInternetWindow opens a timed internet exception for one device.
-//
-// This is the shape DECISIONS.md A20 fixes: one device-scoped, Origin=user rule with ExpiresAt,
-// matched against the device's *current* lease address, plus an ipset entry whose kernel-side
-// timeout does the actual enforcing. The database records intent; nothing sweeps expired rows, so
-// every read path applies the canonical active predicate instead.
 func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string, minutes int, actor auth.Actor) (models.FirewallRule, error) {
 	var rule models.FirewallRule
 
@@ -328,13 +295,9 @@ func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string
 	return rule, err
 }
 
-// RevokeInternetWindow closes any open window early.
 func (s *DeviceService) RevokeInternetWindow(ctx context.Context, deviceID string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		lease, leaseErr := repository.GetCurrentDeviceLease(tx, deviceID)
-
-		// Disable every active window rule for the device rather than a single one: a caller may
-		// have granted twice, and leaving one live would silently keep access open.
 		if err := tx.Model(&models.FirewallRule{}).
 			Where("scope = ? AND device_id = ? AND origin = ? AND expires_at IS NOT NULL AND enabled = ?",
 				models.ScopeDevice, deviceID, models.OriginUser, true).
@@ -356,8 +319,6 @@ func (s *DeviceService) RevokeInternetWindow(ctx context.Context, deviceID strin
 	})
 }
 
-// revokeDevicePSK is the shared retire-a-PSK step; see OnboardingService.revokePSK for the NULL
-// rationale.
 func (s *DeviceService) revokeDevicePSK(ctx context.Context, tx *gorm.DB, device models.Device, reason string) error {
 	if device.PSKID == nil {
 		return nil
@@ -375,8 +336,6 @@ func (s *DeviceService) revokeDevicePSK(ctx context.Context, tx *gorm.DB, device
 	return nil
 }
 
-// assertAddressFree rejects an address another device currently holds, so a reservation cannot
-// silently create a duplicate that makes device-scoped firewall rules match the wrong host.
 func (s *DeviceService) assertAddressFree(tx *gorm.DB, vid uint, ip, exceptDeviceID string) error {
 	var count int64
 	err := tx.Model(&models.IPLease{}).
@@ -414,7 +373,6 @@ func derefOrEmpty(s *string) string {
 	return *s
 }
 
-// audit writes an allow-listed device diff.
 func (s *DeviceService) audit(ctx context.Context, tx *gorm.DB, actor auth.Actor, action, id string, before, after map[string]any) error {
 	details, err := auth.CanonicalJSON(map[string]any{
 		"changes": auth.DiffMap("device", before, after),
@@ -428,9 +386,6 @@ func (s *DeviceService) audit(ctx context.Context, tx *gorm.DB, actor auth.Actor
 	}.WithActor(actor))
 	return err
 }
-
-// Device sub-resource listings. These live here rather than being called from the handler so the
-// dependency direction stays one-way: handlers know about services, never about repositories.
 
 func (s *DeviceService) ListSessions(ctx context.Context, deviceID string, limit, offset int) ([]models.DeviceSession, int64, error) {
 	return repository.ListDeviceSessions(s.deps.DB.WithContext(ctx), deviceID, limit, offset)

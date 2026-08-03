@@ -14,7 +14,6 @@ import (
 	"security-hub/internal/repository"
 )
 
-// FirewallService owns rule authoring, the deviation report, and applying the ruleset.
 type FirewallService struct {
 	deps Deps
 }
@@ -39,11 +38,6 @@ func (s *FirewallService) Get(ctx context.Context, id uint) (models.FirewallRule
 	return rule, nil
 }
 
-// Create adds a hand-authored rule.
-//
-// Origin is forced to user regardless of what the caller asks for. Letting a request claim
-// Origin=profile would let a hand-written rule masquerade as part of the preset, which is exactly
-// the distinction the deviation report depends on (CLAUDE.md 1, DECISIONS.md A19).
 func (s *FirewallService) Create(ctx context.Context, rule models.FirewallRule, actor auth.Actor) (models.FirewallRule, error) {
 	rule.Origin = models.OriginUser
 	rule.OriginRef = nil
@@ -65,7 +59,6 @@ func (s *FirewallService) Create(ctx context.Context, rule models.FirewallRule, 
 	return rule, err
 }
 
-// UpdateRuleRequest carries the mutable fields of PATCH /firewall/rules/:id.
 type UpdateRuleRequest struct {
 	Priority  *int
 	Direction *models.Direction
@@ -80,11 +73,6 @@ type UpdateRuleRequest struct {
 	ExpiresAt **time.Time
 }
 
-// Update edits a rule.
-//
-// A profile-derived rule is refused: it would be silently reverted by the next materialisation, so
-// accepting the edit would report a success that quietly undoes itself. The operator wants either
-// the profile changed or a user rule added alongside it.
 func (s *FirewallService) Update(ctx context.Context, id uint, req UpdateRuleRequest, actor auth.Actor) (models.FirewallRule, error) {
 	var updated models.FirewallRule
 
@@ -129,8 +117,6 @@ func applyRuleUpdate(rule *models.FirewallRule, req UpdateRuleRequest) {
 	if req.DstIP != nil {
 		rule.DstIP = *req.DstIP
 	}
-	// Double pointers distinguish "leave alone" from "set to null" for the nullable columns —
-	// clearing a port or an expiry is a legitimate edit, not an omission.
 	if req.DstPort != nil {
 		rule.DstPort = *req.DstPort
 	}
@@ -167,12 +153,10 @@ func (s *FirewallService) Delete(ctx context.Context, id uint, actor auth.Actor)
 	})
 }
 
-// Preview renders the current ruleset as nftables text without applying it (CLAUDE.md 13.11).
 func (s *FirewallService) Preview(ctx context.Context) (string, error) {
 	return s.deps.Firewall.Render(ctx)
 }
 
-// Apply renders and installs the ruleset, recording a generation so a rollback has a target.
 func (s *FirewallService) Apply(ctx context.Context, actor auth.Actor) (int, error) {
 	var generation int
 
@@ -196,7 +180,6 @@ func (s *FirewallService) Apply(ctx context.Context, actor auth.Actor) (int, err
 	return generation, err
 }
 
-// Rollback replays a previously applied generation (DECISIONS.md A13).
 func (s *FirewallService) Rollback(ctx context.Context, generation int, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		if _, err := repository.GetFirewallGeneration(tx, generation); err != nil {
@@ -218,26 +201,16 @@ func (s *FirewallService) Rollback(ctx context.Context, generation int, actor au
 	})
 }
 
-// Deviation reporting (DECISIONS.md A19).
-
-// ModifiedRule is a profile rule whose materialised copy no longer matches its template.
 type ModifiedRule struct {
 	Rule          models.FirewallRule
 	PolicyRule    models.PolicyRule
 	ChangedFields []string
 }
 
-// RemovedRule is a preset rule with no enabled materialised counterpart.
 type RemovedRule struct {
 	PolicyRule models.PolicyRule
 	VLANID     uint
 }
-
-// Deviations reports how the enforced ruleset differs from what the presets prescribe.
-//
-// "Diverging from the preset" admits three readings, and an operator needs all three: rules added
-// beyond the preset, preset rules whose enforced copy was altered, and preset rules that are not
-// being enforced at all. Reporting only one would leave the other two invisible.
 type Deviations struct {
 	Added    []models.FirewallRule
 	Modified []ModifiedRule
@@ -255,7 +228,6 @@ func (s *FirewallService) Deviations(ctx context.Context) (Deviations, error) {
 		return result, fmt.Errorf("load active rules: %w", err)
 	}
 
-	// Added: anything not derived from a profile is by definition a deviation from it.
 	for _, rule := range active {
 		if rule.Origin == models.OriginUser || rule.Origin == models.OriginIDSAuto {
 			result.Added = append(result.Added, rule)
@@ -267,8 +239,6 @@ func (s *FirewallService) Deviations(ctx context.Context) (Deviations, error) {
 		return result, fmt.Errorf("load vlans: %w", err)
 	}
 
-	// Index the enforced profile rules by the template they came from, which is what OriginRef is
-	// for — without it a "modified" rule could only be reported as a whole-set difference.
 	enforced := make(map[uint]models.FirewallRule, len(active))
 	for _, rule := range active {
 		if rule.Origin == models.OriginProfile && rule.OriginRef != nil {
@@ -300,9 +270,6 @@ func (s *FirewallService) Deviations(ctx context.Context) (Deviations, error) {
 	return result, nil
 }
 
-// diffRuleAgainstTemplate compares the fields materialisation copies across. Anything it does not
-// copy — scope, origin, timestamps — is deliberately excluded: those always differ and reporting
-// them would bury the real changes.
 func diffRuleAgainstTemplate(rule models.FirewallRule, tmpl models.PolicyRule) []string {
 	var changed []string
 	if rule.Priority != tmpl.Priority {
@@ -343,9 +310,6 @@ func equalIntPtr(a, b *int) bool {
 	}
 }
 
-// assertScopeTargetExists rejects a rule pointing at a VLAN or device that does not exist. Without
-// it the rule would sit in the table rendering nothing, which is far harder to diagnose than a
-// rejection at authoring time.
 func (s *FirewallService) assertScopeTargetExists(tx *gorm.DB, rule models.FirewallRule) error {
 	switch rule.Scope {
 	case models.ScopeVLAN:
@@ -360,7 +324,6 @@ func (s *FirewallService) assertScopeTargetExists(tx *gorm.DB, rule models.Firew
 	return nil
 }
 
-// ruleFields is the allow-listed projection of a rule for the audit log.
 func ruleFields(rule models.FirewallRule) map[string]any {
 	fields := map[string]any{
 		"scope": string(rule.Scope), "origin": string(rule.Origin),

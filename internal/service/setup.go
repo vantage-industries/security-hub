@@ -18,12 +18,6 @@ import (
 	"security-hub/internal/repository"
 )
 
-// SetupService implements CLAUDE.md 6.2's first-run bootstrap.
-//
-// Shipping a default password is the single most exploited weakness in consumer IoT, and this
-// product exists to argue against it (CLAUDE.md 14). The replacement is proof of presence: a
-// one-time token printed to stdout and the system console, which requires physical or serial
-// access to read.
 type SetupService struct {
 	deps Deps
 	cfg  config.AuthConfig
@@ -38,15 +32,8 @@ var (
 	ErrInvalidSetupToken     = errors.New("invalid setup token")
 )
 
-// setupTokenBytes is the token length. 32 bytes matches the session token: an attacker who cannot
-// see the console has nothing better than guessing, and guessing must be hopeless.
 const setupTokenBytes = 32
 
-// IsSetupRequired reports whether the appliance still needs bootstrapping.
-//
-// This is a live count, not a cached flag. `make reset` deletes the database out from under a
-// running process, and a cached "already bootstrapped" would leave a fresh database serving as
-// though it had an owner (DECISIONS.md A12).
 func (s *SetupService) IsSetupRequired(ctx context.Context) (bool, error) {
 	count, err := repository.CountUsers(s.deps.DB.WithContext(ctx))
 	if err != nil {
@@ -55,14 +42,6 @@ func (s *SetupService) IsSetupRequired(ctx context.Context) (bool, error) {
 	return count == 0, nil
 }
 
-// EnsureSetupToken mints a fresh token when the appliance is unclaimed, and prints it.
-//
-// Called at every boot. Any previously issued token is invalidated first: a token printed to a
-// console nobody read must not stay valid across reboots, and re-printing the same one would
-// widen the window in which a shoulder-surfed value still works.
-//
-// Returns the empty string once an owner exists, so a bootstrapped appliance never prints
-// anything that looks like a credential.
 func (s *SetupService) EnsureSetupToken(ctx context.Context) (string, error) {
 	required, err := s.IsSetupRequired(ctx)
 	if err != nil {
@@ -98,11 +77,6 @@ func (s *SetupService) EnsureSetupToken(ctx context.Context) (string, error) {
 	return token, nil
 }
 
-// PrintSetupToken writes the token to stdout and the system console.
-//
-// This is the one place a live credential is deliberately emitted, and it goes to the console
-// rather than the structured log on purpose: log files get shipped, rotated and read by people who
-// were never physically present, which would defeat the proof-of-presence the token represents.
 func PrintSetupToken(token string) {
 	if token == "" {
 		return
@@ -115,7 +89,6 @@ func PrintSetupToken(token string) {
 		banner, token, banner)
 }
 
-// BootstrapRequest creates the first owner.
 type BootstrapRequest struct {
 	SetupToken string
 	Username   string
@@ -125,11 +98,6 @@ type BootstrapRequest struct {
 	UserAgent  string
 }
 
-// Bootstrap consumes the setup token and creates the single owner account.
-//
-// Once an owner exists the endpoint refuses outright rather than falling through to some other
-// behaviour: leaving it open would be a takeover path on an appliance whose console output an
-// attacker might later obtain (DECISIONS.md A12).
 func (s *SetupService) Bootstrap(ctx context.Context, req BootstrapRequest) (models.User, error) {
 	var owner models.User
 
@@ -154,8 +122,6 @@ func (s *SetupService) Bootstrap(ctx context.Context, req BootstrapRequest) (mod
 		if err != nil {
 			return ErrInvalidSetupToken
 		}
-		// Constant-time even though the lookup was by hash: the hash comparison SQLite performed
-		// is not constant-time, and this closes the remaining sliver.
 		if subtle.ConstantTimeCompare(
 			[]byte(record.TokenHash), []byte(auth.HashToken(req.SetupToken)),
 		) != 1 {
@@ -174,10 +140,9 @@ func (s *SetupService) Bootstrap(ctx context.Context, req BootstrapRequest) (mod
 			Username: username, FullName: req.FullName,
 			Role: models.RoleOwner, Status: models.UserActive,
 			PasswordHash: hash, PasswordAlgo: auth.PasswordAlgoArgon2id,
-			PasswordChangedAt: now,
-			// The owner chose this password themselves, so there is nothing to force a change of.
+			PasswordChangedAt:  now,
 			MustChangePassword: false,
-			CreatedBy:          nil, // no creator: this is the root of the trust chain
+			CreatedBy:          nil,
 		}
 		if err := repository.CreateUser(tx, &owner); err != nil {
 			return fmt.Errorf("create owner: %w", err)
@@ -186,8 +151,6 @@ func (s *SetupService) Bootstrap(ctx context.Context, req BootstrapRequest) (mod
 		if err := repository.ConsumeSetupToken(tx, record.ID, now); err != nil {
 			return fmt.Errorf("consume setup token: %w", err)
 		}
-
-		// The first audit entry, and the genesis of the hash chain.
 		_, err = s.deps.Audit.Append(txCtx, tx, auth.Entry{
 			Action: "setup.bootstrap", ResourceType: "user", ResourceID: owner.ID,
 			Result: models.AuditSuccess,

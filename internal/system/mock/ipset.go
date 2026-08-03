@@ -9,7 +9,7 @@ import (
 	"security-hub/internal/system"
 )
 
-// IpsetManager is the mock system.IpsetManager. It never shells out to `ipset` (CLAUDE.md 14);
+// IpsetManager is the mock system.IpsetManager. It never shells out to `ipset`;
 // grants are tracked in an in-memory map so ActiveWindows reports exactly what was granted, with
 // expiry honoured the same way a real ipset timeout would honour it.
 type IpsetManager struct {

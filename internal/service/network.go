@@ -13,8 +13,6 @@ import (
 	"security-hub/internal/repository"
 )
 
-// NetworkService covers VLANs, policy profiles and the WiFi singleton — the appliance's own
-// configuration, as opposed to the devices attached to it.
 type NetworkService struct {
 	deps Deps
 }
@@ -43,7 +41,6 @@ func (s *NetworkService) ListDevicesByVLAN(ctx context.Context, vid uint, limit,
 	return repository.ListDevicesByVLAN(s.deps.DB.WithContext(ctx), vid, limit, offset)
 }
 
-// UpdateVLANRequest carries the three fields PATCH /vlans/:vid may change.
 type UpdateVLANRequest struct {
 	DisplayName     *string
 	ClientIsolation *bool
@@ -51,12 +48,6 @@ type UpdateVLANRequest struct {
 	Actor           auth.Actor
 }
 
-// UpdateVLAN edits a segment's configuration.
-//
-// Changing the policy profile re-materialises the VLAN's firewall rules in the same transaction.
-// Without that the database would claim one profile while the enforced ruleset still reflected the
-// previous one — and since nftables is rendered from the database (CLAUDE.md 1), that divergence
-// would persist until something else happened to trigger a rebuild.
 func (s *NetworkService) UpdateVLAN(ctx context.Context, vid uint, req UpdateVLANRequest) (models.VLAN, error) {
 	var updated models.VLAN
 
@@ -161,11 +152,6 @@ type UpdateWiFiRequest struct {
 	Actor         auth.Actor
 }
 
-// UpdateWiFi edits the radio configuration.
-//
-// SSID-per-VLAN is forbidden by the architecture — it breaks the reclassification flow, since the
-// VLAN comes from the PSK via hostapd's dynamic_vlan rather than from which network a device joined
-// (CLAUDE.md 1, 14). There is therefore exactly one SSID, and this is a singleton row.
 func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) (models.WiFiSettings, error) {
 	var updated models.WiFiSettings
 

@@ -14,7 +14,7 @@ import (
 	"security-hub/internal/service"
 )
 
-// CLAUDE.md 6.3 demands the privilege-escalation rules be explicit checks rather than emergent
+// The spec demands the privilege-escalation rules be explicit checks rather than emergent
 // properties of the permission matrix. These tests are the counterpart: they exercise the rules
 // through the service, where the matrix, the self-role guard and the last-owner guard all combine.
 
@@ -81,7 +81,7 @@ func TestOwnerCanCreateEveryRole(t *testing.T) {
 	}
 }
 
-// TestAdminCannotCreatePeersOrOwners is CLAUDE.md 6.3's warning footnote: an admin may create
+// TestAdminCannotCreatePeersOrOwners is the warning footnote: an admin may create
 // operator and viewer accounts, never an owner or another admin.
 func TestAdminCannotCreatePeersOrOwners(t *testing.T) {
 	db, svc := newUserService(t)
@@ -111,9 +111,9 @@ func TestAdminCannotCreatePeersOrOwners(t *testing.T) {
 	}
 }
 
-// TestLastOwnerIsProtected. Nothing in CLAUDE.md forbids removing the last owner, but doing so
+// TestLastOwnerIsProtected. Nothing in the spec forbids removing the last owner, but doing so
 // would leave the appliance permanently unadministrable — the same failure mode 6.2 rejects when
-// it insists lockouts must auto-expire (DECISIONS.md A27).
+// it insists lockouts must auto-expire.
 func TestLastOwnerIsProtected(t *testing.T) {
 	db, svc := newUserService(t)
 	owner := seedOwner(t, db)
@@ -179,7 +179,7 @@ func TestCannotChangeOwnRole(t *testing.T) {
 }
 
 // TestRoleChangeRevokesSessions: the user's authority just changed, so a session carrying the old
-// one must not survive (CLAUDE.md 6.2).
+// one must not survive.
 func TestRoleChangeRevokesSessions(t *testing.T) {
 	db, svc := newUserService(t)
 	owner := seedOwner(t, db)
@@ -219,7 +219,7 @@ func TestRoleChangeRevokesSessions(t *testing.T) {
 	}
 }
 
-// TestDeleteFreesTheUsername pins DECISIONS.md A9. The unique index survives a soft delete, so a
+// TestDeleteFreesTheUsername pins a recorded defect. The unique index survives a soft delete, so a
 // tombstone would permanently reserve the name.
 func TestDeleteFreesTheUsername(t *testing.T) {
 	db, svc := newUserService(t)

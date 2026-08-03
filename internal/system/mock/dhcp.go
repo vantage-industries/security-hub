@@ -8,8 +8,7 @@ import (
 	"security-hub/internal/system"
 )
 
-// DHCPManager is the mock system.DHCPManager. It never touches dnsmasq's config or lease file
-// (CLAUDE.md 14); every method logs the call it would have made and returns synthetic data.
+// DHCPManager is the mock system.DHCPManager. It never touches dnsmasq's config or lease file; every method logs the call it would have made and returns synthetic data.
 type DHCPManager struct{}
 
 // NewDHCPManager builds a DHCPManager.

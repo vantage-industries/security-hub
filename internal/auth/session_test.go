@@ -35,7 +35,7 @@ func authTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-// TestIssueStoresOnlyHashes is the storage discipline from CLAUDE.md 6.2: the live token must not
+// TestIssueStoresOnlyHashes is the storage discipline: the live token must not
 // be recoverable from the database.
 func TestIssueStoresOnlyHashes(t *testing.T) {
 	m := testSessionManager()
@@ -82,7 +82,7 @@ func TestTokensAreUnique(t *testing.T) {
 	}
 }
 
-// TestCSRFTokenIsSessionBound is the property DECISIONS.md A30 exists for, and the one Echo's
+// TestCSRFTokenIsSessionBound is the property session-bound CSRF exists for, and the one Echo's
 // built-in CSRF middleware does not provide. A test that only checks "missing header is rejected"
 // would pass against a completely unbound implementation.
 func TestCSRFTokenIsSessionBound(t *testing.T) {
@@ -103,7 +103,7 @@ func TestCSRFTokenIsSessionBound(t *testing.T) {
 	}
 	if err := m.VerifyCSRFToken(ctx, b.Session, a.CSRFToken); err == nil {
 		t.Error("session A's CSRF token validated against session B — the token is not bound to " +
-			"its session (DECISIONS.md A30)")
+			"its session")
 	}
 	if err := m.VerifyCSRFToken(ctx, a.Session, ""); err == nil {
 		t.Error("an empty CSRF token was accepted")
@@ -114,7 +114,7 @@ func TestCSRFTokenIsSessionBound(t *testing.T) {
 }
 
 // TestCSRFTokenIsDerivableNotStored: the same session must reproduce the same token, which is what
-// lets GET /auth/session return it despite only a hash being stored (DECISIONS.md A14).
+// lets GET /auth/session return it despite only a hash being stored.
 func TestCSRFTokenIsDerivableNotStored(t *testing.T) {
 	m := testSessionManager()
 	ctx := context.Background()
@@ -134,7 +134,7 @@ func TestCSRFTokenIsDerivableNotStored(t *testing.T) {
 	}
 }
 
-// TestRotateInvalidatesPreviousCredentials covers CLAUDE.md 6.2's rotation on privilege change. A
+// TestRotateInvalidatesPreviousCredentials covers the rotation on privilege change. A
 // token captured before the change must not work after it.
 func TestRotateInvalidatesPreviousCredentials(t *testing.T) {
 	m := testSessionManager()
@@ -175,7 +175,7 @@ func TestRotateInvalidatesPreviousCredentials(t *testing.T) {
 }
 
 // TestValidateEnforcesBothTimeouts. Idle slides, absolute does not — a session kept busy forever
-// must still end (CLAUDE.md 6.2).
+// must still end.
 func TestValidateEnforcesBothTimeouts(t *testing.T) {
 	m := testSessionManager()
 	now := time.Now().UTC()
@@ -240,7 +240,7 @@ func TestValidateEnforcesBothTimeouts(t *testing.T) {
 	})
 }
 
-// TestPasswordPolicy covers CLAUDE.md 6.2: length beats character classes, and the common list
+// TestPasswordPolicy: length beats character classes, and the common list
 // catches what length alone does not.
 func TestPasswordPolicy(t *testing.T) {
 	const (
@@ -286,7 +286,7 @@ func TestPasswordPolicy(t *testing.T) {
 	})
 }
 
-// TestTOTPRejectsReplayWithinTheWindow is CLAUDE.md 6.2's replay requirement and part of 13.7.
+// TestTOTPRejectsReplayWithinTheWindow is the replay requirement and part of 13.7.
 func TestTOTPRejectsReplayWithinTheWindow(t *testing.T) {
 	db := authTestDB(t)
 	ctx := context.Background()
@@ -306,7 +306,7 @@ func TestTOTPRejectsReplayWithinTheWindow(t *testing.T) {
 		t.Fatalf("first use of a live code was rejected: %v", err)
 	}
 	if err := m.Verify(ctx, db, "user-1", enrolment.EncryptedSecret, code); err == nil {
-		t.Fatal("the same code was accepted twice inside its window (CLAUDE.md 6.2)")
+		t.Fatal("the same code was accepted twice inside its window")
 	}
 
 	// A different user must be unaffected: the replay record is per user, not global.
@@ -316,7 +316,7 @@ func TestTOTPRejectsReplayWithinTheWindow(t *testing.T) {
 }
 
 // TestTOTPSecretIsEncryptedAtRest. The secret is the one credential stored reversibly, so the
-// stored form must at least not be the plaintext (CLAUDE.md 14).
+// stored form must at least not be the plaintext.
 func TestTOTPSecretIsEncryptedAtRest(t *testing.T) {
 	ctx := context.Background()
 	m := auth.NewTOTPManager(mock.NewSecretProvider("test-device-key-for-unit-tests"))
@@ -344,7 +344,7 @@ func TestTOTPSecretIsEncryptedAtRest(t *testing.T) {
 	}
 }
 
-// TestRecoveryCodesAreSingleUse is the rest of CLAUDE.md 13.7.
+// TestRecoveryCodesAreSingleUse is the rest of the recovery contract
 func TestRecoveryCodesAreSingleUse(t *testing.T) {
 	db := authTestDB(t)
 

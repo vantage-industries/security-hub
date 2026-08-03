@@ -9,11 +9,6 @@ import (
 	"security-hub/internal/models"
 )
 
-// seedDevices creates the lab inventory from CLAUDE.md 9 and returns the devices by label.
-//
-// Two of the trusted phones carry randomised MACs (locally administered bit set), which is what
-// exercises the fingerprint path: a MAC-anchored identity would see them as new hardware on every
-// association, which is precisely why identity is anchored to the PSK instead (CLAUDE.md 1).
 func seedDevices(tx *gorm.DB) (map[string]models.Device, error) {
 	now := time.Now().UTC()
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
@@ -132,8 +127,6 @@ func (s deviceSpec) create(tx *gorm.DB, now time.Time, at func(time.Duration) *t
 
 	switch {
 	case s.pending:
-		// Never classified: ClassifiedAt stays nil, which is what distinguishes a device awaiting a
-		// human decision from one the IDS quarantined (DECISIONS.md A22).
 		device.OnboardingState = models.OnboardingPending
 	default:
 		device.ClassifiedAt = at(s.classifiedAgo)
@@ -150,8 +143,6 @@ func (s deviceSpec) create(tx *gorm.DB, now time.Time, at func(time.Duration) *t
 		return models.Device{}, fmt.Errorf("seed device %s: %w", s.key, err)
 	}
 
-	// A randomised address carries no vendor registration, so OUIVendor stays empty — resolving
-	// one would be a fabrication rather than a lookup.
 	ouiVendor := s.vendor
 	if s.randomized {
 		ouiVendor = ""
@@ -195,13 +186,10 @@ func (s deviceSpec) create(tx *gorm.DB, now time.Time, at func(time.Duration) *t
 	}
 	return device, nil
 }
-
-// seedDeviceSessions creates 2-5 historical associations per active device (CLAUDE.md 9).
 func seedDeviceSessions(tx *gorm.DB, device models.Device, spec deviceSpec, now time.Time) error {
 	if spec.inactive {
-		// One closed session, so the history view has something to show for a retired device.
 		disconnected := now.Add(-390 * 24 * time.Hour)
-		code := 3 // deauthenticated because sending station is leaving
+		code := 3
 		session := models.DeviceSession{
 			DeviceID: device.ID, MAC: spec.mac, VLANID: spec.vlan,
 			ConnectedAt:    now.Add(-400 * 24 * time.Hour),
@@ -210,16 +198,15 @@ func seedDeviceSessions(tx *gorm.DB, device models.Device, spec deviceSpec, now 
 		return tx.Create(&session).Error
 	}
 
-	count := 2 + len(device.ID)%4 // 2-5, deterministic from the UUID
+	count := 2 + len(device.ID)%4
 	for i := 0; i < count; i++ {
 		connected := now.Add(-time.Duration(i+1) * 26 * time.Hour)
 		session := models.DeviceSession{
 			DeviceID: device.ID, MAC: spec.mac, VLANID: spec.vlan, ConnectedAt: connected,
 		}
-		// The most recent session is still open; the rest are closed.
 		if i > 0 {
 			ended := connected.Add(20 * time.Hour)
-			code := 8 // deauthenticated because sending station is leaving BSS
+			code := 8
 			session.DisconnectedAt = &ended
 			session.DisconnectCode = &code
 		}
@@ -230,8 +217,6 @@ func seedDeviceSessions(tx *gorm.DB, device models.Device, spec deviceSpec, now 
 	return nil
 }
 
-// seedFingerprints gives the randomising clients something to be identified by, since their MAC
-// tells us nothing.
 func seedFingerprints(tx *gorm.DB, device models.Device, now time.Time) error {
 	fingerprints := []models.DeviceFingerprint{
 		{DeviceID: device.ID, Source: models.FingerprintDHCPOpt55,

@@ -59,7 +59,7 @@ func TestFormatMAC(t *testing.T) {
 }
 
 // TestIsLocallyAdministered covers the bit that decides whether an OUI lookup happens at all
-// (CLAUDE.md 7, 13.12). The locally administered bit is bit 1 of the first octet, so it is set for
+// The locally administered bit is bit 1 of the first octet, so it is set for
 // exactly the second-nibble values 2, 3, 6, 7, a, b, e and f — the boundary this table walks.
 func TestIsLocallyAdministered(t *testing.T) {
 	// Every possible second nibble, which is where the bit lives.

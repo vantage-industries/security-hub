@@ -20,11 +20,11 @@ import (
 )
 
 // FirewallRenderer is the mock system.FirewallRenderer. Render is the other acceptance-critical
-// implementation in this package (CLAUDE.md 13.11): it materialises real, syntactically valid
+// implementation in this package: it materialises real, syntactically valid
 // nftables text from the rules actually in the database, because the UI previews this output and
 // it is the only thing exercising the materialisation logic before a real renderer exists.
 // Apply and Rollback are otherwise stubbed, but they persist a models.FirewallGeneration row
-// (DECISIONS.md A13) so a generation number survives a restart even though nothing is applied to
+// so a generation number survives a restart even though nothing is applied to
 // a real nft ruleset.
 type FirewallRenderer struct {
 	db *gorm.DB
@@ -34,8 +34,8 @@ type FirewallRenderer struct {
 //
 // db is only the fallback: every query resolves its handle through database.FromContext, so work
 // done inside a caller's transaction joins it rather than opening a second one. Apply runs as step
-// 4 of the reclassification transaction (CLAUDE.md 8), and with SetMaxOpenConns(1) a second handle
-// would block on the connection pool forever — no error, no timeout (DECISIONS.md A38b).
+// 4 of the reclassification transaction, and with SetMaxOpenConns(1) a second handle
+// would block on the connection pool forever — no error, no timeout.
 func NewFirewallRenderer(db *gorm.DB) *FirewallRenderer {
 	return &FirewallRenderer{db: db}
 }
@@ -44,12 +44,12 @@ var _ system.FirewallRenderer = (*FirewallRenderer)(nil)
 
 // Render walks the active ruleset and emits an `inet securityhub` table.
 //
-// "Active" is repository.ActiveFirewallRules and nothing else (DECISIONS.md A20) — nothing
+// "Active" is repository.ActiveFirewallRules and nothing else — nothing
 // deletes an expired row, so any other predicate here would let a long-dead rule leak into the
 // preview and drift from what GET /firewall/rules reports as enforced.
 //
 // Every per-VLAN and per-device rule lands in the forward chain: this product is router, access
-// point and IDS in one box (CLAUDE.md 1), so every packet a FirewallRule governs is routed
+// point and IDS in one box, so every packet a FirewallRule governs is routed
 // through the hub, never destined for or originating on the hub itself. input and output exist
 // so the table declares all three required hooks, but they carry a fixed baseline that protects
 // the hub's own services (DNS/DHCP, loopback) rather than rows materialised from the database.
@@ -220,13 +220,13 @@ func renderForwardRule(rule models.FirewallRule, vlans map[uint]models.VLAN, dev
 	return strings.Join(parts, " ")
 }
 
-// zoneExpr renders the nft match for a symbolic DstZone (PolicyRule/FirewallRule.DstZone,
-// DECISIONS.md A21) against field ("saddr" or "daddr", chosen by renderForwardRule).
+// zoneExpr renders the nft match for a symbolic DstZone (PolicyRule/FirewallRule.DstZone)
+// against field ("saddr" or "daddr", chosen by renderForwardRule).
 //
-//   - "internet" means "not any local subnet": the negated lan_subnets set, so it always tracks
-//     the deployed VLAN table instead of a hand-maintained list going stale.
-//   - "vlan:N" resolves to that VLAN's own subnet.
-//   - "any" (or empty) is unrestricted and contributes no match at all.
+// - "internet" means "not any local subnet": the negated lan_subnets set, so it always tracks
+// the deployed VLAN table instead of a hand-maintained list going stale.
+// - "vlan:N" resolves to that VLAN's own subnet.
+// - "any" (or empty) is unrestricted and contributes no match at all.
 func zoneExpr(field, zone string, vlans map[uint]models.VLAN, hasLANSet bool) string {
 	switch {
 	case zone == "" || zone == "any":
@@ -294,7 +294,7 @@ func protocolExpr(protocol string, port *int) string {
 }
 
 // Apply renders the current ruleset and records a new generation. It never invokes `nft` — only
-// the generation bookkeeping is real (CLAUDE.md 14).
+// the generation bookkeeping is real.
 func (f *FirewallRenderer) Apply(ctx context.Context) (int, error) {
 	rendered, err := f.Render(ctx)
 	if err != nil {
@@ -311,7 +311,7 @@ func (f *FirewallRenderer) Apply(ctx context.Context) (int, error) {
 	case err == nil:
 		next = last.Generation + 1
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		// first generation ever applied
+	// first generation ever applied
 	default:
 		return 0, fmt.Errorf("load latest firewall generation: %w", err)
 	}
@@ -338,7 +338,7 @@ func (f *FirewallRenderer) Apply(ctx context.Context) (int, error) {
 }
 
 // Rollback confirms generation exists and is replayable. It never re-applies anything to a real
-// ruleset (CLAUDE.md 14); the real implementation would replay RenderedRuleset via `nft -f`.
+// ruleset; the real implementation would replay RenderedRuleset via `nft -f`.
 func (f *FirewallRenderer) Rollback(ctx context.Context, generation int) error {
 	var gen models.FirewallGeneration
 	err := database.FromContext(ctx, f.db).WithContext(ctx).Where("generation = ?", generation).First(&gen).Error

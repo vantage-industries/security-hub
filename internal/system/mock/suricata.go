@@ -9,7 +9,7 @@ import (
 )
 
 // SuricataReader is the mock system.SuricataReader. It never reads /var/log/suricata/ or parses
-// real EVE JSON (CLAUDE.md 2, 14); RecentEvents hands back opaque synthetic payloads, matching the
+// real EVE JSON; RecentEvents hands back opaque synthetic payloads, matching the
 // contract that real events are opaque too until a later parser exists.
 type SuricataReader struct{}
 
@@ -37,7 +37,7 @@ func (r *SuricataReader) Status(ctx context.Context) (system.ServiceStatus, erro
 // interface conformance and to mirror what a real tail-and-filter implementation would take.
 func (r *SuricataReader) RecentEvents(ctx context.Context, since time.Time, limit int) ([]system.RawEvent, error) {
 	// TODO(system): tail and parse /var/log/suricata/eve.json, filtering by since and limit.
-	// Parsing real EVE JSON is out of scope this phase (CLAUDE.md 2, 14); RawEvent exists so a
+	// Parsing real EVE JSON is out of scope this phase; RawEvent exists so a
 	// later parser has somewhere to land the opaque payload without touching this interface.
 	if limit <= 0 {
 		limit = 5

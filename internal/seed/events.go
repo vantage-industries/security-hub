@@ -11,9 +11,6 @@ import (
 
 func sig(id int) *int { return &id }
 
-// seedAlerts creates ~30 detection events spread over time, with mixed severities: some
-// acknowledged, one marked a false positive, and one linked to the IDS-quarantined device
-// (CLAUDE.md 9).
 func seedAlerts(tx *gorm.DB, devices map[string]models.Device) error {
 	now := time.Now().UTC()
 	deviceID := func(key string) *string {
@@ -42,7 +39,6 @@ func seedAlerts(tx *gorm.DB, devices map[string]models.Device) error {
 	}
 
 	specs := []spec{
-		// The alert that caused the automatic quarantine, linked to that device.
 		{agoHours: 6, severity: models.SeverityCritical, eventType: models.EventAlert,
 			signature: "ET MALWARE Suspicious Outbound Beacon (Periodic)", signatureID: 2027001,
 			category: "A Network Trojan was Detected", device: "ids_quarantined",
@@ -65,7 +61,6 @@ func seedAlerts(tx *gorm.DB, devices map[string]models.Device) error {
 			signature: "ET POLICY IoT Device Contacting Vendor Cloud", signatureID: 2029050,
 			category: "Potential Corporate Privacy Violation", device: "aqara_lock",
 			srcIP: "10.0.50.102", dstIP: "47.88.20.11", dstPort: 443, protocol: "tcp"},
-		// The false positive: a NAS backup that looks like exfiltration and is not.
 		{agoHours: 20, severity: models.SeverityMedium, eventType: models.EventAnomaly,
 			signature: "Large outbound transfer", category: "Anomaly", device: "nas",
 			srcIP: "10.0.10.104", dstIP: "192.0.2.55", dstPort: 443, protocol: "tcp",
@@ -89,8 +84,6 @@ func seedAlerts(tx *gorm.DB, devices map[string]models.Device) error {
 			dstPort: 53, protocol: "udp", acknowledged: true},
 	}
 
-	// The list above covers the interesting cases; the rest fill out the volume so pagination and
-	// the severity filter have something to work with.
 	filler := []struct {
 		severity models.Severity
 		sigText  string
@@ -141,7 +134,7 @@ func seedAlerts(tx *gorm.DB, devices map[string]models.Device) error {
 			ackedAt := alert.Timestamp.Add(30 * time.Minute)
 			alert.AcknowledgedAt = &ackedAt
 			// AcknowledgedBy is deliberately nil: no user exists yet, and inventing one would
-			// attribute an action to an account that was never created (CLAUDE.md 9).
+			// attribute an action to an account that was never created.
 		}
 		alerts = append(alerts, alert)
 	}
@@ -164,7 +157,7 @@ func seedAlerts(tx *gorm.DB, devices map[string]models.Device) error {
 	return nil
 }
 
-// seedDNSDomains creates ~40 observed domains, a few still flagged as new (CLAUDE.md 9).
+// seedDNSDomains creates ~40 observed domains, a few still flagged as new.
 func seedDNSDomains(tx *gorm.DB, devices map[string]models.Device) error {
 	now := time.Now().UTC()
 

@@ -8,13 +8,6 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// HTTPErrorHandler renders every error through the CLAUDE.md 10 envelope.
-//
-// Installing this is not cosmetic. Echo's default handler emits {"message": "..."} and is what
-// answers bind failures, 404s, 405s and body-limit rejections — precisely the paths no handler
-// test covers. Without it the API would advertise one error contract and serve another on the
-// edges. It also stops Echo echoing internal error text: for anything that is not a deliberate
-// *Error we log the detail and return an opaque 500.
 func HTTPErrorHandler(logger *slog.Logger) echo.HTTPErrorHandler {
 	return func(err error, c echo.Context) {
 		if c.Response().Committed {
@@ -56,9 +49,6 @@ func translate(err error) *Error {
 	return Internal(err)
 }
 
-// fromEcho maps Echo's own errors onto our codes. The message is deliberately not taken from
-// he.Message: for a bind failure that string can quote request content, which may include a
-// password or a token (CLAUDE.md 13.14).
 func fromEcho(he *echo.HTTPError) *Error {
 	switch he.Code {
 	case http.StatusNotFound:

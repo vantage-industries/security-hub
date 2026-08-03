@@ -8,20 +8,19 @@ import (
 	"security-hub/internal/models"
 )
 
-// TestRoleMatrixMatchesSpec transcribes CLAUDE.md 6.3's table directly, so the mapping is checked
+// TestRoleMatrixMatchesSpec transcribes the table directly, so the mapping is checked
 // against the specification rather than against the implementation that produced it. Building the
 // roles by accumulation (viewer < operator < admin < owner) is convenient but would hide a
 // misplaced entry; this table would not.
 //
-// device:delete and system:admin come from DECISIONS.md A27b and A27c, which fill two holes the
-// spec's table leaves.
+// device:delete and system:admin fill two holes the original permission table leaves.
 func TestRoleMatrixMatchesSpec(t *testing.T) {
 	const (
 		O = true  // granted
 		x = false // denied
 	)
 
-	//                                          owner  admin  operator viewer
+	// owner admin operator viewer
 	matrix := []struct {
 		perm                           auth.Permission
 		owner, admin, operator, viewer bool
@@ -51,7 +50,7 @@ func TestRoleMatrixMatchesSpec(t *testing.T) {
 		{auth.PermDevicePSKRotate, O, O, x, x},
 		{auth.PermDevicePSKRevoke, O, O, x, x},
 		{auth.PermDeviceStaticIP, O, O, x, x},
-		{auth.PermDeviceDelete, O, O, x, x}, // DECISIONS.md A27b
+		{auth.PermDeviceDelete, O, O, x, x},
 		{auth.PermOnboardingDecide, O, O, x, x},
 		{auth.PermVLANUpdate, O, O, x, x},
 		{auth.PermPolicyUpdate, O, O, x, x},
@@ -63,13 +62,13 @@ func TestRoleMatrixMatchesSpec(t *testing.T) {
 		{auth.PermSessionReadAll, O, O, x, x},
 		{auth.PermAuditRead, O, O, x, x},
 
-		// Admin holds these, but CanManage constrains what it may do with them (the spec's ⚠️).
+		// Admin holds these, but CanManage constrains what it may do with them (the ⚠️ row).
 		{auth.PermUserWrite, O, O, x, x},
 		{auth.PermSessionRevokeAny, O, O, x, x},
 
 		// Owner only.
 		{auth.PermUserDelete, O, x, x, x},
-		{auth.PermSystemAdmin, O, x, x, x}, // DECISIONS.md A27c
+		{auth.PermSystemAdmin, O, x, x, x},
 	}
 
 	for _, row := range matrix {
@@ -106,7 +105,7 @@ func TestUnknownRoleGrantsNothing(t *testing.T) {
 	}
 }
 
-// TestViewerIsReadOnly is CLAUDE.md 13.6's precondition: a viewer must hold no capability whose
+// TestViewerIsReadOnly is the precondition: a viewer must hold no capability whose
 // name implies mutation. Asserting on the shape of the whole set catches a permission added later
 // and accidentally dropped into readPermissions.
 func TestViewerIsReadOnly(t *testing.T) {
@@ -142,7 +141,7 @@ func TestRolesAreSupersets(t *testing.T) {
 	}
 }
 
-// TestCanManage is the privilege-escalation guard from CLAUDE.md 6.3's ⚠️ note, which requires an
+// TestCanManage is the privilege-escalation guard from the ⚠️ note, which requires an
 // explicit check rather than an emergent property of the matrix.
 func TestCanManage(t *testing.T) {
 	tests := []struct {

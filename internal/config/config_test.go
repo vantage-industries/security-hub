@@ -59,7 +59,7 @@ func TestValidate(t *testing.T) {
 			},
 		},
 		{
-			name:    "password minimum below the CLAUDE.md 6.2 floor is rejected",
+			name:    "password minimum below the policy floor is rejected",
 			mutate:  func(c *Config) { c.Auth.PasswordMinLength = 8 },
 			wantErr: "password_min_length",
 		},
@@ -105,7 +105,7 @@ func TestValidate(t *testing.T) {
 }
 
 // The pragmas are load-bearing: without foreign_keys(1) every ON DELETE CASCADE in the models
-// silently does nothing (CLAUDE.md 3.2).
+// silently does nothing.
 func TestDSNCarriesRequiredPragmas(t *testing.T) {
 	dsn := DBConfig{Path: "securityhub.db"}.DSN()
 	for _, want := range []string{

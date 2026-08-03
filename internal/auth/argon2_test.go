@@ -28,7 +28,7 @@ func TestHashAndVerify(t *testing.T) {
 	}
 }
 
-// TestHashFormat pins the PHC layout from CLAUDE.md 6.2. The base64 variant is part of the
+// TestHashFormat pins the PHC layout. The base64 variant is part of the
 // contract: a hash written with padding would not verify against a parser expecting none.
 func TestHashFormat(t *testing.T) {
 	encoded, err := auth.HashPassword("a sufficiently long password")
@@ -76,7 +76,7 @@ func TestSaltIsRandom(t *testing.T) {
 	}
 }
 
-// TestVerifyRejectsHostileHashes is the DECISIONS.md A39 bound check. A PHC string is data read
+// TestVerifyRejectsHostileHashes is the parameter bound check. A PHC string is data read
 // back from the database; the memory parameter is an allocation instruction. A row edited to
 // m=4194304 would have the next login try to allocate 4 GiB — an out-of-memory DoS. These must be
 // rejected at parse time, before any derivation runs.
@@ -163,7 +163,7 @@ func TestNeedsRehash(t *testing.T) {
 		t.Error("a freshly written hash must not need a rehash")
 	}
 
-	// A hash below the current cost should be upgraded on next login (CLAUDE.md 6.2).
+	// A hash below the current cost should be upgraded on next login.
 	weak := strings.Replace(current, "m=19456,t=2,p=1", "m=8192,t=1,p=1", 1)
 	if !auth.NeedsRehash(weak) {
 		t.Error("a hash weaker than the current parameters must need a rehash")
@@ -175,7 +175,7 @@ func TestNeedsRehash(t *testing.T) {
 	}
 }
 
-// TestVerifyDummyPassword pins the username-enumeration defence from DECISIONS.md A39. The "no
+// TestVerifyDummyPassword pins the username-enumeration defence. The "no
 // such user" path must burn the same work as a real verification, so the two cannot be told apart
 // by timing regardless of the response body.
 func TestVerifyDummyPassword(t *testing.T) {
