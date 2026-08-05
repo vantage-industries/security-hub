@@ -17,7 +17,6 @@ database:
   path: securityhub.db
 
 cors:
-  # Exact origins only. A wildcard is invalid with credentials and must never be used.
   allowed_origins:
     - http://localhost:5173
     - http://localhost:3000
@@ -25,7 +24,6 @@ cors:
 auth:
   session_idle_minutes: 30
   session_absolute_hours: 12
-  # Constant floor for login responses, so account existence cannot be timed.
   login_timing_floor_ms: 750
   # Per-account lockout.
   lockout_threshold: 10
@@ -42,6 +40,10 @@ audit:
 
 system:
   backend: mock
+
+network:
+  wan_interface: eth0
+  dns_interception: true
 
 secrets:
   # Root secret for the mock SecretProvider. Every device-local key (TOTP encryption, CSRF

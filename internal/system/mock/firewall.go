@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,7 +28,18 @@ import (
 // so a generation number survives a restart even though nothing is applied to
 // a real nft ruleset.
 type FirewallRenderer struct {
-	db *gorm.DB
+	db   *gorm.DB
+	opts FirewallOptions
+}
+
+// FirewallOptions carries the facts the NAT chains need and the database cannot supply: the
+// database models the segments behind the hub, never the uplink in front of it.
+type FirewallOptions struct {
+	// WANInterface is masqueraded on egress. Empty renders no postrouting chain at all, which on
+	// a real appliance means no segment reaches the internet.
+	WANInterface string
+	// DNSInterception redirects LAN port 53 to the hub's own resolver.
+	DNSInterception bool
 }
 
 // NewFirewallRenderer builds a FirewallRenderer backed by db.
@@ -36,8 +48,8 @@ type FirewallRenderer struct {
 // done inside a caller's transaction joins it rather than opening a second one. Apply runs as step
 // 4 of the reclassification transaction, and with SetMaxOpenConns(1) a second handle
 // would block on the connection pool forever — no error, no timeout.
-func NewFirewallRenderer(db *gorm.DB) *FirewallRenderer {
-	return &FirewallRenderer{db: db}
+func NewFirewallRenderer(db *gorm.DB, opts FirewallOptions) *FirewallRenderer {
+	return &FirewallRenderer{db: db, opts: opts}
 }
 
 var _ system.FirewallRenderer = (*FirewallRenderer)(nil)
@@ -145,9 +157,53 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 	b.WriteString("\t\ticmp type { echo-request, echo-reply } accept\n")
 	b.WriteString("\t}\n")
 
+	f.renderNAT(ctx, &b, hasLANSet)
+
 	b.WriteString("}\n")
 
 	return b.String(), nil
+}
+
+// renderNAT emits the two nat chains. The hub is the router — there is no separate one — so
+// without a masquerade the filter chains can be entirely correct while no segment reaches the
+// internet, which is a failure that reads as a routing problem rather than a firewall one.
+//
+// Masquerade is mechanism, not policy: the forward chain already decides who may reach the
+// internet, so this deliberately does not re-express that and only rewrites the source of whatever
+// got that far.
+//
+// Both chains match on `ip saddr`, which in the inet family matches IPv4 only — consistent with
+// lan_subnets and with the rest of this table, and a known limit of the current design rather than
+// a property of NAT.
+func (f *FirewallRenderer) renderNAT(ctx context.Context, b *strings.Builder, hasLANSet bool) {
+	// Interception rewrites the destination, so it belongs in prerouting ahead of routing. It
+	// catches plain DNS only: DoH and DoT never touch port 53, and denying them is a policy
+	// question for the forward chain, not something NAT can do.
+	if f.opts.DNSInterception && hasLANSet {
+		b.WriteString("\n\tchain prerouting {\n")
+		b.WriteString("\t\ttype nat hook prerouting priority dstnat; policy accept;\n")
+		b.WriteString("\t\tip saddr @lan_subnets udp dport 53 redirect to :53 comment \"dns interception\"\n")
+		b.WriteString("\t\tip saddr @lan_subnets tcp dport 53 redirect to :53 comment \"dns interception\"\n")
+		b.WriteString("\t}\n")
+	}
+
+	if f.opts.WANInterface == "" {
+		slog.WarnContext(ctx, "firewall: no WAN interface configured; "+
+			"rendering without a masquerade chain — no segment will reach the internet")
+		return
+	}
+
+	b.WriteString("\n\tchain postrouting {\n")
+	b.WriteString("\t\ttype nat hook postrouting priority srcnat; policy accept;\n")
+	// Constrained to LAN sources where the set exists: the hub's own egress already carries the
+	// WAN address, so masquerading it would be a no-op that hides what the rule is actually for.
+	if hasLANSet {
+		fmt.Fprintf(b, "\t\tip saddr @lan_subnets oifname %q masquerade comment \"wan egress\"\n",
+			f.opts.WANInterface)
+	} else {
+		fmt.Fprintf(b, "\t\toifname %q masquerade comment \"wan egress\"\n", f.opts.WANInterface)
+	}
+	b.WriteString("\t}\n")
 }
 
 // currentDeviceAddresses resolves the one address a device-scoped rule can be matched on: the IP

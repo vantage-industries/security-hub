@@ -24,6 +24,10 @@ import (
 
 const txTestTimeout = 5 * time.Second
 
+func testFirewallOptions() mock.FirewallOptions {
+	return mock.FirewallOptions{WANInterface: "eth0", DNSInterception: true}
+}
+
 func newTxDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := database.Open(filepath.Join(t.TempDir(), "tx.db"), logger.Discard)
@@ -90,7 +94,7 @@ func runUnderDeadline(t *testing.T, what string, fn func(ctx context.Context) er
 func TestFirewallApplyInsideTransaction(t *testing.T) {
 	db := newTxDB(t)
 	seedTxFixtures(t, db)
-	renderer := mock.NewFirewallRenderer(db)
+	renderer := mock.NewFirewallRenderer(db, testFirewallOptions())
 
 	var generation int
 	runUnderDeadline(t, "FirewallRenderer.Apply", func(ctx context.Context) error {
@@ -117,7 +121,7 @@ func TestFirewallApplyInsideTransaction(t *testing.T) {
 func TestFirewallRenderInsideTransaction(t *testing.T) {
 	db := newTxDB(t)
 	seedTxFixtures(t, db)
-	renderer := mock.NewFirewallRenderer(db)
+	renderer := mock.NewFirewallRenderer(db, testFirewallOptions())
 
 	runUnderDeadline(t, "FirewallRenderer.Render", func(ctx context.Context) error {
 		return database.Tx(ctx, db, func(txCtx context.Context, _ *gorm.DB) error {
@@ -154,7 +158,7 @@ func TestOUILookupInsideTransaction(t *testing.T) {
 func TestApplyRollsBackWithCaller(t *testing.T) {
 	db := newTxDB(t)
 	seedTxFixtures(t, db)
-	renderer := mock.NewFirewallRenderer(db)
+	renderer := mock.NewFirewallRenderer(db, testFirewallOptions())
 
 	ctx, cancel := context.WithTimeout(context.Background(), txTestTimeout)
 	defer cancel()
@@ -192,7 +196,7 @@ func TestWorksOutsideTransaction(t *testing.T) {
 	db := newTxDB(t)
 	seedTxFixtures(t, db)
 
-	if _, err := mock.NewFirewallRenderer(db).Render(context.Background()); err != nil {
+	if _, err := mock.NewFirewallRenderer(db, testFirewallOptions()).Render(context.Background()); err != nil {
 		t.Errorf("Render outside a transaction: %v", err)
 	}
 	if _, _, err := mock.NewOUIResolver(db).Lookup(context.Background(), "5ce931aabbcc"); err != nil {

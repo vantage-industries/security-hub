@@ -14,6 +14,7 @@ type Options struct {
 	DB        *gorm.DB
 	DeviceKey string
 	Hostname  string
+	Network   config.NetworkConfig
 }
 
 func New(name string, opts Options) (system.Set, error) {
@@ -30,8 +31,11 @@ func New(name string, opts Options) (system.Set, error) {
 
 func MockSet(opts Options) system.Set {
 	return system.Set{
-		Hostapd:  mock.NewHostapdManager(),
-		Firewall: mock.NewFirewallRenderer(opts.DB),
+		Hostapd: mock.NewHostapdManager(),
+		Firewall: mock.NewFirewallRenderer(opts.DB, mock.FirewallOptions{
+			WANInterface:    opts.Network.WANInterface,
+			DNSInterception: opts.Network.DNSInterception,
+		}),
 		DHCP:     mock.NewDHCPManager(),
 		Ipset:    mock.NewIpsetManager(),
 		OUI:      mock.NewOUIResolver(opts.DB),

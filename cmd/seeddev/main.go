@@ -86,10 +86,13 @@ func run() error {
 	}
 
 	users := service.NewUserService(service.Deps{
-		DB:       db,
-		Audit:    auth.NewAppender(),
-		Hostapd:  mock.NewHostapdManager(),
-		Firewall: mock.NewFirewallRenderer(db),
+		DB:      db,
+		Audit:   auth.NewAppender(),
+		Hostapd: mock.NewHostapdManager(),
+		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{
+			WANInterface:    cfg.Network.WANInterface,
+			DNSInterception: cfg.Network.DNSInterception,
+		}),
 		DHCP:     mock.NewDHCPManager(),
 		Ipset:    mock.NewIpsetManager(),
 		OUI:      mock.NewOUIResolver(db),

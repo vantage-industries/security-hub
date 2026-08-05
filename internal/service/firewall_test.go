@@ -12,6 +12,7 @@ import (
 	"security-hub/internal/models"
 	"security-hub/internal/repository"
 	"security-hub/internal/service"
+	"security-hub/internal/system/mock"
 )
 
 // deviationFixture builds a VLAN with a three-rule profile, materialised, so each test can perturb
@@ -281,5 +282,79 @@ func TestApplyAndRollback(t *testing.T) {
 	}
 	if err := fw.Rollback(ctx, 9999, testActor()); !errors.Is(err, service.ErrGenerationNotFound) {
 		t.Errorf("rollback to a nonexistent generation: got %v, want ErrGenerationNotFound", err)
+	}
+}
+
+// The hub is the router. Filter chains alone can be entirely correct while no segment reaches the
+// internet, and that failure reads as a routing problem rather than a firewall one — so the
+// masquerade is asserted explicitly rather than left to the structural test above.
+func TestRenderEmitsNATChains(t *testing.T) {
+	_, _, deps := deviationFixture(t)
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	for _, want := range []string{
+		"type nat hook postrouting priority srcnat; policy accept;",
+		`oifname "eth0" masquerade`,
+		"type nat hook prerouting priority dstnat; policy accept;",
+		"udp dport 53 redirect to :53",
+		"tcp dport 53 redirect to :53",
+	} {
+		if !strings.Contains(ruleset, want) {
+			t.Errorf("rendered ruleset is missing %q:\n%s", want, ruleset)
+		}
+	}
+
+	if open, close := strings.Count(ruleset, "{"), strings.Count(ruleset, "}"); open != close {
+		t.Errorf("unbalanced braces: %d open, %d close:\n%s", open, close, ruleset)
+	}
+
+	// NAT must not restate policy. The forward chain decides who may reach the internet; if the
+	// masquerade started dropping or filtering, the two would drift and the ruleset would enforce
+	// something no single chain describes.
+	natStart := strings.Index(ruleset, "chain postrouting")
+	if natStart < 0 {
+		t.Fatal("no postrouting chain")
+	}
+	if strings.Contains(ruleset[natStart:], "drop") {
+		t.Errorf("postrouting chain filters traffic; masquerade is mechanism, not policy:\n%s",
+			ruleset[natStart:])
+	}
+}
+
+// An unset uplink renders no masquerade at all rather than guessing an interface name. Guessing
+// would produce a ruleset that looks complete and silently blackholes every segment's egress.
+func TestRenderWithoutWANOmitsMasquerade(t *testing.T) {
+	db, _, _ := deviationFixture(t)
+
+	ruleset, err := mock.NewFirewallRenderer(db, mock.FirewallOptions{DNSInterception: true}).
+		Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if strings.Contains(ruleset, "masquerade") {
+		t.Errorf("masquerade rendered with no WAN interface configured:\n%s", ruleset)
+	}
+	if !strings.Contains(ruleset, "chain prerouting") {
+		t.Error("DNS interception was dropped along with the masquerade")
+	}
+}
+
+func TestRenderDNSInterceptionDisabled(t *testing.T) {
+	db, _, _ := deviationFixture(t)
+
+	ruleset, err := mock.NewFirewallRenderer(db, mock.FirewallOptions{WANInterface: "eth0"}).
+		Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if strings.Contains(ruleset, "chain prerouting") {
+		t.Errorf("prerouting chain rendered with interception disabled:\n%s", ruleset)
+	}
+	if !strings.Contains(ruleset, "masquerade") {
+		t.Error("masquerade was dropped along with DNS interception")
 	}
 }

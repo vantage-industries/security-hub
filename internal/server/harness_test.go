@@ -113,7 +113,7 @@ func newAppliance(t *testing.T) *appliance {
 		DB:       db,
 		Audit:    auth.NewAppender(),
 		Hostapd:  mock.NewHostapdManager(),
-		Firewall: mock.NewFirewallRenderer(db),
+		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{WANInterface: "eth0", DNSInterception: true}),
 		DHCP:     mock.NewDHCPManager(),
 		Ipset:    mock.NewIpsetManager(),
 		OUI:      mock.NewOUIResolver(db),

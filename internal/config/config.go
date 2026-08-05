@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,11 +32,19 @@ type Config struct {
 	Audit       AuditConfig   `mapstructure:"audit"`
 	Secrets     SecretsConfig `mapstructure:"secrets"`
 	System      SystemConfig  `mapstructure:"system"`
+	Network     NetworkConfig `mapstructure:"network"`
 }
 
 type SystemConfig struct {
 	Backend string `mapstructure:"backend"`
 }
+
+type NetworkConfig struct {
+	WANInterface    string `mapstructure:"wan_interface"`
+	DNSInterception bool   `mapstructure:"dns_interception"`
+}
+
+var ifaceName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,15}$`)
 
 type ServerConfig struct {
 	Host                   string `mapstructure:"host"`
@@ -178,6 +187,10 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("audit.retention_days", 365)
 	v.SetDefault("system.backend", BackendMock)
+
+	v.SetDefault("network.wan_interface", "eth0")
+	v.SetDefault("network.dns_interception", true)
+	v.SetDefault("secrets.device_key", placeholderDeviceKey)
 }
 
 func (c *Config) IsDevelopment() bool { return c.Environment == EnvDevelopment }
@@ -238,6 +251,12 @@ func (c *Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("system.backend must be %q or %q, got %q",
 			BackendMock, BackendLinux, c.System.Backend))
+	}
+
+	if c.Network.WANInterface != "" && !ifaceName.MatchString(c.Network.WANInterface) {
+		errs = append(errs, fmt.Errorf(
+			"network.wan_interface %q is not a valid interface name (1-15 chars, [A-Za-z0-9._-])",
+			c.Network.WANInterface))
 	}
 
 	if !c.IsDevelopment() {

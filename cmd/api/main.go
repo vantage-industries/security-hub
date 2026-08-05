@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"security-hub/internal/seed"
 	"security-hub/internal/server"
 	"security-hub/internal/service"
+	"security-hub/internal/system"
 	"security-hub/internal/system/backend"
 )
 
@@ -111,6 +113,15 @@ func main() {
 	}
 }
 
+func checkSecrets(secrets system.SecretProvider) error {
+	for _, purpose := range []string{system.PurposeCSRFSigning, system.PurposeTOTPEncryption} {
+		if _, err := secrets.DeviceKey(context.Background(), purpose); err != nil {
+			return fmt.Errorf("secret provider is not usable for %q: %w", purpose, err)
+		}
+	}
+	return nil
+}
+
 func run() error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -132,11 +143,16 @@ func run() error {
 		DB:        db,
 		DeviceKey: cfg.Secrets.DeviceKey,
 		Hostname:  hostname(),
+		Network:   cfg.Network,
 	})
 	if err != nil {
 		return err
 	}
 	slog.Info("system backend resolved", "backend", cfg.System.Backend)
+
+	if err := checkSecrets(sys.Secrets); err != nil {
+		return err
+	}
 
 	deps := service.Deps{
 		DB:       db,
