@@ -124,9 +124,6 @@ definitions:
   ClassifyDeviceRequest:
     properties:
       classification:
-        description: |-
-          Classification is optional: it is derived from the VLAN when omitted, and must agree with it
-          when supplied.
         enum:
         - quarantine
         - trusted
@@ -311,13 +308,18 @@ definitions:
       first_seen:
         type: string
       has_psk:
-        description: |-
-          HasPSK reports whether the device currently holds a credential, without disclosing its
-          identifier. The PSK secret is never exposed here; even the identifier is need-to-know.
         type: boolean
       id:
         type: string
+      ip_address:
+        type: string
+      ip_addresses:
+        items:
+          type: string
+        type: array
       is_active:
+        type: boolean
+      is_static_ip:
         type: boolean
       last_seen:
         type: string
@@ -433,9 +435,6 @@ definitions:
   InternetWindowRequest:
     properties:
       minutes:
-        description: |-
-          Bounded at 24 hours: a "timed" grant longer than a day is a permanent rule wearing a
-          disguise, and should be authored as one so it shows up in the deviation report.
         maximum: 1440
         minimum: 1
         type: integer
@@ -778,8 +777,6 @@ definitions:
   ReauthRequest:
     properties:
       confirm:
-        description: Confirm must be the literal resource name, so a misdirected click
-          cannot wipe an appliance.
         type: string
       password:
         maxLength: 256
@@ -982,8 +979,6 @@ definitions:
         - reject
         type: string
       clear_dst_port:
-        description: ClearDstPort and ClearExpiry make "set to null" explicit for
-          the nullable columns.
         type: boolean
       clear_expiry:
         type: boolean
@@ -1042,9 +1037,6 @@ definitions:
       client_isolation:
         type: boolean
       detach_profile:
-        description: |-
-          DetachProfile makes "set to null" explicit, since a missing key and an explicit null are
-          indistinguishable once decoded into *uint.
         type: boolean
       display_name:
         maxLength: 64
@@ -1094,9 +1086,6 @@ definitions:
       id:
         type: string
       is_locked:
-        description: |-
-          IsLocked is derived rather than exposing LockedUntil, which would let a caller time a
-          lockout window precisely.
         type: boolean
       last_login_at:
         type: string
@@ -1188,7 +1177,7 @@ info:
   license:
     name: Proprietary
   title: SecurityHub API
-  version: 0.1.0-mockup
+  version: 0.2.0-mockup
 paths:
   /alerts:
     get:
@@ -3613,9 +3602,13 @@ paths:
       consumes:
       - application/json
       description: |-
-        **Owner only**, and re-authenticated in the request body: possession of a live session is not enough
-        authority to wipe an appliance. Supply the current password, a TOTP code when enrolled, and
-        `confirm: "factory-reset"` — the literal operation name, so a misdirected click cannot do this.
+        Requires `system:factory_reset` — **owner only**, and re-authenticated in the request body:
+        possession of a live session is not enough authority to wipe an appliance. Supply the current
+        password, a TOTP code when enrolled, and `confirm: "factory-reset"` — the literal operation name,
+        so a misdirected click cannot do this.
+
+        This one stays with the owner while `/system/reboot` does not: a reboot costs a minute of
+        downtime, a reset destroys every segment, policy and device identity with no undo.
       parameters:
       - description: Password, TOTP code when enrolled, and confirm=factory-reset
         in: body
@@ -3653,8 +3646,11 @@ paths:
       consumes:
       - application/json
       description: |-
-        **Owner only**, re-authenticated in the request body exactly as the factory reset is. Supply the
-        current password, a TOTP code when enrolled, and `confirm: "reboot"`.
+        Requires `system:reboot` — **admin and owner**. Restoring service is an availability action an
+        administrator has to be able to take without waking the owner.
+
+        Re-authenticated in the request body exactly as the factory reset is. Supply the current password,
+        a TOTP code when enrolled, and `confirm: "reboot"`.
       parameters:
       - description: Password, TOTP code when enrolled, and confirm=reboot
         in: body
@@ -3799,7 +3795,8 @@ paths:
   /users/{id}:
     delete:
       description: |-
-        Requires `user:delete` — **owner only**. A soft delete, with the username rewritten so it can be
+        Requires `user:delete`, plus the role check: an owner may delete anyone, an admin only operator
+        and viewer accounts. A soft delete, with the username rewritten so it can be
         claimed again: the unique index survives soft deletion, so leaving it in place would make the name
         permanently unusable. History is unaffected, because the audit log stores the actor's username
         alongside the reference and therefore outlives the account.
@@ -3956,6 +3953,45 @@ paths:
       - CookieAuth: []
       - CSRFToken: []
       summary: Disable a user
+      tags:
+      - users
+  /users/{id}/enable:
+    post:
+      description: |-
+        Requires `user:write`, plus the role check. The counterpart to disable: the account can sign in
+        again. Any brute-force lockout is cleared at the same time, because a disabled *and* locked
+        account would otherwise come back still unable to sign in.
+
+        Existing sessions are **not** restored — disabling revoked them, and the user signs in afresh.
+      parameters:
+      - description: User UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: user_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Enable a user
       tags:
       - users
   /users/{id}/password-reset:

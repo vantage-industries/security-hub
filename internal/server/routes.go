@@ -8,7 +8,6 @@ import (
 	"security-hub/internal/config"
 	"security-hub/internal/handlers"
 	"security-hub/internal/middleware"
-	"security-hub/internal/models"
 )
 
 func registerRoutes(e *echo.Echo, deps handlers.Deps, mw *middleware.Set, cfg *config.Config) {
@@ -156,6 +155,7 @@ func registerUserRoutes(g *echo.Group, h *handlers.EventsHandler, a *handlers.Au
 	users.PATCH("/:id", h.UpdateUser, mw.RequirePermission(auth.PermUserWrite))
 	users.POST("/:id/password-reset", h.ResetUserPassword, mw.RequirePermission(auth.PermUserWrite))
 	users.POST("/:id/disable", h.DisableUser, mw.RequirePermission(auth.PermUserWrite))
+	users.POST("/:id/enable", h.EnableUser, mw.RequirePermission(auth.PermUserWrite))
 	users.DELETE("/:id", h.DeleteUser, mw.RequirePermission(auth.PermUserDelete))
 	users.GET("/:id/sessions", h.ListUserSessions, mw.RequirePermission(auth.PermSessionReadAll))
 
@@ -175,8 +175,8 @@ func registerUserRoutes(g *echo.Group, h *handlers.EventsHandler, a *handlers.Au
 func registerSystemRoutes(g *echo.Group, h *handlers.EventsHandler, mw *middleware.Set) {
 	system := g.Group("/system")
 	system.GET("/status", h.SystemStatus, mw.RequirePermission(auth.PermSystemRead))
-	system.POST("/factory-reset", h.FactoryReset, mw.RequireRole(models.RoleOwner))
-	system.POST("/reboot", h.Reboot, mw.RequireRole(models.RoleOwner))
+	system.POST("/factory-reset", h.FactoryReset, mw.RequirePermission(auth.PermSystemFactoryReset))
+	system.POST("/reboot", h.Reboot, mw.RequirePermission(auth.PermSystemReboot))
 
 	g.GET("/oui/lookup", h.LookupOUI, mw.RequirePermission(auth.PermDeviceRead))
 }

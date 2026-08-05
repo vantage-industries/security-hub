@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"security-hub/internal/dto"
 	"security-hub/internal/models"
 	"security-hub/internal/repository"
 	"security-hub/internal/service"
@@ -329,3 +330,69 @@ func TestDeleteUnwindsEverything(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// TestDeviceCarriesItsCurrentAddress. The device representation has to answer "what is this thing's
+// IP" without a second round trip, and it has to answer it with the *current* lease: a device that
+// has been reclassified keeps its closed leases, and surfacing a stale one would point the operator
+// at an address that now belongs to a different device in a different segment.
+func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
+	db, svc, device := deviceFixture(t)
+	ctx := context.Background()
+
+	// A closed lease from a previous segment, more recent than the current one so a query that
+	// forgets to filter on is_current would pick it up first.
+	stale := models.IPLease{
+		DeviceID: device.ID, MAC: "5ce931aabbcc", IPAddress: "10.0.50.42",
+		VLANID: models.VLANIoT, IsCurrent: false, LeaseStart: time.Now().UTC(),
+	}
+	if err := db.Create(&stale).Error; err != nil {
+		t.Fatalf("seed stale lease: %v", err)
+	}
+	// is_current carries `default:true`, and GORM substitutes a column default for any zero-valued
+	// field on insert — so the false above has to be re-asserted, or this lease arrives as current.
+	if err := db.Model(&stale).Update("is_current", false).Error; err != nil {
+		t.Fatalf("close stale lease: %v", err)
+	}
+
+	loaded, err := svc.Get(ctx, device.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	view := dto.NewDevice(loaded)
+
+	if view.IPAddress != "10.0.5.100" {
+		t.Errorf("IPAddress = %q, want the current lease 10.0.5.100", view.IPAddress)
+	}
+	if len(view.IPAddresses) != 1 {
+		t.Fatalf("IPAddresses = %v, want exactly the current lease", view.IPAddresses)
+	}
+	if view.IsStaticIP {
+		t.Error("IsStaticIP is true for a dynamic lease")
+	}
+
+	// The list endpoint has to carry it too — that is where a UI renders the address column.
+	devices, _, err := svc.List(ctx, repository.DeviceFilter{}, 50, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(devices) != 1 {
+		t.Fatalf("List returned %d devices, want 1", len(devices))
+	}
+	if got := dto.NewDevice(devices[0]).IPAddress; got != "10.0.5.100" {
+		t.Errorf("List IPAddress = %q, want 10.0.5.100", got)
+	}
+
+	// A reservation is visible as such, so the UI can distinguish it from a pool address.
+	if err := svc.SetStaticIP(ctx, device.ID, "10.0.5.50", testActor()); err != nil {
+		t.Fatalf("set static ip: %v", err)
+	}
+	reserved, err := svc.Get(ctx, device.ID)
+	if err != nil {
+		t.Fatalf("get after reservation: %v", err)
+	}
+	view = dto.NewDevice(reserved)
+	if view.IPAddress != "10.0.5.50" || !view.IsStaticIP {
+		t.Errorf("after reservation: IPAddress = %q, IsStaticIP = %v; want 10.0.5.50 and true",
+			view.IPAddress, view.IsStaticIP)
+	}
+}

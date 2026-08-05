@@ -46,8 +46,9 @@ const (
 	PermWiFiRead   Permission = "wifi:read"
 	PermWiFiUpdate Permission = "wifi:update"
 
-	PermSystemRead  Permission = "system:read"
-	PermSystemAdmin Permission = "system:admin"
+	PermSystemRead         Permission = "system:read"
+	PermSystemReboot       Permission = "system:reboot"
+	PermSystemFactoryReset Permission = "system:factory_reset"
 
 	PermUserRead         Permission = "user:read"
 	PermUserWrite        Permission = "user:write"
@@ -97,11 +98,12 @@ var adminPermissions = []Permission{
 	PermAuditRead,
 	PermUserWrite,
 	PermSessionRevokeAny,
+	PermUserDelete,
+	PermSystemReboot,
 }
 
 var ownerPermissions = []Permission{
-	PermUserDelete,
-	PermSystemAdmin,
+	PermSystemFactoryReset,
 }
 
 var rolePermissions = func() map[models.Role]map[Permission]struct{} {

@@ -192,7 +192,7 @@ var detailAllowLists = map[string][]string{
 		"is_active", "onboarding_state", "psk_id",
 	},
 	"user": {
-		"username", "email", "full_name", "role", "status", "must_change_password",
+		"username", "email", "full_name", "role", "status", "must_change_password", "is_locked",
 	},
 	"vlan": {
 		"display_name", "client_isolation", "policy_profile_id",

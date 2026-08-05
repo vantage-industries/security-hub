@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -255,5 +256,120 @@ func TestCannotDeleteSelf(t *testing.T) {
 
 	if err := svc.Delete(context.Background(), owner.ID, ownerActor(owner), models.RoleOwner); !errors.Is(err, service.ErrSelfDelete) {
 		t.Errorf("got %v, want ErrSelfDelete", err)
+	}
+}
+
+// TestAdminDeletesOnlyBelowItself pins the reason user:delete could be widened to admin at all:
+// the capability opens the endpoint, CanManage still decides who may be on the other end of it.
+// Without that second check, granting the permission would let an admin remove its peers.
+func TestAdminDeletesOnlyBelowItself(t *testing.T) {
+	db, svc := newUserService(t)
+	owner := seedOwner(t, db)
+	ctx := context.Background()
+
+	admin, err := svc.Create(ctx, service.CreateUserRequest{
+		Username: "admin", Role: models.RoleAdmin,
+		Password: "another long passphrase here",
+		Actor:    ownerActor(owner), ActorRole: models.RoleOwner,
+	})
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	adminActor := ownerActor(admin)
+
+	for _, role := range []models.Role{models.RoleOperator, models.RoleViewer} {
+		target, err := svc.Create(ctx, service.CreateUserRequest{
+			Username: "target-" + string(role), Role: role,
+			Password: "another long passphrase here",
+			Actor:    ownerActor(owner), ActorRole: models.RoleOwner,
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", role, err)
+		}
+		if err := svc.Delete(ctx, target.ID, adminActor, models.RoleAdmin); err != nil {
+			t.Errorf("an admin could not delete a %s: %v", role, err)
+		}
+	}
+
+	// Its peers and the owner remain out of reach.
+	peer, err := svc.Create(ctx, service.CreateUserRequest{
+		Username: "peer", Role: models.RoleAdmin,
+		Password: "another long passphrase here",
+		Actor:    ownerActor(owner), ActorRole: models.RoleOwner,
+	})
+	if err != nil {
+		t.Fatalf("create peer: %v", err)
+	}
+	for name, id := range map[string]string{"another admin": peer.ID, "the owner": owner.ID} {
+		if err := svc.Delete(ctx, id, adminActor, models.RoleAdmin); !errors.Is(err, auth.ErrCannotManageRole) {
+			t.Errorf("admin deleting %s: got %v, want ErrCannotManageRole", name, err)
+		}
+	}
+}
+
+// TestEnableReversesDisable. Disabling is not a one-way door, and enabling has to clear the
+// brute-force lockout as well: an account that was locked out and then disabled would otherwise
+// come back still unable to sign in, with no endpoint left to fix it.
+func TestEnableReversesDisable(t *testing.T) {
+	db, svc := newUserService(t)
+	owner := seedOwner(t, db)
+	ctx := context.Background()
+
+	user, err := svc.Create(ctx, service.CreateUserRequest{
+		Username: "operator", Role: models.RoleOperator,
+		Password: "another long passphrase here",
+		Actor:    ownerActor(owner), ActorRole: models.RoleOwner,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// Fail the account into a lockout, then disable it — the two states are independent.
+	lockedUntil := nowForTest().Add(15 * time.Minute)
+	if err := db.Model(&models.User{}).Where("id = ?", user.ID).
+		Updates(map[string]any{"failed_login_count": 10, "locked_until": lockedUntil}).Error; err != nil {
+		t.Fatalf("simulate lockout: %v", err)
+	}
+	if err := svc.Disable(ctx, user.ID, ownerActor(owner), models.RoleOwner); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+
+	if err := svc.Enable(ctx, user.ID, ownerActor(owner), models.RoleOwner); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+
+	after, err := svc.Get(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if after.Status != models.UserActive {
+		t.Errorf("Status = %q, want %q", after.Status, models.UserActive)
+	}
+	if after.LockedUntil != nil {
+		t.Errorf("LockedUntil = %v, want nil — a re-enabled account must be able to sign in", after.LockedUntil)
+	}
+	if after.FailedLoginCount != 0 {
+		t.Errorf("FailedLoginCount = %d, want 0", after.FailedLoginCount)
+	}
+}
+
+// TestEnableObeysTheRoleCheck: enable is a user:write action like every other, so an admin must
+// not be able to reactivate an account it could not have disabled in the first place.
+func TestEnableObeysTheRoleCheck(t *testing.T) {
+	db, svc := newUserService(t)
+	owner := seedOwner(t, db)
+	ctx := context.Background()
+
+	admin, err := svc.Create(ctx, service.CreateUserRequest{
+		Username: "admin", Role: models.RoleAdmin,
+		Password: "another long passphrase here",
+		Actor:    ownerActor(owner), ActorRole: models.RoleOwner,
+	})
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+
+	if err := svc.Enable(ctx, owner.ID, ownerActor(admin), models.RoleAdmin); !errors.Is(err, auth.ErrCannotManageRole) {
+		t.Errorf("admin enabling the owner: got %v, want ErrCannotManageRole", err)
 	}
 }

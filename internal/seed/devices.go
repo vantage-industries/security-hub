@@ -142,6 +142,12 @@ func (s deviceSpec) create(tx *gorm.DB, now time.Time, at func(time.Duration) *t
 	if err := tx.Create(&device).Error; err != nil {
 		return models.Device{}, fmt.Errorf("seed device %s: %w", s.key, err)
 	}
+	if s.inactive {
+		if err := forceFalse(tx, &device, "is_active"); err != nil {
+			return models.Device{}, fmt.Errorf("seed device %s: %w", s.key, err)
+		}
+		device.IsActive = false
+	}
 
 	ouiVendor := s.vendor
 	if s.randomized {

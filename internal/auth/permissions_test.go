@@ -13,7 +13,8 @@ import (
 // roles by accumulation (viewer < operator < admin < owner) is convenient but would hide a
 // misplaced entry; this table would not.
 //
-// device:delete and system:admin fill two holes the original permission table leaves.
+// device:delete, system:reboot and system:factory_reset fill holes the original permission table
+// leaves.
 func TestRoleMatrixMatchesSpec(t *testing.T) {
 	const (
 		O = true  // granted
@@ -62,13 +63,16 @@ func TestRoleMatrixMatchesSpec(t *testing.T) {
 		{auth.PermSessionReadAll, O, O, x, x},
 		{auth.PermAuditRead, O, O, x, x},
 
+		// Rebooting is an availability action: an admin on call must be able to do it.
+		{auth.PermSystemReboot, O, O, x, x},
+
 		// Admin holds these, but CanManage constrains what it may do with them (the ⚠️ row).
 		{auth.PermUserWrite, O, O, x, x},
 		{auth.PermSessionRevokeAny, O, O, x, x},
+		{auth.PermUserDelete, O, O, x, x},
 
-		// Owner only.
-		{auth.PermUserDelete, O, x, x, x},
-		{auth.PermSystemAdmin, O, x, x, x},
+		// Owner only — an unrecoverable wipe of the whole appliance.
+		{auth.PermSystemFactoryReset, O, x, x, x},
 	}
 
 	for _, row := range matrix {
@@ -92,7 +96,7 @@ func TestRoleMatrixMatchesSpec(t *testing.T) {
 // TestUnknownRoleGrantsNothing pins fail-closed behaviour. A role value that has been corrupted,
 // hand-edited in the database, or added without updating the map must grant nothing at all.
 func TestUnknownRoleGrantsNothing(t *testing.T) {
-	for _, perm := range []auth.Permission{auth.PermDeviceRead, auth.PermUserDelete, auth.PermSystemAdmin} {
+	for _, perm := range []auth.Permission{auth.PermDeviceRead, auth.PermUserDelete, auth.PermSystemFactoryReset} {
 		if auth.HasPermission(models.Role("superuser"), perm) {
 			t.Errorf("an unknown role was granted %s", perm)
 		}

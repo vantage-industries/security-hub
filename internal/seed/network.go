@@ -153,8 +153,15 @@ func seedVLANs(tx *gorm.DB, profiles map[string]uint) error {
 	}
 
 	for i := range vlans {
+		isolation := vlans[i].ClientIsolation
 		if err := tx.Create(&vlans[i]).Error; err != nil {
 			return fmt.Errorf("seed vlan %d: %w", vlans[i].VID, err)
+		}
+		if !isolation {
+			if err := forceFalse(tx, &vlans[i], "client_isolation"); err != nil {
+				return fmt.Errorf("seed vlan %d: %w", vlans[i].VID, err)
+			}
+			vlans[i].ClientIsolation = false
 		}
 	}
 	return nil

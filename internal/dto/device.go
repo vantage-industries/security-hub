@@ -21,6 +21,10 @@ type Device struct {
 	Notes           string  `json:"notes"`
 	HasPSK          bool    `json:"has_psk"`
 
+	IPAddress   string   `json:"ip_address,omitempty"`
+	IPAddresses []string `json:"ip_addresses,omitempty"`
+	IsStaticIP  bool     `json:"is_static_ip"`
+
 	MACs []DeviceMAC `json:"macs,omitempty"`
 }
 
@@ -52,6 +56,17 @@ func NewDevice(d models.Device) Device {
 	}
 	for _, mac := range d.MACs {
 		device.MACs = append(device.MACs, NewDeviceMAC(mac))
+	}
+
+	for _, lease := range d.Leases {
+		if !lease.IsCurrent {
+			continue
+		}
+		if device.IPAddress == "" {
+			device.IPAddress = lease.IPAddress
+			device.IsStaticIP = lease.IsStatic
+		}
+		device.IPAddresses = append(device.IPAddresses, lease.IPAddress)
 	}
 	return device
 }

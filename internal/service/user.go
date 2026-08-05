@@ -201,6 +201,28 @@ func (s *UserService) Disable(ctx context.Context, id string, actor auth.Actor, 
 	})
 }
 
+func (s *UserService) Enable(ctx context.Context, id string, actor auth.Actor, actorRole models.Role) error {
+	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
+		user, err := repository.GetUser(tx, id)
+		if err != nil {
+			return translateNotFound(err, ErrUserNotFound)
+		}
+		if err := auth.CanManage(actorRole, user.Role, user.Role); err != nil {
+			return err
+		}
+
+		before := userFields(user)
+		user.Status = models.UserActive
+		user.FailedLoginCount = 0
+		user.LockedUntil = nil
+		if err := repository.UpdateUser(tx, &user); err != nil {
+			return fmt.Errorf("enable user: %w", err)
+		}
+
+		return s.auditUser(txCtx, tx, actor, "user.enable", id, before, userFields(user))
+	})
+}
+
 func (s *UserService) Delete(ctx context.Context, id string, actor auth.Actor, actorRole models.Role) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		if derefOrEmpty(actor.UserID) == id {
@@ -311,6 +333,9 @@ func userFields(user models.User) map[string]any {
 		"username": user.Username, "email": user.Email, "full_name": user.FullName,
 		"role": string(user.Role), "status": string(user.Status),
 		"must_change_password": user.MustChangePassword,
+		// The brute-force lockout is a separate axis from Status: enabling an account has to
+		// clear it too, and the diff should show that it did.
+		"is_locked": user.LockedUntil != nil,
 	}
 }
 

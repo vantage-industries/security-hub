@@ -3495,7 +3495,7 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "**Owner only**, and re-authenticated in the request body: possession of a live session is not enough\nauthority to wipe an appliance. Supply the current password, a TOTP code when enrolled, and\n` + "`" + `confirm: \"factory-reset\"` + "`" + ` — the literal operation name, so a misdirected click cannot do this.",
+                "description": "Requires ` + "`" + `system:factory_reset` + "`" + ` — **owner only**, and re-authenticated in the request body:\npossession of a live session is not enough authority to wipe an appliance. Supply the current\npassword, a TOTP code when enrolled, and ` + "`" + `confirm: \"factory-reset\"` + "`" + ` — the literal operation name,\nso a misdirected click cannot do this.\n\nThis one stays with the owner while ` + "`" + `/system/reboot` + "`" + ` does not: a reboot costs a minute of\ndowntime, a reset destroys every segment, policy and device identity with no undo.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3555,7 +3555,7 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "**Owner only**, re-authenticated in the request body exactly as the factory reset is. Supply the\ncurrent password, a TOTP code when enrolled, and ` + "`" + `confirm: \"reboot\"` + "`" + `.",
+                "description": "Requires ` + "`" + `system:reboot` + "`" + ` — **admin and owner**. Restoring service is an availability action an\nadministrator has to be able to take without waking the owner.\n\nRe-authenticated in the request body exactly as the factory reset is. Supply the current password,\na TOTP code when enrolled, and ` + "`" + `confirm: \"reboot\"` + "`" + `.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3817,7 +3817,7 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires ` + "`" + `user:delete` + "`" + ` — **owner only**. A soft delete, with the username rewritten so it can be\nclaimed again: the unique index survives soft deletion, so leaving it in place would make the name\npermanently unusable. History is unaffected, because the audit log stores the actor's username\nalongside the reference and therefore outlives the account.\n\nYou cannot delete your own account, and the last active owner cannot be deleted.",
+                "description": "Requires ` + "`" + `user:delete` + "`" + `, plus the role check: an owner may delete anyone, an admin only operator\nand viewer accounts. A soft delete, with the username rewritten so it can be\nclaimed again: the unique index survives soft deletion, so leaving it in place would make the name\npermanently unusable. History is unaffected, because the audit log stores the actor's username\nalongside the reference and therefore outlives the account.\n\nYou cannot delete your own account, and the last active owner cannot be deleted.",
                 "produces": [
                     "application/json"
                 ],
@@ -3954,6 +3954,61 @@ const docTemplate = `{
                     "users"
                 ],
                 "summary": "Disable a user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "User UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MessageResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "user_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{id}/enable": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `user:write` + "`" + `, plus the role check. The counterpart to disable: the account can sign in\nagain. Any brute-force lockout is cleared at the same time, because a disabled *and* locked\naccount would otherwise come back still unable to sign in.\n\nExisting sessions are **not** restored — disabling revoked them, and the user signs in afresh.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Enable a user",
                 "parameters": [
                     {
                         "type": "string",
@@ -4668,7 +4723,6 @@ const docTemplate = `{
             ],
             "properties": {
                 "classification": {
-                    "description": "Classification is optional: it is derived from the VLAN when omitted, and must agree with it\nwhen supplied.",
                     "type": "string",
                     "enum": [
                         "quarantine",
@@ -4928,13 +4982,24 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "has_psk": {
-                    "description": "HasPSK reports whether the device currently holds a credential, without disclosing its\nidentifier. The PSK secret is never exposed here; even the identifier is need-to-know.",
                     "type": "boolean"
                 },
                 "id": {
                     "type": "string"
                 },
+                "ip_address": {
+                    "type": "string"
+                },
+                "ip_addresses": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "is_active": {
+                    "type": "boolean"
+                },
+                "is_static_ip": {
                     "type": "boolean"
                 },
                 "last_seen": {
@@ -5114,7 +5179,6 @@ const docTemplate = `{
             ],
             "properties": {
                 "minutes": {
-                    "description": "Bounded at 24 hours: a \"timed\" grant longer than a day is a permanent rule wearing a\ndisguise, and should be authored as one so it shows up in the deviation report.",
                     "type": "integer",
                     "maximum": 1440,
                     "minimum": 1
@@ -5639,7 +5703,6 @@ const docTemplate = `{
             ],
             "properties": {
                 "confirm": {
-                    "description": "Confirm must be the literal resource name, so a misdirected click cannot wipe an appliance.",
                     "type": "string"
                 },
                 "password": {
@@ -5939,7 +6002,6 @@ const docTemplate = `{
                     ]
                 },
                 "clear_dst_port": {
-                    "description": "ClearDstPort and ClearExpiry make \"set to null\" explicit for the nullable columns.",
                     "type": "boolean"
                 },
                 "clear_expiry": {
@@ -6020,7 +6082,6 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "detach_profile": {
-                    "description": "DetachProfile makes \"set to null\" explicit, since a missing key and an explicit null are\nindistinguishable once decoded into *uint.",
                     "type": "boolean"
                 },
                 "display_name": {
@@ -6090,7 +6151,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "is_locked": {
-                    "description": "IsLocked is derived rather than exposing LockedUntil, which would let a caller time a\nlockout window precisely.",
                     "type": "boolean"
                 },
                 "last_login_at": {
@@ -6216,7 +6276,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "0.1.0-mockup",
+	Version:          "0.2.0-mockup",
 	Host:             "localhost:8080",
 	BasePath:         "/api/v1",
 	Schemes:          []string{"http", "https"},

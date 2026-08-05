@@ -33,6 +33,13 @@ func (f DeviceFilter) apply(db *gorm.DB) *gorm.DB {
 	return db
 }
 
+func withDeviceRelations(db *gorm.DB) *gorm.DB {
+	return db.Preload("VLAN").Preload("MACs").
+		Preload("Leases", func(tx *gorm.DB) *gorm.DB {
+			return tx.Scopes(CurrentLease).Order("lease_start DESC")
+		})
+}
+
 func ListDevices(db *gorm.DB, filter DeviceFilter, limit, offset int) ([]models.Device, int64, error) {
 	total, err := Count(db, &models.Device{}, filter.apply)
 	if err != nil {
@@ -40,7 +47,7 @@ func ListDevices(db *gorm.DB, filter DeviceFilter, limit, offset int) ([]models.
 	}
 
 	var items []models.Device
-	q := db.Scopes(filter.apply).Preload("VLAN").Preload("MACs").Order("first_seen DESC")
+	q := db.Scopes(filter.apply, withDeviceRelations).Order("first_seen DESC")
 	if err := Paginate(q, limit, offset).Find(&items).Error; err != nil {
 		return nil, 0, translate(err)
 	}
@@ -49,7 +56,7 @@ func ListDevices(db *gorm.DB, filter DeviceFilter, limit, offset int) ([]models.
 
 func GetDevice(db *gorm.DB, id string) (models.Device, error) {
 	var d models.Device
-	err := db.Preload("VLAN").Preload("MACs").First(&d, "id = ?", id).Error
+	err := db.Scopes(withDeviceRelations).First(&d, "id = ?", id).Error
 	return d, translate(err)
 }
 
@@ -124,7 +131,7 @@ func ListPendingOnboarding(db *gorm.DB, limit, offset int) ([]models.Device, int
 		return nil, 0, err
 	}
 	var items []models.Device
-	q := db.Scopes(PendingOnboarding).Preload("VLAN").Order("first_seen ASC")
+	q := db.Scopes(PendingOnboarding, withDeviceRelations).Order("first_seen ASC")
 	if err := Paginate(q, limit, offset).Find(&items).Error; err != nil {
 		return nil, 0, translate(err)
 	}
@@ -137,7 +144,7 @@ func ListQuarantine(db *gorm.DB, limit, offset int) ([]models.Device, int64, err
 		return nil, 0, err
 	}
 	var items []models.Device
-	q := db.Scopes(InQuarantine).Preload("VLAN").Order("first_seen DESC")
+	q := db.Scopes(InQuarantine, withDeviceRelations).Order("first_seen DESC")
 	if err := Paginate(q, limit, offset).Find(&items).Error; err != nil {
 		return nil, 0, translate(err)
 	}

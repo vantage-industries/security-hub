@@ -25,7 +25,7 @@ import (
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.2.0-mockup"
+const version = "0.3.0-mockup"
 
 //	@title SecurityHub API
 //	@version 0.2.0-mockup

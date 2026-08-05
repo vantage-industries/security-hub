@@ -405,8 +405,36 @@ func (h *EventsHandler) DisableUser(c echo.Context) error {
 	return c.JSON(http.StatusOK, dto.OK("Account disabled and its sessions revoked."))
 }
 
+// @Summary		Enable a user
+// @Description	Requires `user:write`, plus the role check. The counterpart to disable: the account can sign in
+// @Description	again. Any brute-force lockout is cleared at the same time, because a disabled *and* locked
+// @Description	account would otherwise come back still unable to sign in.
+// @Description
+// @Description	Existing sessions are **not** restored — disabling revoked them, and the user signs in afresh.
+// @Tags			users
+// @Produce		json
+// @Param			id	path		string	true	"User UUID"
+// @Success		200	{object}	dto.MessageResponse
+// @Failure		401	{object}	dto.ErrorResponse	"unauthenticated"
+// @Failure		403	{object}	dto.ErrorResponse	"permission_denied or csrf_token_invalid"
+// @Failure		404	{object}	dto.ErrorResponse	"user_not_found"
+// @Security		CookieAuth
+// @Security		CSRFToken
+// @Router			/users/{id}/enable [post]
+func (h *EventsHandler) EnableUser(c echo.Context) error {
+	p, err := principal(c)
+	if err != nil {
+		return err
+	}
+	if err := h.deps.User.Enable(c.Request().Context(), c.Param("id"), actor(c), p.Role); err != nil {
+		return translate(err)
+	}
+	return c.JSON(http.StatusOK, dto.OK("Account enabled."))
+}
+
 // @Summary		Delete a user
-// @Description	Requires `user:delete` — **owner only**. A soft delete, with the username rewritten so it can be
+// @Description	Requires `user:delete`, plus the role check: an owner may delete anyone, an admin only operator
+// @Description	and viewer accounts. A soft delete, with the username rewritten so it can be
 // @Description	claimed again: the unique index survives soft deletion, so leaving it in place would make the name
 // @Description	permanently unusable. History is unaffected, because the audit log stores the actor's username
 // @Description	alongside the reference and therefore outlives the account.
@@ -657,9 +685,13 @@ func (h *EventsHandler) SystemStatus(c echo.Context) error {
 }
 
 // @Summary		Factory-reset the appliance
-// @Description	**Owner only**, and re-authenticated in the request body: possession of a live session is not enough
-// @Description	authority to wipe an appliance. Supply the current password, a TOTP code when enrolled, and
-// @Description	`confirm: "factory-reset"` — the literal operation name, so a misdirected click cannot do this.
+// @Description	Requires `system:factory_reset` — **owner only**, and re-authenticated in the request body:
+// @Description	possession of a live session is not enough authority to wipe an appliance. Supply the current
+// @Description	password, a TOTP code when enrolled, and `confirm: "factory-reset"` — the literal operation name,
+// @Description	so a misdirected click cannot do this.
+// @Description
+// @Description	This one stays with the owner while `/system/reboot` does not: a reboot costs a minute of
+// @Description	downtime, a reset destroys every segment, policy and device identity with no undo.
 // @Tags			system
 // @Accept			json
 // @Produce		json
@@ -682,8 +714,11 @@ func (h *EventsHandler) FactoryReset(c echo.Context) error {
 }
 
 // @Summary		Reboot the appliance
-// @Description	**Owner only**, re-authenticated in the request body exactly as the factory reset is. Supply the
-// @Description	current password, a TOTP code when enrolled, and `confirm: "reboot"`.
+// @Description	Requires `system:reboot` — **admin and owner**. Restoring service is an availability action an
+// @Description	administrator has to be able to take without waking the owner.
+// @Description
+// @Description	Re-authenticated in the request body exactly as the factory reset is. Supply the current password,
+// @Description	a TOTP code when enrolled, and `confirm: "reboot"`.
 // @Tags			system
 // @Accept			json
 // @Produce		json
