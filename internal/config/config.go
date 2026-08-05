@@ -17,6 +17,11 @@ const (
 
 const placeholderDeviceKey = "CHANGE-ME-development-only-device-key"
 
+const (
+	BackendMock  = "mock"
+	BackendLinux = "linux"
+)
+
 type Config struct {
 	Environment string        `mapstructure:"environment"`
 	Server      ServerConfig  `mapstructure:"server"`
@@ -25,6 +30,11 @@ type Config struct {
 	Auth        AuthConfig    `mapstructure:"auth"`
 	Audit       AuditConfig   `mapstructure:"audit"`
 	Secrets     SecretsConfig `mapstructure:"secrets"`
+	System      SystemConfig  `mapstructure:"system"`
+}
+
+type SystemConfig struct {
+	Backend string `mapstructure:"backend"`
 }
 
 type ServerConfig struct {
@@ -167,6 +177,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("auth.rate_limit.login_per_hour", 60)
 
 	v.SetDefault("audit.retention_days", 365)
+	v.SetDefault("system.backend", BackendMock)
 }
 
 func (c *Config) IsDevelopment() bool { return c.Environment == EnvDevelopment }
@@ -220,6 +231,13 @@ func (c *Config) Validate() error {
 	}
 	if c.Audit.RetentionDays < 1 {
 		errs = append(errs, errors.New("audit.retention_days must be at least 1"))
+	}
+
+	switch c.System.Backend {
+	case BackendMock, BackendLinux, "":
+	default:
+		errs = append(errs, fmt.Errorf("system.backend must be %q or %q, got %q",
+			BackendMock, BackendLinux, c.System.Backend))
 	}
 
 	if !c.IsDevelopment() {

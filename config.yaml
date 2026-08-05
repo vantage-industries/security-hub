@@ -40,6 +40,9 @@ auth:
 audit:
   retention_days: 365
 
+system:
+  backend: mock
+
 secrets:
   # Root secret for the mock SecretProvider. Every device-local key (TOTP encryption, CSRF
   # signing) is derived from this via HKDF with a per-purpose info string.

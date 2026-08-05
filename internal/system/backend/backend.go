@@ -1,0 +1,42 @@
+package backend
+
+import (
+	"fmt"
+
+	"gorm.io/gorm"
+
+	"security-hub/internal/config"
+	"security-hub/internal/system"
+	"security-hub/internal/system/mock"
+)
+
+type Options struct {
+	DB        *gorm.DB
+	DeviceKey string
+	Hostname  string
+}
+
+func New(name string, opts Options) (system.Set, error) {
+	switch name {
+	case config.BackendMock, "":
+		return MockSet(opts), nil
+	case config.BackendLinux:
+		return newLinux(opts)
+	default:
+		return system.Set{}, fmt.Errorf("unknown system backend %q (want %q or %q)",
+			name, config.BackendMock, config.BackendLinux)
+	}
+}
+
+func MockSet(opts Options) system.Set {
+	return system.Set{
+		Hostapd:  mock.NewHostapdManager(),
+		Firewall: mock.NewFirewallRenderer(opts.DB),
+		DHCP:     mock.NewDHCPManager(),
+		Ipset:    mock.NewIpsetManager(),
+		OUI:      mock.NewOUIResolver(opts.DB),
+		Suricata: mock.NewSuricataReader(),
+		Control:  mock.NewSystemController(opts.Hostname),
+		Secrets:  mock.NewSecretProvider(opts.DeviceKey),
+	}
+}

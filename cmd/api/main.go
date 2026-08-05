@@ -20,7 +20,7 @@ import (
 	"security-hub/internal/seed"
 	"security-hub/internal/server"
 	"security-hub/internal/service"
-	"security-hub/internal/system/mock"
+	"security-hub/internal/system/backend"
 )
 
 // version is stamped into GET /system/status.
@@ -128,22 +128,31 @@ func run() error {
 		return err
 	}
 
-	secrets := mock.NewSecretProvider(cfg.Secrets.DeviceKey)
+	sys, err := backend.New(cfg.System.Backend, backend.Options{
+		DB:        db,
+		DeviceKey: cfg.Secrets.DeviceKey,
+		Hostname:  hostname(),
+	})
+	if err != nil {
+		return err
+	}
+	slog.Info("system backend resolved", "backend", cfg.System.Backend)
+
 	deps := service.Deps{
 		DB:       db,
 		Audit:    auth.NewAppender(),
-		Hostapd:  mock.NewHostapdManager(),
-		Firewall: mock.NewFirewallRenderer(db),
-		DHCP:     mock.NewDHCPManager(),
-		Ipset:    mock.NewIpsetManager(),
-		OUI:      mock.NewOUIResolver(db),
-		Suricata: mock.NewSuricataReader(),
-		Control:  mock.NewSystemController(hostname()),
+		Hostapd:  sys.Hostapd,
+		Firewall: sys.Firewall,
+		DHCP:     sys.DHCP,
+		Ipset:    sys.Ipset,
+		OUI:      sys.OUI,
+		Suricata: sys.Suricata,
+		Control:  sys.Control,
 	}
 
-	sessions := auth.NewSessionManager(secrets,
+	sessions := auth.NewSessionManager(sys.Secrets,
 		cfg.Auth.SessionIdleMinutes, cfg.Auth.SessionAbsoluteHours)
-	totp := auth.NewTOTPManager(secrets)
+	totp := auth.NewTOTPManager(sys.Secrets)
 
 	classification := service.NewClassificationService(deps)
 	authSvc := service.NewAuthService(deps, sessions, totp, cfg.Auth)
