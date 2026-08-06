@@ -13,13 +13,16 @@
 
 The seam is in the right place and does not need redesigning:
 
-- Seven interfaces in [system.go](internal/system/system.go), consumed only through
-  `service.Deps` ([classification.go:29](internal/service/classification.go:29)).
-- One wiring point: [main.go:131-142](cmd/api/main.go:131). Swapping an implementation is a
-  one-line change; handlers, services, DTOs and the OpenAPI contract are untouched.
+- Eight interfaces in [system.go](internal/system/system.go): seven consumed through
+  `service.Deps` ([classification.go:29](internal/service/classification.go:29)), plus
+  `SecretProvider`, which feeds the auth layer's key material directly.
+- One wiring point: the `backend.New` call in [main.go](cmd/api/main.go) (`run()`). Swapping an
+  implementation is a one-line change; handlers, services, DTOs and the OpenAPI contract are
+  untouched.
 - `FirewallRenderer.Render` already emits real, syntactically valid nftables from the database
-  ([firewall.go](internal/system/mock/firewall.go)). **This is the single biggest head start** —
-  the hard part of the firewall work (materialisation) is done and only `Apply` is fake.
+  ([firewall.go](internal/system/mock/firewall.go)), including the NAT chains since Step 7b.
+  **This is the single biggest head start** — the hard part of the firewall work
+  (materialisation) is done and only `Apply` is fake.
 - `HostapdManager.GeneratePSK` already produces real 256-bit entropy; only the `wpa_psk_file`
   write is missing.
 - `database.FromContext` lets a system call join the caller's transaction — which is also the
@@ -145,17 +148,18 @@ reason about. On the one box that *is* the firewall, that is not a state to debu
 therefore also owns tearing down the placeholder: flush the legacy ruleset and disable whatever
 unit installs it, in the same change that starts applying the rendered one.
 
-### Consequence: the renderer has no NAT chain
+### Consequence: the renderer had no NAT chain — **resolved by Step 7b**
 
-`Render` emits `input`, `forward` and `output` filter chains and nothing else
-([firewall.go:105-139](internal/system/mock/firewall.go:105)). That was correct for the mockup —
-CLAUDE.md only ever specified filter semantics — but the hub is the router, and `xt_MASQUERADE`
-above is what currently gives every VLAN its internet. **Cut over to a rendered nft ruleset as it
-stands and every segment loses internet the moment the placeholder is flushed**, with the filter
-chains looking entirely correct while it happens.
+At the time of this finding `Render` emitted only the `input`, `forward` and `output` filter
+chains. That was correct for the mockup — CLAUDE.md only ever specified filter semantics — but
+the hub is the router, and `xt_MASQUERADE` above is what currently gives every VLAN its
+internet. **Cutting over to a NAT-less rendered ruleset would have lost every segment its
+internet the moment the placeholder was flushed**, with the filter chains looking entirely
+correct while it happened.
 
-This needs a new Step 7b. It is pure text generation from database state, testable off the
-appliance, so it carries no device risk and can be done at any time.
+Hence Step 7b (now DONE, see below): pure text generation from database state, testable off the
+appliance, no device risk. `renderNAT` in
+[firewall.go](internal/system/mock/firewall.go) is the result.
 
 Design: masquerade is *mechanism*, not policy. The `forward` chain already encodes who is allowed
 to reach the internet, so the NAT chain does not need to re-express it — it masquerades everything
@@ -244,7 +248,8 @@ In one batch, since they share the runner and none can damage anything:
 - `HostapdManager.ConnectedStations` — control socket / `hostapd_cli all_sta`.
 - `DHCPManager.ActiveLeases` — lease file parse (format per §2.2).
 - `SuricataReader.Status` + `RecentEvents` — service status + `eve.json` tail.
-- `IpsetManager.ActiveWindows` — `nft list set` (per §3).
+- `IpsetManager.ActiveWindows` — `ipset list` (per §3: ipset stays; there is no `nft` binary
+  on the image yet).
 - `OUIResolver` — real IEEE file ingest into `oui_vendors`, replacing seed data.
 
 At the end of this step every dashboard number in the PWA is real, and nothing on the hub has

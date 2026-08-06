@@ -1177,7 +1177,7 @@ info:
   license:
     name: Proprietary
   title: SecurityHub API
-  version: 0.2.0-mockup
+  version: 0.3.0-mockup
 paths:
   /alerts:
     get:

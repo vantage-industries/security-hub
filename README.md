@@ -32,7 +32,7 @@ Companion documents: [CLAUDE.md](CLAUDE.md) is the full specification and the ag
 | HTTP routes | 80 |
 | GORM models | 21 |
 | Permissions | 36, across 4 roles |
-| Tests | 158 (~7.2k lines of test against ~13.4k of code) |
+| Tests | 161 (~7.3k lines of test against ~13.4k of code) |
 
 ### Real, final, and not scaffolding
 
@@ -52,10 +52,12 @@ Companion documents: [CLAUDE.md](CLAUDE.md) is the full specification and the ag
 
 ### Mocked
 
-Everything touching the OS, behind seven interfaces in [internal/system](internal/system/system.go).
-Two are already real: `FirewallRenderer.Render` emits genuine nftables text from the database, and
-`HostapdManager.GeneratePSK` produces real 256-bit entropy. The rest return plausible synthetic
-data.
+Everything touching the OS, behind eight interfaces in [internal/system](internal/system/system.go)
+(seven consumed through `service.Deps`, plus `SecretProvider` feeding the auth layer's key
+material). Three are already real: `FirewallRenderer.Render` emits genuine nftables text from the
+database, `HostapdManager.GeneratePSK` produces real 256-bit entropy, and `OUIResolver.Lookup`
+performs a real longest-prefix match with locally-administered-bit detection. The rest return
+plausible synthetic data.
 
 The Linux backend currently returns the mock set, so selecting it changes nothing yet, on purpose.
 

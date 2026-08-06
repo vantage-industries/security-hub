@@ -211,6 +211,12 @@ const (
     SeverityHigh     Severity = "high"
     SeverityCritical Severity = "critical"
 )
+
+// Implementation additions (all in internal/models/enums.go): FirewallRule.Scope and
+// PolicyRule/FirewallRule.Direction are the named types RuleScope (vlan|device) and Direction
+// (egress|ingress|inter_vlan) rather than bare strings; OnboardingState
+// (pending|approved|rejected) tracks the onboarding decision on Device; PSKStatus
+// (active|revoked) tracks DevicePSK rows. Every enum carries a Valid() method.
 ```
 
 ### 5.1 Devices
@@ -219,7 +225,9 @@ const (
 type Device struct {
     gorm.Model                                                       // CreatedAt, UpdatedAt, DeletedAt (soft delete) — see §5.4
     ID             string         `gorm:"primarykey;type:text"`      // UUID, overrides gorm.Model's uint ID
-    PSKID          string         `gorm:"uniqueIndex;not null"`      // identity anchor
+    PSKID          *string        `gorm:"uniqueIndex"`               // identity anchor; nil after
+                                                                      // DELETE /devices/:id/psk —
+                                                                      // revocation demands nullability
     DisplayName    string                                            // user-assigned label
     VendorName     string                                            // from OUI or fingerprint
     ModelName      string                                            // device hardware model, e.g. "C200"
@@ -232,6 +240,7 @@ type Device struct {
     Classification Classification `gorm:"not null;index"`
     ClassifiedBy   ClassifiedBy   `gorm:"not null"`
     ClassifiedAt   *time.Time
+    OnboardingState OnboardingState `gorm:"not null;default:pending;index"` // drives /onboarding
     FirstSeen      time.Time      `gorm:"not null"`
     LastSeen       *time.Time
     IsActive       bool           `gorm:"not null;default:true"`
@@ -242,6 +251,20 @@ type Device struct {
     Leases       []IPLease           `gorm:"constraint:OnDelete:CASCADE"`
     Sessions     []DeviceSession     `gorm:"constraint:OnDelete:CASCADE"`
     Fingerprints []DeviceFingerprint `gorm:"constraint:OnDelete:CASCADE"`
+    PSKs         []DevicePSK         `gorm:"constraint:OnDelete:CASCADE"`
+}
+
+// PSK lifecycle history. Rotation and revocation need somewhere to record the credential that
+// used to identify the device; only identifiers are stored, never the secret itself.
+type DevicePSK struct {
+    ID       uint   `gorm:"primaryKey"`
+    DeviceID string `gorm:"not null;index"`
+    PSKID    string `gorm:"uniqueIndex;not null"`
+
+    Status        PSKStatus `gorm:"not null;index"`
+    CreatedAt     time.Time `gorm:"not null"`
+    RevokedAt     *time.Time
+    RevokedReason string // rotated|revoked|onboarding_rejected|device_deleted
 }
 
 type DeviceMAC struct {
@@ -329,14 +352,17 @@ type PolicyRule struct {
 // Rules actually enforced
 type FirewallRule struct {
     ID         uint       `gorm:"primaryKey"`
-    Scope      string     `gorm:"not null;index"` // vlan|device
+    Scope      RuleScope  `gorm:"not null;index"` // vlan|device
     VLANID     *uint      `gorm:"index"`
     DeviceID   *string    `gorm:"index"`
     Origin     RuleOrigin `gorm:"not null;index"`
     OriginRef  *uint                              // PolicyRule.ID when Origin=profile
     Priority   int        `gorm:"not null"`
-    Direction  string     `gorm:"not null"`
+    Direction  Direction  `gorm:"not null"`
     Protocol   string
+    DstZone    string                             // carried over from the PolicyRule template —
+                                                  // the renderer needs the symbolic zone
+                                                  // (internet|vlan:N|any), not just a raw DstIP
     DstIP      string
     DstPort    *int
     DstDomain  string
@@ -345,6 +371,19 @@ type FirewallRule struct {
     Enabled    bool       `gorm:"not null;default:true;index:idx_fw_active"`
     Comment    string
     CreatedAt  time.Time
+    UpdatedAt  time.Time
+}
+
+// Every ruleset application is recorded, so POST /firewall/apply can return a durable
+// generation number and Rollback(generation) has something to replay.
+type FirewallGeneration struct {
+    ID              uint      `gorm:"primaryKey"`
+    Generation      int       `gorm:"uniqueIndex;not null"`
+    AppliedAt       time.Time `gorm:"not null;index:idx_fwgen_applied,sort:desc"`
+    AppliedBy       *string   // User.ID; null when applied by the system
+    RuleCount       int
+    Checksum        string
+    RenderedRuleset string `gorm:"type:text"`
 }
 ```
 
@@ -564,9 +603,14 @@ type Session struct {
     IdleExpiresAt time.Time `gorm:"not null;index"`
     AbsoluteExpiresAt time.Time `gorm:"not null;index"`
     RevokedAt    *time.Time
-    RevokedReason string   // logout|logout_all|password_change|role_change|admin_revoke|expired
+    RevokedReason string   // logout|logout_all|password_change|role_change|admin_revoke|expired|mfa_change
 }
 ```
+
+The implementation also carries `CSRFEpoch uint` on the session (bumped when the CSRF token
+rotates without a full session rotation) and two support tables: `TOTPUsage(UserID, Step)` —
+the brief store that rejects TOTP replay within the validity window — and
+`SetupToken(TokenHash, ExpiresAt, ConsumedAt)`, the hashed one-time bootstrap token.
 
 - Token: 32 bytes from `crypto/rand`, base64url-encoded. **Only its SHA-256 is stored** —
   the same discipline applied to passwords.
@@ -733,8 +777,11 @@ e.POST("/api/v1/devices/:id/classify",
 ```
 
 Rules for the agent:
-- **Every** route except `/healthz`, `/setup/*`, `/auth/login` and `/swagger/*` carries
-  `mw.Authenticated()`. There are no unauthenticated data routes.
+- **Every** route except `/healthz`, `/setup/*`, `/auth/login`, `/auth/recovery`,
+  `/auth/password-policy` and `/swagger/*` carries `mw.Authenticated()`. There are no
+  unauthenticated data routes. (`/auth/recovery` is unauthenticated by necessity — a user who
+  cannot sign in cannot hold a session — and `/auth/password-policy` exists so the client can
+  preview the policy before authentication; both are rate limited alongside `/auth/login`.)
 - Authorization failures return `403` with code `permission_denied` and are **audited**.
   Authentication failures return `401` with code `unauthenticated`.
 - Never encode permissions in the client-visible session payload as authority — the client
@@ -869,7 +916,9 @@ type FirewallRenderer interface {
 
 // hostapd control: wpa_psk_file, dynamic VLAN, PSK rotation
 type HostapdManager interface {
-    GeneratePSK(ctx context.Context, deviceID string) (psk string, err error)
+    // pskID is the durable identifier stored on Device.PSKID and DevicePSK.PSKID;
+    // psk is the secret, handed to the caller exactly once and never persisted.
+    GeneratePSK(ctx context.Context, deviceID string) (psk string, pskID string, err error)
     RevokePSK(ctx context.Context, pskID string) error
     AssignVLAN(ctx context.Context, pskID string, vid uint) error
     Reload(ctx context.Context) error
@@ -896,6 +945,23 @@ type IpsetManager interface {
 
 type OUIResolver interface {
     Lookup(ctx context.Context, mac string) (vendor string, randomized bool, err error)
+}
+
+// Two interfaces beyond the original six exist in the implementation:
+//
+// SecretProvider supplies device-local key material (AES key for TOTP-at-rest, CSRF signing
+// key), derived per purpose. It exists so internal/auth can encrypt and sign without owning
+// any OS or hardware concern — which is what keeps TODO(system) out of internal/auth.
+type SecretProvider interface {
+    DeviceKey(ctx context.Context, purpose string) ([]byte, error)
+}
+
+// SystemController performs whole-appliance operations (owner-gated, re-authenticated and
+// audited by the caller) and reports host facts for GET /system/status.
+type SystemController interface {
+    FactoryReset(ctx context.Context) error
+    Reboot(ctx context.Context) error
+    Info(ctx context.Context) (HostInfo, error)
 }
 ```
 
@@ -975,6 +1041,9 @@ DELETE /firewall/rules/:id            [firewall:rule:write]
 GET    /firewall/deviations           [firewall:read]  rules diverging from the profile preset
 GET    /firewall/preview              [firewall:read]  rendered ruleset (text)
 POST   /firewall/apply                [firewall:apply]
+POST   /firewall/rollback             [firewall:apply] { generation } — replay a recorded
+                                                       FirewallGeneration; the interface always
+                                                       had Rollback, the surface now exposes it
 ```
 
 ### Alerts and quarantine
@@ -1025,9 +1094,10 @@ this logic.**
 Idempotent, executed at startup when the database is empty.
 
 - **8 VLANs** from §1 (VLAN 99 with `IsDeployed=false`).
-- **5 built-in policy profiles**: `quarantine_lockdown`, `iot_strict`, `cam_no_internet`,
-  `trusted_open`, `guest_internet_only` — each with 3–6 rules.
-- **~16 devices** mirroring the project lab:
+- **6 built-in policy profiles**: `quarantine_lockdown`, `iot_strict`, `cam_no_internet`,
+  `trusted_open`, `guest_internet_only`, `cloud_native_egress` (VLAN 30 needs a preset like
+  every other deployed segment) — each with 3–6 rules.
+- **15 devices** mirroring the project lab:
   - VLAN 40: Tapo C200, Eufy Indoor Cam 2K
   - VLAN 50: Tapo P100, Aqara Smart Lock U200 Lite
   - VLAN 30: Xiaomi Robot Vacuum X20+
@@ -1047,10 +1117,14 @@ Idempotent, executed at startup when the database is empty.
 - **Sessions and leases**: 2–5 historical sessions per active device.
 
 **No users are seeded.** The first run must go through `/setup/bootstrap`. Provide a separate
-`make seed-dev` target that creates four demo accounts (one per role, password
-`ChangeMe_Dev_2026!`, all with `MustChangePassword=true`) so the frontend can exercise the
-permission matrix. This target must be excluded from production builds via a build tag and
-must refuse to run when `config.Environment != "development"`.
+`make seed-dev` target that creates **three** demo accounts — `admin`, `operator`, `viewer`
+(password `ChangeMe_Dev_2026!`, all with `MustChangePassword=true`) — so the frontend can
+exercise the permission matrix; the owner row is exercised through the bootstrapped account.
+Deliberately **no demo owner**: an owner created anywhere but `/setup/bootstrap` would be the
+hardcoded fallback account this product forbids, and it would make the fresh-database
+acceptance criterion unreproducible. The target must be excluded from production builds via a
+build tag, must refuse to run when `config.Environment != "development"`, and must refuse to
+run while the users table is empty (bootstrap first).
 
 ---
 

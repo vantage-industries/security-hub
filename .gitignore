@@ -26,8 +26,6 @@ tmp/
 .env
 
 # Project build
-main
-*templ.go
 bin/
 
 # SQLite database and its WAL sidecars

@@ -12,9 +12,10 @@ import (
 	"security-hub/internal/system"
 )
 
-// OUIResolver is the mock system.OUIResolver. Unlike the rest of this package it performs a real
-// lookup against the database rather than returning synthetic data — this makes
-// one of the two acceptance-critical implementations.
+// OUIResolver is the mock system.OUIResolver. It performs a real lookup against the database
+// rather than returning synthetic data — one of the three genuinely real implementations in this
+// package (with FirewallRenderer.Render and HostapdManager.GeneratePSK), and one of the two the
+// acceptance criteria single out (with Render).
 type OUIResolver struct {
 	db *gorm.DB
 }

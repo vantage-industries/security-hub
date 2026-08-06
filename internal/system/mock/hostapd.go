@@ -67,15 +67,17 @@ func (m *HostapdManager) Reload(ctx context.Context) error {
 	return nil
 }
 
-// ConnectedStations returns one plausible synthetic association.
+// ConnectedStations returns one plausible synthetic association. The station is the seeded
+// trusted-VLAN laptop (seed key "laptop"), so a UI that cross-references stations against
+// GET /devices resolves it instead of dangling on an unknown MAC.
 func (m *HostapdManager) ConnectedStations(ctx context.Context) ([]system.Station, error) {
 	// TODO(system): parse `hostapd_cli all_sta` (or the control socket directly) for the real
 	// association table.
 	now := time.Now().UTC()
 	return []system.Station{
 		{
-			MAC:           "a4c3f0aabbcc",
-			PSKID:         "demo-psk-id",
+			MAC:           "001a11445566",
+			PSKID:         "psk-laptop",
 			VLANID:        10,
 			SignalDBM:     -47,
 			ConnectedAt:   now.Add(-45 * time.Minute),

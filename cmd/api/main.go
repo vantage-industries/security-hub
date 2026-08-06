@@ -30,7 +30,7 @@ import (
 const version = "0.3.0-mockup"
 
 //	@title SecurityHub API
-//	@version 0.2.0-mockup
+//	@version 0.3.0-mockup
 //	@description Central security node for IoT networks: router, access point and IDS/IPS in one appliance.
 //	@description Devices are identified by a per-device PSK rather than a MAC address, land in the
 //	@description quarantine VLAN first, and are then classified into a target segment. The database is the
