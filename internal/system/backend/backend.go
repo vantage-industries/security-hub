@@ -16,6 +16,8 @@ type Options struct {
 	Hostname  string
 	Network   config.NetworkConfig
 	Paths     config.SystemPathsConfig
+	DBPath    string // database file location, for statfs and factory reset
+	Version   string // reported by SystemController.Info
 }
 
 func New(name string, opts Options) (system.Set, error) {

@@ -88,6 +88,21 @@ type SystemStatus struct {
 	Counts        Counts         `json:"counts"`
 	Firewall      FirewallStatus `json:"firewall"`
 	Preflight     Preflight      `json:"preflight"`
+	Host          HostInfo       `json:"host"`
+}
+
+// HostInfo describes the appliance hardware: real /proc and statfs figures on the linux
+// backend, plausible synthetic ones on mock.
+type HostInfo struct {
+	Version       string  `json:"version"`
+	Hostname      string  `json:"hostname"`
+	BootedAt      string  `json:"booted_at"` // RFC3339 UTC
+	UptimeSeconds int64   `json:"uptime_seconds"`
+	LoadAvg1      float64 `json:"load_avg_1"`
+	MemTotalBytes uint64  `json:"mem_total_bytes"`
+	MemFreeBytes  uint64  `json:"mem_free_bytes"` // MemAvailable where the kernel reports it
+	DiskTotalBytes uint64 `json:"disk_total_bytes"`
+	DiskFreeBytes  uint64 `json:"disk_free_bytes"`
 }
 
 // Preflight is the startup capability probe: which binaries, kernel modules, paths and
@@ -170,6 +185,17 @@ func NewSystemStatus(s service.Status) SystemStatus {
 			AppliedAt:      TimestampPtr(s.Firewall.AppliedAt),
 		},
 		Preflight: NewPreflight(s.Preflight),
+		Host: HostInfo{
+			Version:        s.Host.Version,
+			Hostname:       s.Host.Hostname,
+			BootedAt:       Timestamp(s.Host.BootedAt),
+			UptimeSeconds:  int64(s.Host.Uptime.Seconds()),
+			LoadAvg1:       s.Host.LoadAvg1,
+			MemTotalBytes:  s.Host.MemTotal,
+			MemFreeBytes:   s.Host.MemFree,
+			DiskTotalBytes: s.Host.DiskTotal,
+			DiskFreeBytes:  s.Host.DiskFree,
+		},
 	}
 }
 

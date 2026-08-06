@@ -489,6 +489,9 @@ func TestWiFiAndSystemEndpoints(t *testing.T) {
 		if !res.boolAt(t, "preflight.ready") {
 			t.Error("the mock backend must always report the preflight as ready")
 		}
+		if res.str(t, "host.hostname") == "" {
+			t.Error("status reports no host info")
+		}
 	})
 
 	t.Run("healthz reveals nothing", func(t *testing.T) {

@@ -257,9 +257,25 @@ happen" into a precise, named answer.
 the JSON back. Expected: `ready: true` with `/usr/sbin/nft` failing as optional; any failing
 `path:` check means `system.paths` needs the image's real location.
 
-### Step 3 — `SystemController.Info` *(read-only)*
-Pure `/proc` and `/sys` reads — uptime, loadavg, meminfo, statfs. The smallest possible real
-implementation, so its job is to prove the Step 1 machinery end to end on real hardware.
+### Step 3 — `SystemController` *(Info read-only; Reboot/FactoryReset pulled forward)* — **DONE**
+[control.go](internal/system/linux/control.go): `Info` from `/proc/uptime`, `/proc/loadavg`,
+`/proc/meminfo` (preferring `MemAvailable`) and `statfs` on the database path, surfaced as the
+new `host` block of `GET /system/status`. A source that fails to read degrades that figure to
+zero instead of failing the status.
+
+Pulled forward from Step 9 because they demonstrate real control of the appliance:
+- **Reboot** — `sync(2)` then `systemctl reboot` through the runner. Needs `CAP_SYS_BOOT` (or
+  root); the preflight's `cap:sys_boot` check names the grant before anyone wonders why the
+  call failed. The owner/admin re-auth + `confirm: "reboot"` gate is unchanged.
+- **FactoryReset** — unlink the database and its WAL sidecars, `sync`, reboot. The next boot
+  AutoMigrates fresh, re-seeds and re-arms the setup token: the factory state by construction.
+
+*Verified locally:* parser fixtures green; `make arm` compiles the tagged file.
+*To verify on the hub:* `curl -s localhost:8080/api/v1/system/status | jq .host` — uptime,
+load, memory and disk should match `uptime` / `free -b` / `df`. Then, with a session:
+`POST /api/v1/system/reboot` with `{"password": "...", "confirm": "reboot"}` reboots the box;
+factory reset the same way (confirm `factory-reset`) boots it back into `503 setup_required`
+with a fresh setup token on the console.
 
 ### Step 4 — the remaining read-only implementations
 In one batch, since they share the runner and none can damage anything:

@@ -145,6 +145,8 @@ func run() error {
 		Hostname:  hostname(),
 		Network:   cfg.Network,
 		Paths:     cfg.System.Paths,
+		DBPath:    cfg.Database.Path,
+		Version:   version,
 	})
 	if err != nil {
 		return err

@@ -63,3 +63,66 @@ func ParseModules(procModules string) map[string]bool {
 	}
 	return loaded
 }
+
+// ParseUptime extracts the system uptime from /proc/uptime ("53064.20 208079.53" — uptime and
+// aggregate idle time, both in seconds).
+func ParseUptime(procUptime string) (float64, error) {
+	fields := strings.Fields(procUptime)
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("empty uptime")
+	}
+	seconds, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || seconds < 0 {
+		return 0, fmt.Errorf("parse uptime %q: %v", fields[0], err)
+	}
+	return seconds, nil
+}
+
+// ParseLoadAvg extracts the 1-minute load average, the first field of /proc/loadavg
+// ("0.12 0.18 0.22 1/223 4142").
+func ParseLoadAvg(procLoadAvg string) (float64, error) {
+	fields := strings.Fields(procLoadAvg)
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("empty loadavg")
+	}
+	load, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse loadavg %q: %w", fields[0], err)
+	}
+	return load, nil
+}
+
+// ParseMemInfo extracts total and available memory in bytes from the full text of
+// /proc/meminfo. "Available" prefers MemAvailable — the kernel's estimate of what a workload
+// could actually allocate — over MemFree, which undercounts by everything sitting in
+// reclaimable caches.
+func ParseMemInfo(procMemInfo string) (total, available uint64, err error) {
+	values := make(map[string]uint64, 3)
+	for _, line := range strings.Split(procMemInfo, "\n") {
+		key, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "MemTotal", "MemAvailable", "MemFree":
+			fields := strings.Fields(rest) // "  1893980 kB"
+			if len(fields) == 0 {
+				continue
+			}
+			kb, parseErr := strconv.ParseUint(fields[0], 10, 64)
+			if parseErr != nil {
+				continue
+			}
+			values[key] = kb * 1024
+		}
+	}
+
+	total, ok := values["MemTotal"]
+	if !ok {
+		return 0, 0, fmt.Errorf("no MemTotal line in meminfo")
+	}
+	if avail, ok := values["MemAvailable"]; ok {
+		return total, avail, nil
+	}
+	return total, values["MemFree"], nil
+}

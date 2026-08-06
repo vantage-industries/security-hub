@@ -91,6 +91,70 @@ func TestParseModules(t *testing.T) {
 	}
 }
 
+func TestParseUptime(t *testing.T) {
+	seconds, err := ParseUptime("53064.20 208079.53\n")
+	if err != nil {
+		t.Fatalf("ParseUptime: %v", err)
+	}
+	if seconds != 53064.20 {
+		t.Fatalf("uptime = %v, want 53064.20", seconds)
+	}
+	if _, err := ParseUptime(""); err == nil {
+		t.Error("empty uptime should error")
+	}
+	if _, err := ParseUptime("-5 1"); err == nil {
+		t.Error("negative uptime should error")
+	}
+}
+
+func TestParseLoadAvg(t *testing.T) {
+	load, err := ParseLoadAvg("0.12 0.18 0.22 1/223 4142\n")
+	if err != nil {
+		t.Fatalf("ParseLoadAvg: %v", err)
+	}
+	if load != 0.12 {
+		t.Fatalf("load = %v, want 0.12", load)
+	}
+	if _, err := ParseLoadAvg("junk"); err == nil {
+		t.Error("non-numeric loadavg should error")
+	}
+}
+
+const memInfoFixture = `MemTotal:        1893980 kB
+MemFree:          634512 kB
+MemAvailable:    1420924 kB
+Buffers:           88248 kB
+`
+
+func TestParseMemInfo(t *testing.T) {
+	total, available, err := ParseMemInfo(memInfoFixture)
+	if err != nil {
+		t.Fatalf("ParseMemInfo: %v", err)
+	}
+	if total != 1893980*1024 {
+		t.Errorf("total = %d, want %d", total, 1893980*1024)
+	}
+	if available != 1420924*1024 {
+		t.Errorf("available = %d, want MemAvailable %d, not MemFree", available, 1420924*1024)
+	}
+}
+
+func TestParseMemInfoFallsBackToMemFree(t *testing.T) {
+	_, available, err := ParseMemInfo("MemTotal: 1000 kB\nMemFree: 400 kB\n")
+	if err != nil {
+		t.Fatalf("ParseMemInfo: %v", err)
+	}
+	if available != 400*1024 {
+		t.Errorf("available = %d, want the MemFree fallback %d", available, 400*1024)
+	}
+}
+
+func TestParseMemInfoWithoutTotalErrors(t *testing.T) {
+	if _, _, err := ParseMemInfo("MemFree: 400 kB\n"); err == nil {
+		t.Fatal("meminfo without MemTotal should error")
+	}
+}
+
 func TestBuildPreflightChecksReadyPath(t *testing.T) {
 	paths := Paths{
 		DnsmasqLeases:  "/var/lib/misc/dnsmasq.leases",

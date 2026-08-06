@@ -5170,6 +5170,40 @@
                 }
             }
         },
+        "HostInfo": {
+            "type": "object",
+            "properties": {
+                "booted_at": {
+                    "description": "RFC3339 UTC",
+                    "type": "string"
+                },
+                "disk_free_bytes": {
+                    "type": "integer"
+                },
+                "disk_total_bytes": {
+                    "type": "integer"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "load_avg_1": {
+                    "type": "number"
+                },
+                "mem_free_bytes": {
+                    "description": "MemAvailable where the kernel reports it",
+                    "type": "integer"
+                },
+                "mem_total_bytes": {
+                    "type": "integer"
+                },
+                "uptime_seconds": {
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
         "InternetWindowRequest": {
             "type": "object",
             "required": [
@@ -6005,6 +6039,9 @@
                 },
                 "firewall": {
                     "$ref": "#/definitions/FirewallStatus"
+                },
+                "host": {
+                    "$ref": "#/definitions/HostInfo"
                 },
                 "preflight": {
                     "$ref": "#/definitions/Preflight"

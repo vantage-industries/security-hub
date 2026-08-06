@@ -34,6 +34,7 @@ type Status struct {
 	Counts        Counts
 	Firewall      FirewallStatus
 	Preflight     system.PreflightReport
+	Host          system.HostInfo
 }
 
 type DatabaseStatus struct {
@@ -101,6 +102,10 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 		status.Firewall.LastGeneration = gen.Generation
 		applied := gen.AppliedAt
 		status.Firewall.AppliedAt = &applied
+	}
+
+	if info, err := s.deps.Control.Info(ctx); err == nil {
+		status.Host = info
 	}
 
 	if report, err := s.deps.Preflight.Preflight(ctx); err == nil {

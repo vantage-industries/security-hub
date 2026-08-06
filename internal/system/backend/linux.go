@@ -38,7 +38,7 @@ func newLinux(opts Options) (system.Set, error) {
 		SuricataEve:    opts.Paths.SuricataEve,
 		HostapdControl: opts.Paths.HostapdControl,
 	})
-	// TODO(system): Step 3 — Control: /proc-backed SystemController.Info.
+	set.Control = linux.NewController(run, opts.Hostname, opts.DBPath, opts.Version)
 	// TODO(system): Step 4 — Hostapd.ConnectedStations, DHCP.ActiveLeases, Suricata.Status and
 	//               RecentEvents, Ipset.ActiveWindows, OUI ingest. All read-only.
 	// TODO(system): Step 6 — Ipset writes. Step 7 — DHCP reservations, then hostapd PSK writes.
