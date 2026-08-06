@@ -13,9 +13,10 @@
 
 The seam is in the right place and does not need redesigning:
 
-- Eight interfaces in [system.go](internal/system/system.go): seven consumed through
-  `service.Deps` ([classification.go:29](internal/service/classification.go:29)), plus
-  `SecretProvider`, which feeds the auth layer's key material directly.
+- Nine interfaces in [system.go](internal/system/system.go): eight consumed through
+  `service.Deps` ([classification.go](internal/service/classification.go)), plus
+  `SecretProvider`, which feeds the auth layer's key material directly. (`PreflightReporter`
+  joined them in Step 2.)
 - One wiring point: the `backend.New` call in [main.go](cmd/api/main.go) (`run()`). Swapping an
   implementation is a one-line change; handlers, services, DTOs and the OpenAPI contract are
   untouched.
@@ -33,11 +34,13 @@ So this phase is *additive*. Nothing above `internal/system/` should change, wit
 
 ---
 
-## 1. Blocking design decision: side effects inside the DB transaction
+## 1. Blocking design decision: side effects inside the DB transaction — **RESOLVED in Step 5**
 
-`Classify` calls `Hostapd.AssignVLAN` and `Firewall.Apply` **inside** `database.Tx`
-([classification.go:133-144](internal/service/classification.go:133)). Against mocks this is
-harmless. Against real hardware it breaks in three ways:
+> Kept as written because it is the rationale for the design that replaced it. The problem
+> below no longer exists: no system call runs inside a transaction. See Step 5.
+
+`Classify` called `Hostapd.AssignVLAN` and `Firewall.Apply` **inside** `database.Tx`. Against
+mocks this was harmless. Against real hardware it breaks in three ways:
 
 1. **Rollback divergence.** `Apply` mutates the kernel ruleset. If any later step in the
    transaction fails, the database rolls back but the kernel keeps the new ruleset. That
@@ -308,10 +311,42 @@ file; suricata block should show the real version. Then
 `go run ./cmd/ouiimport -db securityhub.db oui.csv` with a downloaded registry file and spot-check
 `GET /oui/lookup?mac=`.
 
-### Step 5 — apply-model refactor *(local, zero device risk)*
-Implement the §1 decision: generation tracking, reconciler, drift reporting, handler wait.
-Still running against mocks, fully covered by the existing test suite. This is the last step
-before the API is allowed to mutate the hub.
+### Step 5 — apply-model refactor *(local, zero device risk)* — **DONE**
+The §1 decision, implemented. No system call runs inside a database transaction any more.
+
+- **Intent and convergence are separate.** `Classify`, `POST /firewall/apply`, `PATCH /vlans/:vid`
+  (on a profile change) and `POST /devices/:id/psk/rotate` write their rows and bump
+  `FirewallState.DesiredGeneration` inside the transaction, then commit. A single reconciler
+  goroutine ([reconciler.go](internal/service/reconciler.go)) notices `desired != applied`,
+  renders, applies, converges hostapd, and records the generation.
+- **`FirewallRenderer.Apply(ctx, generation, ruleset)`** — the generation is now allocated by the
+  domain and the rendered text is passed in, so the Step 8 implementation is a bare `nft -f -`
+  exec that touches no database handle. That is the direct fix for §1's connection-starvation
+  problem.
+- **Hostapd converges in the same pass**, after the firewall (a device must never be steered
+  into a segment whose ruleset is not installed). The whole PSK→VLAN mapping is declared every
+  pass — idempotent, and exactly the shape of the Step 7 `wpa_psk_file` rewrite.
+- **Drift is observable**: `GET /firewall/status` reports desired vs applied, the rollback hold,
+  and the last error. Classify and apply responses carry a `firewall_sync` block
+  (`applied|pending|failed`); the handler waits `system.reconcile_wait_ms` (2s) so the common
+  case still answers with final state.
+- **Retry and self-healing come free**: failures back off and retry, a 30s tick catches anything
+  missed, and a crash mid-apply simply leaves `desired > applied` for the next boot to converge.
+- **Rollback is a deliberate, held divergence** rather than a secret fork: `RollbackHold` stops
+  the next tick from re-applying head, and any new intent clears it.
+- **Audit**: intent entries are unchanged and still inside the transaction. The reconciler adds
+  system-actor `firewall.apply_result` entries — one failure per failing target generation
+  (never per retry, which would flood the hash chain) and a success only as a recovery marker.
+
+*Verified locally:* `go test ./...` and `go test -race` green, including new tests for
+converge-on-kick, a failed transaction touching no kernel state, transient-failure retry, burst
+coalescing, `AwaitApplied` timing out on a reconciler that was never started, the rollback hold,
+and clean shutdown. Live check: classify returned `firewall_sync.status: "applied"` and
+`GET /firewall/status` reported `in_sync: true`.
+*To verify on the hub:* `curl -s localhost:8080/api/v1/firewall/status | jq` after a classify —
+`in_sync: true` with matching generations. Stopping hostapd and classifying again should return
+`firewall_sync.status: "failed"`, show drift in the same endpoint, and converge by itself once
+hostapd is back.
 
 ### Step 6 — `IpsetManager` writes *(smallest blast radius)*
 Grant/revoke the timed internet window. Additive, self-expiring, and a bug costs one device

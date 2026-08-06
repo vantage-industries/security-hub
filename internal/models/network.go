@@ -74,6 +74,30 @@ func (r FirewallRule) IsActiveAt(t time.Time) bool {
 	return r.Enabled && (r.ExpiresAt == nil || r.ExpiresAt.After(t))
 }
 
+// FirewallState is the singleton (ID = FirewallStateID) convergence record: how far ahead the
+// database's desired state is of what the system layer has applied. "Firewall" names the API
+// surface (GET /firewall/status); the generation covers hostapd convergence too, since both
+// artifacts are rendered from the same database truth in one reconcile pass.
+type FirewallState struct {
+	ID                uint `gorm:"primaryKey"` // always FirewallStateID
+	DesiredGeneration int  `gorm:"not null;default:0"`
+	AppliedGeneration int  `gorm:"not null;default:0"`
+	// RollbackHold suspends automatic convergence after POST /firewall/rollback: the operator
+	// deliberately pinned the kernel to an old generation, and the reconciler must not "heal"
+	// that decision away on the next tick. Any new intent (BumpDesiredFirewallGeneration)
+	// clears it.
+	RollbackHold  bool `gorm:"not null;default:false"`
+	LastAppliedAt *time.Time
+	LastAttemptAt *time.Time
+	LastError     string // empty when the last attempt succeeded
+	LastErrorAt   *time.Time
+	UpdatedAt     time.Time
+}
+
+const FirewallStateID uint = 1
+
+func (s FirewallState) InSync() bool { return s.AppliedGeneration >= s.DesiredGeneration }
+
 type FirewallGeneration struct {
 	ID              uint      `gorm:"primaryKey"`
 	Generation      int       `gorm:"uniqueIndex;not null"`

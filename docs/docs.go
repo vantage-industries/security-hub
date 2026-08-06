@@ -2256,7 +2256,7 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires ` + "`" + `firewall:apply` + "`" + `. Renders the active rules and installs them atomically, recording a numbered\ngeneration with the ruleset it contained, so POST /firewall/rollback has something to return to.",
+                "description": "Requires ` + "`" + `firewall:apply` + "`" + `. Records the intent as a new desired generation and waits briefly for the\nreconciler to render and install it; a slow apply returns ` + "`" + `sync.status: \"pending\"` + "`" + ` and GET\n/firewall/status is the poll target. The installed generation is recorded with its ruleset, so\nPOST /firewall/rollback has something to return to.",
                 "produces": [
                     "application/json"
                 ],
@@ -2720,6 +2720,43 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "profile_rule_immutable",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/firewall/status": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `firewall:read` + "`" + `. The database holds the desired ruleset generation; a reconciler converges the\nkernel toward it. This reports both numbers, whether they match, the rollback hold, and the last error —\ndrift is an observable state here, never a silent one.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "firewall"
+                ],
+                "summary": "Report firewall convergence",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/FirewallStatusResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -4604,7 +4641,11 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "generation": {
+                    "description": "the desired generation this apply recorded",
                     "type": "integer"
+                },
+                "sync": {
+                    "$ref": "#/definitions/FirewallSync"
                 }
             }
         },
@@ -4748,7 +4789,11 @@ const docTemplate = `{
                     "$ref": "#/definitions/Device"
                 },
                 "firewall_generation": {
+                    "description": "the desired generation this move bumped",
                     "type": "integer"
+                },
+                "firewall_sync": {
+                    "$ref": "#/definitions/FirewallSync"
                 },
                 "new_lease_ip": {
                     "type": "string"
@@ -5169,6 +5214,51 @@ const docTemplate = `{
                 },
                 "last_generation": {
                     "type": "integer"
+                }
+            }
+        },
+        "FirewallStatusResponse": {
+            "type": "object",
+            "properties": {
+                "applied_generation": {
+                    "type": "integer"
+                },
+                "desired_generation": {
+                    "type": "integer"
+                },
+                "in_sync": {
+                    "type": "boolean"
+                },
+                "last_applied_at": {
+                    "description": "RFC3339 UTC",
+                    "type": "string"
+                },
+                "last_attempt_at": {
+                    "type": "string"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "last_error_at": {
+                    "type": "string"
+                },
+                "rollback_hold": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "FirewallSync": {
+            "type": "object",
+            "properties": {
+                "applied_generation": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "applied|pending|failed",
+                    "type": "string"
                 }
             }
         },

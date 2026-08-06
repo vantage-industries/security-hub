@@ -38,6 +38,20 @@ type Config struct {
 type SystemConfig struct {
 	Backend string            `mapstructure:"backend"`
 	Paths   SystemPathsConfig `mapstructure:"paths"`
+
+	// ReconcileWaitMS is how long a state-changing handler waits for the reconciler to
+	// converge before answering with a pending sync status. ReconcileIntervalSeconds is the
+	// periodic resync tick — the crash-recovery safety net behind the kick channel.
+	ReconcileWaitMS          int `mapstructure:"reconcile_wait_ms"`
+	ReconcileIntervalSeconds int `mapstructure:"reconcile_interval_seconds"`
+}
+
+func (c SystemConfig) ReconcileWait() time.Duration {
+	return time.Duration(c.ReconcileWaitMS) * time.Millisecond
+}
+
+func (c SystemConfig) ReconcileInterval() time.Duration {
+	return time.Duration(c.ReconcileIntervalSeconds) * time.Second
 }
 
 // SystemPathsConfig locates the files the linux backend reads. Wrong values are not fatal:
@@ -196,6 +210,8 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("audit.retention_days", 365)
 	v.SetDefault("system.backend", BackendMock)
+	v.SetDefault("system.reconcile_wait_ms", 2000)
+	v.SetDefault("system.reconcile_interval_seconds", 30)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
 	v.SetDefault("system.paths.suricata_eve", "/var/log/suricata/eve.json")
 	v.SetDefault("system.paths.hostapd_control", "/var/run/hostapd")
@@ -263,6 +279,12 @@ func (c *Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("system.backend must be %q or %q, got %q",
 			BackendMock, BackendLinux, c.System.Backend))
+	}
+	if c.System.ReconcileWaitMS < 0 {
+		errs = append(errs, errors.New("system.reconcile_wait_ms must not be negative"))
+	}
+	if c.System.ReconcileIntervalSeconds < 1 {
+		errs = append(errs, errors.New("system.reconcile_interval_seconds must be at least 1"))
 	}
 
 	if c.Network.WANInterface != "" && !ifaceName.MatchString(c.Network.WANInterface) {

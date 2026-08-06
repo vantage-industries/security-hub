@@ -177,11 +177,7 @@ func (h *DeviceHandler) Classify(c echo.Context) error {
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.ClassifyResponse{
-		Device: dto.NewDevice(result.Device), PreviousVLAN: result.PreviousVLAN,
-		NewLeaseIP: result.NewLeaseIP, RulesApplied: result.RulesApplied,
-		Generation: result.Generation,
-	})
+	return c.JSON(http.StatusOK, dto.NewClassifyResponse(result))
 }
 
 // @Summary		List a device's association history
@@ -415,11 +411,7 @@ func (h *DeviceHandler) ApproveOnboarding(c echo.Context) error {
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.ClassifyResponse{
-		Device: dto.NewDevice(result.Device), PreviousVLAN: result.PreviousVLAN,
-		NewLeaseIP: result.NewLeaseIP, RulesApplied: result.RulesApplied,
-		Generation: result.Generation,
-	})
+	return c.JSON(http.StatusOK, dto.NewClassifyResponse(result))
 }
 
 // @Summary		Reject a device awaiting onboarding
@@ -494,11 +486,7 @@ func (h *DeviceHandler) ReleaseQuarantine(c echo.Context) error {
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.ClassifyResponse{
-		Device: dto.NewDevice(result.Device), PreviousVLAN: result.PreviousVLAN,
-		NewLeaseIP: result.NewLeaseIP, RulesApplied: result.RulesApplied,
-		Generation: result.Generation,
-	})
+	return c.JSON(http.StatusOK, dto.NewClassifyResponse(result))
 }
 
 // @Summary		List a device's address history

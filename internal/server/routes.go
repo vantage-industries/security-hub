@@ -115,6 +115,7 @@ func registerFirewallRoutes(g *echo.Group, h *handlers.NetworkHandler, mw *middl
 	firewall.DELETE("/rules/:id", h.DeleteFirewallRule, mw.RequirePermission(auth.PermFirewallRuleWrite))
 	firewall.GET("/deviations", h.Deviations, mw.RequirePermission(auth.PermFirewallRead))
 	firewall.GET("/preview", h.Preview, mw.RequirePermission(auth.PermFirewallRead))
+	firewall.GET("/status", h.FirewallStatus, mw.RequirePermission(auth.PermFirewallRead))
 	firewall.POST("/apply", h.ApplyFirewall, mw.RequirePermission(auth.PermFirewallApply))
 	// Rollback has no route in the original surface, but Rollback() and firewall.rollback exist.
 	firewall.POST("/rollback", h.RollbackFirewall, mw.RequirePermission(auth.PermFirewallApply))

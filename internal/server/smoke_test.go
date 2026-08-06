@@ -196,14 +196,40 @@ func TestFirewallEndpoints(t *testing.T) {
 		if generation < 1 {
 			t.Fatalf("got generation %d, want a positive number", generation)
 		}
+		if got := applied.str(t, "sync.status"); got != "applied" {
+			t.Fatalf("sync.status = %q, want applied within the wait window", got)
+		}
 
 		owner.post(t, "/api/v1/firewall/rollback", map[string]any{
 			"generation": generation,
 		}).expect(t, http.StatusOK)
 
+		// The rollback pins the kernel to the chosen generation and reports it as deliberate,
+		// held drift rather than silently re-applying head.
+		status := owner.get(t, "/api/v1/firewall/status").expect(t, http.StatusOK)
+		if !status.boolAt(t, "rollback_hold") {
+			t.Error("rollback_hold is not reported after a rollback")
+		}
+		if got := int(status.num(t, "applied_generation")); got != generation {
+			t.Errorf("applied_generation = %d after rollback, want %d", got, generation)
+		}
+
 		owner.post(t, "/api/v1/firewall/rollback", map[string]any{
 			"generation": generation + 9999,
 		}).expectError(t, http.StatusNotFound, "firewall_generation_not_found")
+
+		// New intent clears the hold and convergence resumes.
+		reapplied := owner.post(t, "/api/v1/firewall/apply", nil).expect(t, http.StatusOK)
+		if got := reapplied.str(t, "sync.status"); got != "applied" {
+			t.Fatalf("post-rollback sync.status = %q, want applied", got)
+		}
+		status = owner.get(t, "/api/v1/firewall/status").expect(t, http.StatusOK)
+		if status.boolAt(t, "rollback_hold") {
+			t.Error("a fresh apply must clear the rollback hold")
+		}
+		if !status.boolAt(t, "in_sync") {
+			t.Error("in_sync is false after a converged apply")
+		}
 	})
 
 	t.Run("delete a rule", func(t *testing.T) {

@@ -25,13 +25,14 @@ func deviationFixture(t *testing.T) (*gorm.DB, *service.FirewallService, service
 	deps := newDeps(t, db)
 
 	// Materialise by classifying the device into the IoT VLAN.
-	classification := service.NewClassificationService(deps)
+	rec := startReconciler(t, deps)
+	classification := service.NewClassificationService(deps, rec)
 	if _, err := classifyUnderDeadline(t, classification, service.ClassifyRequest{
 		DeviceID: device.ID, TargetVLANID: models.VLANIoT, By: models.ByUser, Actor: testActor(),
 	}); err != nil {
 		t.Fatalf("seed classification: %v", err)
 	}
-	return db, service.NewFirewallService(deps), deps
+	return db, service.NewFirewallService(deps, rec), deps
 }
 
 // TestDeviationsCleanBaseline: a freshly materialised VLAN matches its preset exactly, so nothing
@@ -260,28 +261,60 @@ func TestCreateRejectsScopeViolations(t *testing.T) {
 	}
 }
 
-// TestApplyAndRollback covers the generation bookkeeping.
+// TestApplyAndRollback covers the generation bookkeeping through the reconciler: each apply
+// bumps the desired generation and converges within the wait window, and a rollback pins the
+// applied generation with the hold that keeps convergence suspended.
 func TestApplyAndRollback(t *testing.T) {
-	_, fw, _ := deviationFixture(t)
+	db, fw, _ := deviationFixture(t)
 	ctx := context.Background()
 
 	first, err := fw.Apply(ctx, testActor())
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
+	if first.Sync.Status != service.SyncApplied {
+		t.Fatalf("first apply sync = %q (%s), want applied", first.Sync.Status, first.Sync.Error)
+	}
 	second, err := fw.Apply(ctx, testActor())
 	if err != nil {
 		t.Fatalf("Apply again: %v", err)
 	}
-	if second <= first {
-		t.Errorf("generations did not advance: %d then %d", first, second)
+	if second.Generation <= first.Generation {
+		t.Errorf("generations did not advance: %d then %d", first.Generation, second.Generation)
+	}
+	if second.Sync.Status != service.SyncApplied {
+		t.Fatalf("second apply sync = %q, want applied", second.Sync.Status)
 	}
 
-	if err := fw.Rollback(ctx, first, testActor()); err != nil {
-		t.Errorf("Rollback to %d: %v", first, err)
+	if err := fw.Rollback(ctx, first.Generation, testActor()); err != nil {
+		t.Errorf("Rollback to %d: %v", first.Generation, err)
 	}
+	state, err := repository.GetFirewallState(db)
+	if err != nil {
+		t.Fatalf("load firewall state: %v", err)
+	}
+	if state.AppliedGeneration != first.Generation {
+		t.Errorf("applied = %d after rollback, want %d", state.AppliedGeneration, first.Generation)
+	}
+	if !state.RollbackHold {
+		t.Error("rollback must set the hold, or the next tick re-applies head and undoes the operator")
+	}
+
 	if err := fw.Rollback(ctx, 9999, testActor()); !errors.Is(err, service.ErrGenerationNotFound) {
 		t.Errorf("rollback to a nonexistent generation: got %v, want ErrGenerationNotFound", err)
+	}
+
+	// New intent clears the hold and convergence resumes past the rolled-back point.
+	third, err := fw.Apply(ctx, testActor())
+	if err != nil {
+		t.Fatalf("Apply after rollback: %v", err)
+	}
+	if third.Sync.Status != service.SyncApplied {
+		t.Fatalf("post-rollback apply sync = %q, want applied", third.Sync.Status)
+	}
+	state, _ = repository.GetFirewallState(db)
+	if state.RollbackHold {
+		t.Error("new intent must clear the rollback hold")
 	}
 }
 

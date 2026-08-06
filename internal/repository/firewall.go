@@ -103,3 +103,123 @@ func GetLatestFirewallGeneration(db *gorm.DB) (models.FirewallGeneration, error)
 	err := db.Order("generation DESC").First(&g).Error
 	return g, translate(err)
 }
+
+// ensureFirewallState creates the convergence singleton if missing. On first creation both
+// counters start at the highest recorded FirewallGeneration (0 on a fresh database), so a
+// database written before the reconciler existed does not boot into fake drift and the next
+// desired generation never collides with firewall_generations' unique index.
+//
+// Both lookups use Find rather than First: an absent row is the expected first-run state, and
+// First would report it as ErrRecordNotFound, which the GORM logger prints as an error on every
+// fresh boot.
+func ensureFirewallState(db *gorm.DB) (models.FirewallState, error) {
+	var state models.FirewallState
+	if err := db.Limit(1).Find(&state, models.FirewallStateID).Error; err != nil {
+		return state, translate(err)
+	}
+	if state.ID != 0 {
+		return state, nil
+	}
+
+	var latest models.FirewallGeneration
+	if err := db.Order("generation DESC").Limit(1).Find(&latest).Error; err != nil {
+		return state, translate(err)
+	}
+	state = models.FirewallState{
+		ID:                models.FirewallStateID,
+		DesiredGeneration: latest.Generation,
+		AppliedGeneration: latest.Generation,
+	}
+	if err := db.Create(&state).Error; err != nil {
+		return state, translate(err)
+	}
+	return state, nil
+}
+
+func GetFirewallState(db *gorm.DB) (models.FirewallState, error) {
+	return ensureFirewallState(db)
+}
+
+// BumpDesiredFirewallGeneration runs inside an intent transaction: it increments the desired
+// generation and clears any rollback hold. A rolled-back transaction rolls the bump back with
+// everything else — intent that never committed is never reconciled.
+func BumpDesiredFirewallGeneration(tx *gorm.DB) (int, error) {
+	state, err := ensureFirewallState(tx)
+	if err != nil {
+		return 0, err
+	}
+	state.DesiredGeneration++
+	state.RollbackHold = false
+	if err := tx.Model(&models.FirewallState{ID: models.FirewallStateID}).
+		Updates(map[string]any{
+			"desired_generation": state.DesiredGeneration,
+			"rollback_hold":      false,
+		}).Error; err != nil {
+		return 0, translate(err)
+	}
+	return state.DesiredGeneration, nil
+}
+
+// MarkFirewallApplied records a successful convergence to gen.
+func MarkFirewallApplied(db *gorm.DB, gen int, at time.Time) error {
+	if _, err := ensureFirewallState(db); err != nil {
+		return err
+	}
+	return translate(db.Model(&models.FirewallState{ID: models.FirewallStateID}).
+		Updates(map[string]any{
+			"applied_generation": gen,
+			"last_applied_at":    at,
+			"last_attempt_at":    at,
+			"last_error":         "",
+			"last_error_at":      nil,
+		}).Error)
+}
+
+// MarkFirewallAttemptFailed records a failed convergence attempt; the applied generation is
+// deliberately untouched — the kernel still runs whatever was last applied.
+func MarkFirewallAttemptFailed(db *gorm.DB, at time.Time, msg string) error {
+	if _, err := ensureFirewallState(db); err != nil {
+		return err
+	}
+	return translate(db.Model(&models.FirewallState{ID: models.FirewallStateID}).
+		Updates(map[string]any{
+			"last_attempt_at": at,
+			"last_error":      msg,
+			"last_error_at":   at,
+		}).Error)
+}
+
+// MarkFirewallRolledBack pins the applied generation to gen and sets the hold that keeps the
+// reconciler from immediately re-applying head.
+func MarkFirewallRolledBack(db *gorm.DB, gen int, at time.Time) error {
+	if _, err := ensureFirewallState(db); err != nil {
+		return err
+	}
+	return translate(db.Model(&models.FirewallState{ID: models.FirewallStateID}).
+		Updates(map[string]any{
+			"applied_generation": gen,
+			"rollback_hold":      true,
+			"last_applied_at":    at,
+			"last_attempt_at":    at,
+			"last_error":         "",
+			"last_error_at":      nil,
+		}).Error)
+}
+
+// PSKAssignment is one row of the desired hostapd mapping: which VLAN each live PSK steers to.
+type PSKAssignment struct {
+	PSKID  string
+	VLANID uint
+}
+
+// ListPSKAssignments returns the entire desired wpa_psk_file content — every active device
+// holding a PSK — which is what the reconciler converges hostapd toward.
+func ListPSKAssignments(db *gorm.DB) ([]PSKAssignment, error) {
+	var out []PSKAssignment
+	err := db.Model(&models.Device{}).
+		Select("psk_id as psk_id, vlan_id as vlan_id").
+		Where("psk_id IS NOT NULL AND is_active = ?", true).
+		Order("psk_id asc").
+		Scan(&out).Error
+	return out, translate(err)
+}

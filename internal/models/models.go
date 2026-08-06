@@ -18,6 +18,7 @@ func All() []any {
 		// Enforcement.
 		&FirewallRule{},
 		&FirewallGeneration{},
+		&FirewallState{},
 
 		// Detection and observation.
 		&Alert{},

@@ -1040,6 +1040,8 @@ PATCH  /firewall/rules/:id            [firewall:rule:write]
 DELETE /firewall/rules/:id            [firewall:rule:write]
 GET    /firewall/deviations           [firewall:read]  rules diverging from the profile preset
 GET    /firewall/preview              [firewall:read]  rendered ruleset (text)
+GET    /firewall/status               [firewall:read]  desired vs applied generation, drift and
+                                                       the last convergence error
 POST   /firewall/apply                [firewall:apply]
 POST   /firewall/rollback             [firewall:apply] { generation } — replay a recorded
                                                        FirewallGeneration; the interface always
@@ -1080,8 +1082,22 @@ GET    /healthz                       unauthenticated
 1. update `Device.VLANID`, `Classification`, `ClassifiedBy`, `ClassifiedAt`;
 2. close the current `IPLease` (`IsCurrent=false`) and create a new one in the target VLAN;
 3. materialise firewall rules from the target VLAN's policy profile;
-4. call `HostapdManager.AssignVLAN` and `FirewallRenderer.Apply` (mock);
+4. bump `FirewallState.DesiredGeneration`;
 5. append an `AuditLog` entry with the before/after VLAN in `Details`.
+
+Then commit, and only then converge the system layer.
+
+**Step 4 is intent, not action** — a revision of the original design, forced by the hardware
+this ships to. Calling `HostapdManager.AssignVLAN` and `FirewallRenderer.Apply` inside the
+transaction (as first specified) breaks three ways against a real appliance: a later failure
+rolls the database back while the kernel keeps the new ruleset, leaving the rendered artifact
+ahead of the truth; an `nft` or `hostapd_cli` exec holds the *only* database connection
+(`SetMaxOpenConns(1)`) for its whole duration; and a transient exec failure aborts an otherwise
+valid device move. So the transaction records intent, and a single reconciler goroutine
+converges the firewall and then the access point toward the database, recording
+`AppliedGeneration` and any error. Divergence is reported by `GET /firewall/status`; the
+handler waits ~2s so the common case still answers with final state. See SYSTEM-INTEGRATION.md
+§1 and Step 5.
 
 The same service handles onboarding, user-initiated reclassification and automatic IDS
 quarantine — they differ only in `ClassifiedBy` and the audit actor. **Do not duplicate
@@ -1218,6 +1234,9 @@ is not.
    return `valid: false` with the correct `broken_at_id`.
 10. `POST /devices/:id/classify` changes the VLAN, closes the old lease, creates a new one,
     materialises firewall rules and writes an audit entry — all observable via subsequent GETs.
+    Ruleset application is separate and eventually consistent: the response's `firewall_sync`
+    reports whether the reconciler converged within the wait window, and `GET /firewall/status`
+    is the poll target when it did not.
 11. `GET /firewall/preview` returns a syntactically valid nftables ruleset.
 12. `GET /oui/lookup?mac=` correctly identifies a randomised MAC and performs longest-prefix
     matching otherwise.

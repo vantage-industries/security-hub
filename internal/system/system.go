@@ -51,7 +51,12 @@ type RawEvent struct {
 
 type FirewallRenderer interface {
 	Render(ctx context.Context) (string, error)
-	Apply(ctx context.Context) (generation int, err error)
+	// Apply installs ruleset as generation. The caller — the reconciler — owns rendering and
+	// all generation bookkeeping; Apply's only job is the OS mutation, told which generation
+	// it is installing rather than inventing one. It must not touch the database: the real
+	// implementation is a subprocess exec, and holding the single SQLite connection across it
+	// would wedge the appliance.
+	Apply(ctx context.Context, generation int, ruleset string) error
 	Rollback(ctx context.Context, generation int) error
 }
 

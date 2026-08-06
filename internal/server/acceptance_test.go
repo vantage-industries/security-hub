@@ -6,6 +6,8 @@ package server_test
 // missing.
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +18,8 @@ import (
 
 	"security-hub/internal/auth"
 	"security-hub/internal/models"
+	"security-hub/internal/service"
+	"security-hub/internal/system"
 )
 
 // --- 13.3 --------------------------------------------------------------------------------------
@@ -519,6 +523,19 @@ func TestClassifyIsObservableThroughSubsequentGets(t *testing.T) {
 		"vlan_id": models.VLANIoT,
 	}).expect(t, http.StatusOK)
 
+	t.Run("the reconciler converged within the wait window", func(t *testing.T) {
+		// Criterion 13.10 under the reconciliation model: the intent is committed
+		// synchronously, and the ruleset application is eventually consistent within the
+		// handler's wait — which for the mock backend means always converged by response time.
+		if got := result.str(t, "firewall_sync.status"); got != "applied" {
+			t.Fatalf("firewall_sync.status = %q, want applied", got)
+		}
+		status := owner.get(t, "/api/v1/firewall/status").expect(t, http.StatusOK)
+		if !status.boolAt(t, "in_sync") {
+			t.Error("GET /firewall/status reports drift after a converged classify")
+		}
+	})
+
 	t.Run("the device really moved", func(t *testing.T) {
 		after := owner.get(t, "/api/v1/devices/"+device).expect(t, http.StatusOK)
 		if got := uint(after.num(t, "vlan_id")); got != models.VLANIoT {
@@ -816,6 +833,72 @@ func deviceInVLAN(t *testing.T, c *client, vid uint) string {
 		t.Fatalf("the seed produced no device in VLAN %d", vid)
 	}
 	return field(t, devices[0], "id")
+}
+
+// --- Step 5: reconciliation ----------------------------------------------------------------------
+
+// brokenFirewall refuses every Apply, standing in for a kernel that will not take the ruleset.
+type brokenFirewall struct{ system.FirewallRenderer }
+
+func (brokenFirewall) Apply(context.Context, int, string) error {
+	return errors.New("nft: table would not load")
+}
+
+// TestFirewallStatusReportsDrift is the reconciliation model's user-visible promise: when the
+// kernel cannot be converged, the device move still commits, the response says the sync failed,
+// and GET /firewall/status names the drift — observable, never silent.
+func TestFirewallStatusReportsDrift(t *testing.T) {
+	_, owner := bootstrappedWith(t, func(deps *service.Deps) {
+		deps.Firewall = brokenFirewall{deps.Firewall}
+	})
+
+	device := deviceInVLAN(t, owner, models.VLANQuarantine)
+	result := owner.post(t, "/api/v1/devices/"+device+"/classify", map[string]any{
+		"vlan_id": models.VLANIoT,
+	}).expect(t, http.StatusOK)
+
+	if got := result.str(t, "firewall_sync.status"); got != "failed" {
+		t.Fatalf("firewall_sync.status = %q, want failed", got)
+	}
+	if result.str(t, "firewall_sync.error") == "" {
+		t.Error("a failed sync must carry its error")
+	}
+
+	// The intent committed regardless: the device really moved.
+	after := owner.get(t, "/api/v1/devices/"+device).expect(t, http.StatusOK)
+	if got := uint(after.num(t, "vlan_id")); got != models.VLANIoT {
+		t.Fatalf("device is in VLAN %d, want the committed intent %d", got, models.VLANIoT)
+	}
+
+	status := owner.get(t, "/api/v1/firewall/status").expect(t, http.StatusOK)
+	if status.boolAt(t, "in_sync") {
+		t.Error("in_sync is true while the kernel refuses the ruleset")
+	}
+	if status.num(t, "desired_generation") <= status.num(t, "applied_generation") {
+		t.Error("desired must be ahead of applied while convergence fails")
+	}
+	if status.str(t, "last_error") == "" {
+		t.Error("last_error is empty while convergence fails")
+	}
+}
+
+// TestFirewallStatusIsReadableByEveryRole: firewall:read sits in the *:read row, so even a
+// viewer may watch convergence; an anonymous caller may not.
+func TestFirewallStatusIsReadableByEveryRole(t *testing.T) {
+	app, owner := bootstrapped(t)
+
+	const viewerPassword = "ViewerPassword12345"
+	owner.post(t, "/api/v1/users", map[string]any{
+		"username": "viewer", "full_name": "Read Only",
+		"role": string(models.RoleViewer), "password": viewerPassword,
+	}).expect(t, http.StatusCreated)
+
+	viewer := app.client()
+	viewer.login(t, "viewer", viewerPassword)
+	viewer.get(t, "/api/v1/firewall/status").expect(t, http.StatusOK)
+
+	app.client().get(t, "/api/v1/firewall/status").
+		expectError(t, http.StatusUnauthorized, "unauthenticated")
 }
 
 // readSetCookies parses the Set-Cookie headers off a response.

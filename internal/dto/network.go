@@ -211,11 +211,53 @@ func NewDeviations(d service.Deviations) DeviationsResponse {
 	return out
 }
 
+// FirewallSync reports what the reconciler managed within a handler's wait window: "applied"
+// when convergence completed, "pending" when it is still running, "failed" with the error when
+// the attempt broke. GET /firewall/status is the poll target for the last two.
+type FirewallSync struct {
+	Status            string `json:"status"` // applied|pending|failed
+	AppliedGeneration int    `json:"applied_generation"`
+	Error             string `json:"error,omitempty"`
+}
+
+func NewFirewallSync(s service.SyncOutcome) FirewallSync {
+	return FirewallSync{
+		Status:            string(s.Status),
+		AppliedGeneration: s.AppliedGeneration,
+		Error:             s.Error,
+	}
+}
+
 type ApplyFirewallResponse struct {
-	Generation int `json:"generation"`
+	Generation int          `json:"generation"` // the desired generation this apply recorded
+	Sync       FirewallSync `json:"sync"`
 }
 type RollbackRequest struct {
 	Generation int `json:"generation" validate:"required,gte=1"`
+}
+
+type FirewallStatusResponse struct {
+	DesiredGeneration int     `json:"desired_generation"`
+	AppliedGeneration int     `json:"applied_generation"`
+	InSync            bool    `json:"in_sync"`
+	RollbackHold      bool    `json:"rollback_hold"`
+	LastAppliedAt     *string `json:"last_applied_at"` // RFC3339 UTC
+	LastAttemptAt     *string `json:"last_attempt_at"`
+	LastError         string  `json:"last_error,omitempty"`
+	LastErrorAt       *string `json:"last_error_at,omitempty"`
+}
+
+func NewFirewallStatus(s service.FirewallSyncStatus) FirewallStatusResponse {
+	return FirewallStatusResponse{
+		DesiredGeneration: s.DesiredGeneration,
+		AppliedGeneration: s.AppliedGeneration,
+		InSync:            s.InSync,
+		RollbackHold:      s.RollbackHold,
+		LastAppliedAt:     TimestampPtr(s.LastAppliedAt),
+		LastAttemptAt:     TimestampPtr(s.LastAttemptAt),
+		LastError:         s.LastError,
+		LastErrorAt:       TimestampPtr(s.LastErrorAt),
+	}
 }
 
 type WiFiSettings struct {

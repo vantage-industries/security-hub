@@ -19,7 +19,8 @@ func deviceFixture(t *testing.T) (*gorm.DB, *service.DeviceService, models.Devic
 	t.Helper()
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	return db, service.NewDeviceService(newDeps(t, db)), device
+	deps := newDeps(t, db)
+	return db, service.NewDeviceService(deps, startReconciler(t, deps)), device
 }
 
 // TestRotatePSKNeverPersistsTheSecret is the storage discipline for the PSK path. The secret is returned
@@ -256,7 +257,7 @@ func TestUpdateDoesNotRevertTheSegment(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	classification := service.NewClassificationService(newDeps(t, db))
+	classification := newClassifier(t, newDeps(t, db))
 	if _, err := classifyUnderDeadline(t, classification, service.ClassifyRequest{
 		DeviceID: device.ID, TargetVLANID: models.VLANIoT, By: models.ByUser, Actor: testActor(),
 	}); err != nil {

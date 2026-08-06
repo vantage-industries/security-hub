@@ -16,9 +16,12 @@ import (
 
 type FirewallService struct {
 	deps Deps
+	rec  *FirewallReconciler
 }
 
-func NewFirewallService(deps Deps) *FirewallService { return &FirewallService{deps: deps} }
+func NewFirewallService(deps Deps, rec *FirewallReconciler) *FirewallService {
+	return &FirewallService{deps: deps, rec: rec}
+}
 
 var (
 	ErrRuleNotFound       = errors.New("firewall rule not found")
@@ -157,17 +160,54 @@ func (s *FirewallService) Preview(ctx context.Context) (string, error) {
 	return s.deps.Firewall.Render(ctx)
 }
 
-func (s *FirewallService) Apply(ctx context.Context, actor auth.Actor) (int, error) {
-	var generation int
+// FirewallSyncStatus is the convergence picture for GET /firewall/status: how far the applied
+// ruleset trails the desired one, and why, when it does.
+type FirewallSyncStatus struct {
+	DesiredGeneration int
+	AppliedGeneration int
+	InSync            bool
+	RollbackHold      bool
+	LastAppliedAt     *time.Time
+	LastAttemptAt     *time.Time
+	LastError         string
+	LastErrorAt       *time.Time
+}
+
+func (s *FirewallService) Status(ctx context.Context) (FirewallSyncStatus, error) {
+	state, err := repository.GetFirewallState(s.deps.DB.WithContext(ctx))
+	if err != nil {
+		return FirewallSyncStatus{}, fmt.Errorf("load firewall state: %w", err)
+	}
+	return FirewallSyncStatus{
+		DesiredGeneration: state.DesiredGeneration,
+		AppliedGeneration: state.AppliedGeneration,
+		InSync:            state.InSync(),
+		RollbackHold:      state.RollbackHold,
+		LastAppliedAt:     state.LastAppliedAt,
+		LastAttemptAt:     state.LastAttemptAt,
+		LastError:         state.LastError,
+		LastErrorAt:       state.LastErrorAt,
+	}, nil
+}
+
+// ApplyOutcome is what POST /firewall/apply returns: the desired generation the intent
+// recorded, and how far the reconciler got within the wait window.
+type ApplyOutcome struct {
+	Generation int
+	Sync       SyncOutcome
+}
+
+func (s *FirewallService) Apply(ctx context.Context, actor auth.Actor) (ApplyOutcome, error) {
+	var out ApplyOutcome
 
 	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
-		gen, err := s.deps.Firewall.Apply(txCtx)
+		gen, err := repository.BumpDesiredFirewallGeneration(tx)
 		if err != nil {
-			return fmt.Errorf("apply ruleset: %w", err)
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
-		generation = gen
+		out.Generation = gen
 
-		details, err := auth.CanonicalJSON(map[string]any{"generation": gen})
+		details, err := auth.CanonicalJSON(map[string]any{"desired_generation": gen})
 		if err != nil {
 			return err
 		}
@@ -177,28 +217,48 @@ func (s *FirewallService) Apply(ctx context.Context, actor auth.Actor) (int, err
 		}.WithActor(actor))
 		return err
 	})
-	return generation, err
+	if err != nil {
+		return ApplyOutcome{}, err
+	}
+
+	s.rec.Kick()
+	waitCtx, cancel := context.WithTimeout(ctx, s.rec.cfg.Wait)
+	out.Sync = s.rec.AwaitApplied(waitCtx, out.Generation)
+	cancel()
+	return out, nil
 }
 
+// Rollback verifies the generation, performs the kernel-side replay outside any transaction
+// (the system call must never hold the single database connection), and audits the outcome —
+// including failure, which is precisely the case an investigator will ask about.
 func (s *FirewallService) Rollback(ctx context.Context, generation int, actor auth.Actor) error {
-	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
-		if _, err := repository.GetFirewallGeneration(tx, generation); err != nil {
-			return translateNotFound(err, ErrGenerationNotFound)
-		}
-		if err := s.deps.Firewall.Rollback(txCtx, generation); err != nil {
-			return fmt.Errorf("rollback ruleset: %w", err)
-		}
+	if _, err := repository.GetFirewallGeneration(s.deps.DB.WithContext(ctx), generation); err != nil {
+		return translateNotFound(err, ErrGenerationNotFound)
+	}
 
-		details, err := auth.CanonicalJSON(map[string]any{"generation": generation})
-		if err != nil {
-			return err
-		}
-		_, err = s.deps.Audit.Append(txCtx, tx, auth.Entry{
+	rollbackErr := s.rec.Rollback(ctx, generation)
+
+	result := models.AuditSuccess
+	detailFields := map[string]any{"generation": generation}
+	if rollbackErr != nil {
+		result = models.AuditFailure
+		detailFields["error"] = rollbackErr.Error()
+	}
+	details, err := auth.CanonicalJSON(detailFields)
+	if err != nil {
+		return err
+	}
+	auditErr := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
+		_, err := s.deps.Audit.Append(txCtx, tx, auth.Entry{
 			Action: "firewall.rollback", ResourceType: "firewall_rule", ResourceID: fmt.Sprint(generation),
-			Result: models.AuditSuccess, Details: details,
+			Result: result, Details: details,
 		}.WithActor(actor))
 		return err
 	})
+	if rollbackErr != nil {
+		return fmt.Errorf("rollback ruleset: %w", rollbackErr)
+	}
+	return auditErr
 }
 
 type ModifiedRule struct {

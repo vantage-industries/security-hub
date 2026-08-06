@@ -17,9 +17,12 @@ import (
 
 type DeviceService struct {
 	deps Deps
+	rec  *FirewallReconciler
 }
 
-func NewDeviceService(deps Deps) *DeviceService { return &DeviceService{deps: deps} }
+func NewDeviceService(deps Deps, rec *FirewallReconciler) *DeviceService {
+	return &DeviceService{deps: deps, rec: rec}
+}
 
 var (
 	ErrIPOutsideSubnet = errors.New("address is outside the device's vlan subnet")
@@ -127,8 +130,11 @@ func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor au
 			return fmt.Errorf("point device at new psk: %w", err)
 		}
 
-		if err := s.deps.Hostapd.AssignVLAN(txCtx, pskID, device.VLANID); err != nil {
-			return fmt.Errorf("assign vlan for new psk: %w", err)
+		// The AP-side mapping for the new PSK is intent: the reconciler declares the whole
+		// PSK->VLAN table from the database after commit, so no hostapd call runs inside the
+		// transaction.
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		secret = psk
@@ -148,6 +154,7 @@ func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor au
 	if err != nil {
 		return "", err
 	}
+	s.rec.Kick()
 	return secret, nil
 }
 

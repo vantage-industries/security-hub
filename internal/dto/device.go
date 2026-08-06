@@ -2,6 +2,7 @@ package dto
 
 import (
 	"security-hub/internal/models"
+	"security-hub/internal/service"
 )
 
 type Device struct {
@@ -98,11 +99,22 @@ type ClassifyDeviceRequest struct {
 	Classification string `json:"classification" validate:"omitempty,oneof=quarantine trusted guest cloud_native cam iot services"`
 }
 type ClassifyResponse struct {
-	Device       Device `json:"device"`
-	PreviousVLAN uint   `json:"previous_vlan_id"`
-	NewLeaseIP   string `json:"new_lease_ip"`
-	RulesApplied int    `json:"rules_applied"`
-	Generation   int    `json:"firewall_generation"`
+	Device       Device       `json:"device"`
+	PreviousVLAN uint         `json:"previous_vlan_id"`
+	NewLeaseIP   string       `json:"new_lease_ip"`
+	RulesApplied int          `json:"rules_applied"`
+	Generation   int          `json:"firewall_generation"` // the desired generation this move bumped
+	Sync         FirewallSync `json:"firewall_sync"`
+}
+
+// NewClassifyResponse is shared by classify, onboarding approval and quarantine release — the
+// three doors into the same reclassification flow.
+func NewClassifyResponse(r service.ClassifyResult) ClassifyResponse {
+	return ClassifyResponse{
+		Device: NewDevice(r.Device), PreviousVLAN: r.PreviousVLAN,
+		NewLeaseIP: r.NewLeaseIP, RulesApplied: r.RulesApplied,
+		Generation: r.Generation, Sync: NewFirewallSync(r.Sync),
+	}
 }
 type RotatePSKResponse struct {
 	PSK     string `json:"psk"`

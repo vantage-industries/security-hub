@@ -95,6 +95,14 @@ func testConfig(t *testing.T, dbPath string) *config.Config {
 // This is the state criterion 13.3 describes, and every other test starts from it.
 func newAppliance(t *testing.T) *appliance {
 	t.Helper()
+	return newApplianceWith(t, nil)
+}
+
+// newApplianceWith lets a test swap system-layer dependencies for spies (e.g. an
+// always-failing firewall for the drift test) before the services and the reconciler are
+// built around them.
+func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
+	t.Helper()
 
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "acceptance.db"))
 
@@ -122,11 +130,22 @@ func newAppliance(t *testing.T) *appliance {
 		Preflight: mock.NewPreflightReporter(),
 	}
 
+	if mutate != nil {
+		mutate(&deps)
+	}
+
 	sessions := auth.NewSessionManager(secrets,
 		cfg.Auth.SessionIdleMinutes, cfg.Auth.SessionAbsoluteHours)
 	totp := auth.NewTOTPManager(secrets)
 
-	classification := service.NewClassificationService(deps)
+	// Production timings except the backoff, shrunk so retry paths run inside test deadlines.
+	rec := service.NewFirewallReconciler(deps, service.ReconcilerConfig{
+		Wait:     2 * time.Second,
+		Interval: 100 * time.Millisecond,
+		Backoff:  []time.Duration{10 * time.Millisecond},
+	})
+
+	classification := service.NewClassificationService(deps, rec)
 	authSvc := service.NewAuthService(deps, sessions, totp, cfg.Auth)
 	setupSvc := service.NewSetupService(deps, cfg.Auth)
 
@@ -135,13 +154,13 @@ func newAppliance(t *testing.T) *appliance {
 		Auth:           authSvc,
 		Setup:          setupSvc,
 		User:           service.NewUserService(deps, cfg.Auth),
-		Device:         service.NewDeviceService(deps),
+		Device:         service.NewDeviceService(deps, rec),
 		Classification: classification,
 		Onboarding:     service.NewOnboardingService(deps, classification),
-		Firewall:       service.NewFirewallService(deps),
+		Firewall:       service.NewFirewallService(deps, rec),
 		Alert:          service.NewAlertService(deps, classification),
 		DNS:            service.NewDNSService(deps),
-		Network:        service.NewNetworkService(deps),
+		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
 		System:         service.NewSystemService(deps, cfg.Database.Path, "test"),
 	}
@@ -153,6 +172,22 @@ func newAppliance(t *testing.T) *appliance {
 	if err := seed.MaterializeSeedRules(ctx, db); err != nil {
 		t.Fatalf("materialise seed rules: %v", err)
 	}
+
+	// Started after the seed, mirroring production; stopped (LIFO cleanup) before the database
+	// closes.
+	recCtx, recCancel := context.WithCancel(context.Background())
+	if err := rec.Start(recCtx); err != nil {
+		recCancel()
+		t.Fatalf("start reconciler: %v", err)
+	}
+	t.Cleanup(func() {
+		recCancel()
+		stopCtx, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		if err := rec.Stop(stopCtx); err != nil {
+			t.Errorf("stop reconciler: %v", err)
+		}
+	})
 
 	// The token would be printed to the console on a real boot. Here it is captured instead — the
 	// point of criterion 13.3 is that obtaining it needs physical access, not that it is secret
@@ -177,7 +212,12 @@ func newAppliance(t *testing.T) *appliance {
 // bootstrapped boots an appliance and completes setup, returning it with a signed-in owner client.
 func bootstrapped(t *testing.T) (*appliance, *client) {
 	t.Helper()
-	app := newAppliance(t)
+	return bootstrappedWith(t, nil)
+}
+
+func bootstrappedWith(t *testing.T, mutate func(*service.Deps)) (*appliance, *client) {
+	t.Helper()
+	app := newApplianceWith(t, mutate)
 
 	owner := app.client()
 	owner.post(t, "/api/v1/setup/bootstrap", map[string]any{

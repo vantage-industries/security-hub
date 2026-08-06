@@ -2,8 +2,6 @@ package mock
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,9 +22,8 @@ import (
 // implementation in this package: it materialises real, syntactically valid
 // nftables text from the rules actually in the database, because the UI previews this output and
 // it is the only thing exercising the materialisation logic before a real renderer exists.
-// Apply and Rollback are otherwise stubbed, but they persist a models.FirewallGeneration row
-// so a generation number survives a restart even though nothing is applied to
-// a real nft ruleset.
+// Apply and Rollback are stubs: generation bookkeeping lives in the reconciler
+// (internal/service/reconciler.go), so the mock's whole job is standing where `nft -f` will.
 type FirewallRenderer struct {
 	db   *gorm.DB
 	opts FirewallOptions
@@ -349,48 +346,14 @@ func protocolExpr(protocol string, port *int) string {
 	return fmt.Sprintf("meta l4proto %s", proto)
 }
 
-// Apply renders the current ruleset and records a new generation. It never invokes `nft` — only
-// the generation bookkeeping is real.
-func (f *FirewallRenderer) Apply(ctx context.Context) (int, error) {
-	rendered, err := f.Render(ctx)
-	if err != nil {
-		return 0, err
-	}
-
-	// TODO(system): pipe rendered into `nft -f -` (or an equivalent atomic replace) once this
-	// stops being a mock, instead of only persisting the FirewallGeneration bookkeeping below.
-
-	var last models.FirewallGeneration
-	next := 1
-	err = database.FromContext(ctx, f.db).WithContext(ctx).Order("generation desc").First(&last).Error
-	switch {
-	case err == nil:
-		next = last.Generation + 1
-	case errors.Is(err, gorm.ErrRecordNotFound):
-	// first generation ever applied
-	default:
-		return 0, fmt.Errorf("load latest firewall generation: %w", err)
-	}
-
-	var ruleCount int64
-	if err := database.FromContext(ctx, f.db).WithContext(ctx).Model(&models.FirewallRule{}).
-		Scopes(repository.ActiveFirewallRules(time.Now().UTC())).
-		Count(&ruleCount).Error; err != nil {
-		return 0, fmt.Errorf("count active firewall rules: %w", err)
-	}
-
-	sum := sha256.Sum256([]byte(rendered))
-	gen := models.FirewallGeneration{
-		Generation:      next,
-		AppliedAt:       time.Now().UTC(),
-		RuleCount:       int(ruleCount),
-		Checksum:        hex.EncodeToString(sum[:]),
-		RenderedRuleset: rendered,
-	}
-	if err := database.FromContext(ctx, f.db).WithContext(ctx).Create(&gen).Error; err != nil {
-		return 0, fmt.Errorf("persist firewall generation: %w", err)
-	}
-	return next, nil
+// Apply pretends to install ruleset as generation. It touches neither the kernel nor the
+// database — the reconciler owns every piece of bookkeeping, and the real implementation will
+// be a bare subprocess exec with no database handle to hold.
+func (f *FirewallRenderer) Apply(ctx context.Context, generation int, ruleset string) error {
+	// TODO(system): pipe ruleset into `nft -f -` (an atomic whole-ruleset replace, never
+	// incremental edits) once this stops being a mock.
+	slog.InfoContext(ctx, "mock firewall: apply", "generation", generation, "bytes", len(ruleset))
+	return nil
 }
 
 // Rollback confirms generation exists and is replayable. It never re-applies anything to a real

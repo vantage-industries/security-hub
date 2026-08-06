@@ -91,30 +91,23 @@ func runUnderDeadline(t *testing.T, what string, fn func(ctx context.Context) er
 	}
 }
 
-func TestFirewallApplyInsideTransaction(t *testing.T) {
+// Apply no longer touches the database at all — the reconciler owns the bookkeeping — so the
+// property to defend inverted: even called inside a transaction, Apply must leave no rows.
+func TestFirewallApplyTouchesNoDatabaseState(t *testing.T) {
 	db := newTxDB(t)
 	seedTxFixtures(t, db)
 	renderer := mock.NewFirewallRenderer(db, testFirewallOptions())
 
-	var generation int
 	runUnderDeadline(t, "FirewallRenderer.Apply", func(ctx context.Context) error {
 		return database.Tx(ctx, db, func(txCtx context.Context, _ *gorm.DB) error {
-			gen, err := renderer.Apply(txCtx)
-			generation = gen
-			return err
+			return renderer.Apply(txCtx, 1, "table inet securityhub {}\n")
 		})
 	})
 
-	if generation != 1 {
-		t.Errorf("first applied generation = %d, want 1", generation)
-	}
-
-	// The generation row must have been committed with the caller's transaction, not written on a
-	// separate connection that would have escaped a rollback.
 	var count int64
 	db.Model(&models.FirewallGeneration{}).Count(&count)
-	if count != 1 {
-		t.Errorf("persisted generations = %d, want 1", count)
+	if count != 0 {
+		t.Errorf("Apply persisted %d generations; the reconciler owns that bookkeeping now", count)
 	}
 }
 
@@ -149,44 +142,6 @@ func TestOUILookupInsideTransaction(t *testing.T) {
 
 	if vendor != "TP-Link" {
 		t.Errorf("vendor = %q, want TP-Link", vendor)
-	}
-}
-
-// TestApplyRollsBackWithCaller is the property the fix buys beyond not hanging: because Apply now
-// joins the caller's transaction, a failed reclassification leaves no orphan generation claiming a
-// ruleset was applied when it was not.
-func TestApplyRollsBackWithCaller(t *testing.T) {
-	db := newTxDB(t)
-	seedTxFixtures(t, db)
-	renderer := mock.NewFirewallRenderer(db, testFirewallOptions())
-
-	ctx, cancel := context.WithTimeout(context.Background(), txTestTimeout)
-	defer cancel()
-
-	sentinel := context.Canceled
-	done := make(chan error, 1)
-	go func() {
-		done <- database.Tx(ctx, db, func(txCtx context.Context, _ *gorm.DB) error {
-			if _, err := renderer.Apply(txCtx); err != nil {
-				return err
-			}
-			return sentinel
-		})
-	}()
-
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("expected the transaction to fail")
-		}
-	case <-ctx.Done():
-		t.Fatal("Apply deadlocked inside the caller's transaction")
-	}
-
-	var count int64
-	db.Model(&models.FirewallGeneration{}).Count(&count)
-	if count != 0 {
-		t.Errorf("a rolled-back transaction left %d firewall generations behind", count)
 	}
 }
 

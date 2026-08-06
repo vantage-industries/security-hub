@@ -174,7 +174,12 @@ func run() error {
 		cfg.Auth.SessionIdleMinutes, cfg.Auth.SessionAbsoluteHours)
 	totp := auth.NewTOTPManager(sys.Secrets)
 
-	classification := service.NewClassificationService(deps)
+	rec := service.NewFirewallReconciler(deps, service.ReconcilerConfig{
+		Wait:     cfg.System.ReconcileWait(),
+		Interval: cfg.System.ReconcileInterval(),
+	})
+
+	classification := service.NewClassificationService(deps, rec)
 	authSvc := service.NewAuthService(deps, sessions, totp, cfg.Auth)
 	setupSvc := service.NewSetupService(deps, cfg.Auth)
 
@@ -183,13 +188,13 @@ func run() error {
 		Auth:           authSvc,
 		Setup:          setupSvc,
 		User:           service.NewUserService(deps, cfg.Auth),
-		Device:         service.NewDeviceService(deps),
+		Device:         service.NewDeviceService(deps, rec),
 		Classification: classification,
 		Onboarding:     service.NewOnboardingService(deps, classification),
-		Firewall:       service.NewFirewallService(deps),
+		Firewall:       service.NewFirewallService(deps, rec),
 		Alert:          service.NewAlertService(deps, classification),
 		DNS:            service.NewDNSService(deps),
-		Network:        service.NewNetworkService(deps),
+		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
 		System:         service.NewSystemService(deps, cfg.Database.Path, version),
 	}
@@ -212,12 +217,18 @@ func run() error {
 		return err
 	}
 
-	return serve(srv, cfg)
+	return serve(srv, cfg, rec)
 }
 
-func serve(srv *server.Server, cfg *config.Config) error {
+func serve(srv *server.Server, cfg *config.Config, rec *service.FirewallReconciler) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// Started after the seed so first boot converges the seeded ruleset once, and stopped
+	// after the HTTP server so no new intent can arrive while it drains.
+	if err := rec.Start(ctx); err != nil {
+		return err
+	}
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -240,6 +251,11 @@ func serve(srv *server.Server, cfg *config.Config) error {
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return err
+	}
+	// A pass cut off here is harmless: it leaves desired > applied, which the next boot's
+	// first kick converges — that self-healing is the point of the design.
+	if err := rec.Stop(shutdownCtx); err != nil {
+		slog.Warn("reconciler did not stop cleanly", "error", err)
 	}
 	slog.Info("graceful shutdown complete")
 	return nil

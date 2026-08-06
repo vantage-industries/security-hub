@@ -439,9 +439,30 @@ func (h *NetworkHandler) Preview(c echo.Context) error {
 	return c.Blob(http.StatusOK, echo.MIMETextPlainCharsetUTF8, []byte(ruleset))
 }
 
+// @Summary		Report firewall convergence
+// @Description	Requires `firewall:read`. The database holds the desired ruleset generation; a reconciler converges the
+// @Description	kernel toward it. This reports both numbers, whether they match, the rollback hold, and the last error —
+// @Description	drift is an observable state here, never a silent one.
+// @Tags			firewall
+// @Produce		json
+// @Success		200	{object}	dto.FirewallStatusResponse
+// @Failure		401	{object}	dto.ErrorResponse	"unauthenticated"
+// @Failure		403	{object}	dto.ErrorResponse	"permission_denied"
+// @Security		CookieAuth
+// @Router			/firewall/status [get]
+func (h *NetworkHandler) FirewallStatus(c echo.Context) error {
+	status, err := h.deps.Firewall.Status(c.Request().Context())
+	if err != nil {
+		return translate(err)
+	}
+	return c.JSON(http.StatusOK, dto.NewFirewallStatus(status))
+}
+
 // @Summary		Apply the ruleset
-// @Description	Requires `firewall:apply`. Renders the active rules and installs them atomically, recording a numbered
-// @Description	generation with the ruleset it contained, so POST /firewall/rollback has something to return to.
+// @Description	Requires `firewall:apply`. Records the intent as a new desired generation and waits briefly for the
+// @Description	reconciler to render and install it; a slow apply returns `sync.status: "pending"` and GET
+// @Description	/firewall/status is the poll target. The installed generation is recorded with its ruleset, so
+// @Description	POST /firewall/rollback has something to return to.
 // @Tags			firewall
 // @Produce		json
 // @Success		200	{object}	dto.ApplyFirewallResponse	"The generation that was installed"
@@ -451,11 +472,14 @@ func (h *NetworkHandler) Preview(c echo.Context) error {
 // @Security		CSRFToken
 // @Router			/firewall/apply [post]
 func (h *NetworkHandler) ApplyFirewall(c echo.Context) error {
-	generation, err := h.deps.Firewall.Apply(c.Request().Context(), actor(c))
+	outcome, err := h.deps.Firewall.Apply(c.Request().Context(), actor(c))
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.ApplyFirewallResponse{Generation: generation})
+	return c.JSON(http.StatusOK, dto.ApplyFirewallResponse{
+		Generation: outcome.Generation,
+		Sync:       dto.NewFirewallSync(outcome.Sync),
+	})
 }
 
 // @Summary		Roll the ruleset back to an earlier generation

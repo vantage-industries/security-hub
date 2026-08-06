@@ -18,7 +18,8 @@ func onboardingFixture(t *testing.T) (*service.OnboardingService, *service.Devic
 	device := seedTopology(t, db)
 	deps := newDeps(t, db)
 
-	classification := service.NewClassificationService(deps)
+	rec := startReconciler(t, deps)
+	classification := service.NewClassificationService(deps, rec)
 	onboarding := service.NewOnboardingService(deps, classification)
 
 	pending := func() []models.Device {
@@ -28,7 +29,7 @@ func onboardingFixture(t *testing.T) (*service.OnboardingService, *service.Devic
 		}
 		return devices
 	}
-	return onboarding, service.NewDeviceService(deps), device, pending
+	return onboarding, service.NewDeviceService(deps, rec), device, pending
 }
 
 // TestPendingQueueReflectsDecisions pins a recorded defect. Without OnboardingState a rejected
@@ -141,7 +142,7 @@ func TestIDSQuarantinedDeviceIsNotPendingOnboarding(t *testing.T) {
 	device := seedTopology(t, db)
 	deps := newDeps(t, db)
 
-	classification := service.NewClassificationService(deps)
+	classification := newClassifier(t, deps)
 	onboarding := service.NewOnboardingService(deps, classification)
 	alerts := service.NewAlertService(deps, classification)
 	ctx := context.Background()

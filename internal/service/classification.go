@@ -41,10 +41,11 @@ type Deps struct {
 
 type ClassificationService struct {
 	deps Deps
+	rec  *FirewallReconciler
 }
 
-func NewClassificationService(deps Deps) *ClassificationService {
-	return &ClassificationService{deps: deps}
+func NewClassificationService(deps Deps, rec *FirewallReconciler) *ClassificationService {
+	return &ClassificationService{deps: deps, rec: rec}
 }
 
 type ClassifyRequest struct {
@@ -63,7 +64,8 @@ type ClassifyResult struct {
 	PreviousVLAN uint
 	NewLeaseIP   string
 	RulesApplied int
-	Generation   int
+	Generation   int         // the desired generation this move bumped
+	Sync         SyncOutcome // what the reconciler managed within the wait window
 }
 
 func (s *ClassificationService) Classify(ctx context.Context, req ClassifyRequest) (ClassifyResult, error) {
@@ -131,16 +133,14 @@ func (s *ClassificationService) Classify(ctx context.Context, req ClassifyReques
 			return err
 		}
 
-		// 4. System layer. Both calls are mocked, but their errors are honoured: if the AP cannot
-		// be told about the new VLAN, the database must not claim the device moved.
-		if device.PSKID != nil {
-			if err := s.deps.Hostapd.AssignVLAN(txCtx, *device.PSKID, tgt.vid); err != nil {
-				return fmt.Errorf("assign vlan on the access point: %w", err)
-			}
-		}
-		generation, err := s.deps.Firewall.Apply(txCtx)
+		// 4. Bump the desired generation. The transaction records intent only; the reconciler
+		// converges the firewall and the access point toward it after commit. A rollback of
+		// this transaction rolls the bump back too, so nothing is ever reconciled toward
+		// state that never committed — and no system call ever runs while the single
+		// database connection is held (SYSTEM-INTEGRATION §1).
+		generation, err := repository.BumpDesiredFirewallGeneration(tx)
 		if err != nil {
-			return fmt.Errorf("apply firewall ruleset: %w", err)
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		// 5. Audit. Inside the transaction, so a rolled-back move leaves no record claiming it
@@ -171,6 +171,15 @@ func (s *ClassificationService) Classify(ctx context.Context, req ClassifyReques
 	if err != nil {
 		return ClassifyResult{}, err
 	}
+
+	// Kick strictly after commit — earlier, the reconciler would race a still-open write
+	// transaction for the single connection. The wait lives here rather than in the handler
+	// so onboarding, quarantine release and IDS auto-quarantine stay on this identical flow;
+	// callers that do not care simply ignore Sync.
+	s.rec.Kick()
+	waitCtx, cancel := context.WithTimeout(ctx, s.rec.cfg.Wait)
+	result.Sync = s.rec.AwaitApplied(waitCtx, result.Generation)
+	cancel()
 
 	// Reload outside the transaction so the caller sees committed state with relations attached,
 	// rather than the pre-update struct the flow was working from.

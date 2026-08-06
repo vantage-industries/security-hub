@@ -13,11 +13,17 @@ import (
 	"security-hub/internal/repository"
 )
 
+// NetworkService reads VLANs and policy profiles and applies VLAN updates. It carries the
+// reconciler because a profile change materialises new rules — intent the kernel must then
+// converge toward.
 type NetworkService struct {
 	deps Deps
+	rec  *FirewallReconciler
 }
 
-func NewNetworkService(deps Deps) *NetworkService { return &NetworkService{deps: deps} }
+func NewNetworkService(deps Deps, rec *FirewallReconciler) *NetworkService {
+	return &NetworkService{deps: deps, rec: rec}
+}
 
 var (
 	ErrProfileNotFound   = errors.New("policy profile not found")
@@ -89,8 +95,10 @@ func (s *NetworkService) UpdateVLAN(ctx context.Context, vid uint, req UpdateVLA
 			if _, err := MaterializeVLANRules(txCtx, tx, vid); err != nil {
 				return err
 			}
-			if _, err := s.deps.Firewall.Apply(txCtx); err != nil {
-				return fmt.Errorf("apply ruleset after profile change: %w", err)
+			// Intent only; the reconciler converges after commit. This response carries no
+			// generation, so there is nothing to wait for either.
+			if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+				return fmt.Errorf("bump desired firewall generation: %w", err)
 			}
 		}
 
@@ -110,6 +118,9 @@ func (s *NetworkService) UpdateVLAN(ctx context.Context, vid uint, req UpdateVLA
 		}.WithActor(req.Actor))
 		return err
 	})
+	if err == nil {
+		s.rec.Kick()
+	}
 	return updated, err
 }
 

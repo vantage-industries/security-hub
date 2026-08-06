@@ -1,0 +1,321 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"security-hub/internal/database"
+	"security-hub/internal/models"
+	"security-hub/internal/repository"
+	"security-hub/internal/service"
+	"security-hub/internal/system"
+)
+
+// countingFirewall counts Apply calls and can be told to fail the first N of them — the
+// transient-failure shape the backoff exists for.
+type countingFirewall struct {
+	system.FirewallRenderer
+	applies   atomic.Int32
+	failFirst int32
+}
+
+func (c *countingFirewall) Apply(ctx context.Context, generation int, ruleset string) error {
+	n := c.applies.Add(1)
+	if n <= c.failFirst {
+		return errors.New("transient apply failure")
+	}
+	return c.FirewallRenderer.Apply(ctx, generation, ruleset)
+}
+
+type countingHostapd struct {
+	system.HostapdManager
+	assigns atomic.Int32
+}
+
+func (c *countingHostapd) AssignVLAN(ctx context.Context, pskID string, vid uint) error {
+	c.assigns.Add(1)
+	return c.HostapdManager.AssignVLAN(ctx, pskID, vid)
+}
+
+func bumpDesired(t *testing.T, db *gorm.DB) int {
+	t.Helper()
+	var gen int
+	err := database.Tx(context.Background(), db, func(_ context.Context, tx *gorm.DB) error {
+		var err error
+		gen, err = repository.BumpDesiredFirewallGeneration(tx)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("bump desired generation: %v", err)
+	}
+	return gen
+}
+
+func awaitInSync(t *testing.T, db *gorm.DB) models.FirewallState {
+	t.Helper()
+	deadline := time.Now().Add(testTimeout)
+	for {
+		state, err := repository.GetFirewallState(db)
+		if err != nil {
+			t.Fatalf("load firewall state: %v", err)
+		}
+		if state.InSync() {
+			return state
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reconciler did not converge: %+v", state)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestReconcilerConvergesOnKick(t *testing.T) {
+	db := newServiceDB(t)
+	seedTopology(t, db)
+	deps := newDeps(t, db)
+	rec := startReconciler(t, deps)
+
+	gen := bumpDesired(t, db)
+	rec.Kick()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	outcome := rec.AwaitApplied(ctx, gen)
+	if outcome.Status != service.SyncApplied {
+		t.Fatalf("outcome = %+v, want applied", outcome)
+	}
+
+	if _, err := repository.GetFirewallGeneration(db, gen); err != nil {
+		t.Errorf("generation %d was not recorded: %v", gen, err)
+	}
+	state := awaitInSync(t, db)
+	if state.AppliedGeneration != gen || state.LastAppliedAt == nil {
+		t.Errorf("state after convergence = %+v", state)
+	}
+}
+
+// TestFailedTransactionTouchesNoKernelState is the rollback-divergence guarantee: an intent
+// transaction that fails leaves the kernel — and the desired counter — exactly as they were.
+func TestFailedTransactionTouchesNoKernelState(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+
+	deps := newDeps(t, db)
+	fwSpy := &countingFirewall{FirewallRenderer: deps.Firewall}
+	apSpy := &countingHostapd{HostapdManager: deps.Hostapd}
+	deps.Firewall = fwSpy
+	deps.Hostapd = apSpy
+	svc := service.NewClassificationService(deps, startReconciler(t, deps))
+
+	// Exhaust the guest VLAN: a one-address pool whose only address is already leased.
+	guest := models.VLAN{
+		VID: models.VLANGuest, Name: "guest", DisplayName: "Guest",
+		SubnetCIDR: "10.0.20.0/24", GatewayIP: "10.0.20.1",
+		DHCPPoolStart: "10.0.20.100", DHCPPoolEnd: "10.0.20.100", IsDeployed: true,
+	}
+	if err := db.Create(&guest).Error; err != nil {
+		t.Fatalf("seed guest vlan: %v", err)
+	}
+	squatter := models.Device{
+		VLANID: models.VLANGuest, Classification: models.ClassGuest,
+		ClassifiedBy: models.ByUser, FirstSeen: time.Now().UTC(), IsActive: true,
+	}
+	if err := db.Create(&squatter).Error; err != nil {
+		t.Fatalf("seed squatter: %v", err)
+	}
+	lease := models.IPLease{
+		DeviceID: squatter.ID, MAC: "aabbccddeeff", IPAddress: "10.0.20.100",
+		VLANID: models.VLANGuest, IsCurrent: true, LeaseStart: time.Now().UTC(),
+	}
+	if err := db.Create(&lease).Error; err != nil {
+		t.Fatalf("seed lease: %v", err)
+	}
+
+	before, err := repository.GetFirewallState(db)
+	if err != nil {
+		t.Fatalf("state before: %v", err)
+	}
+
+	if _, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
+		DeviceID: device.ID, TargetVLANID: models.VLANGuest,
+		By: models.ByUser, Actor: testActor(),
+	}); !errors.Is(err, service.ErrNoAddressesFree) {
+		t.Fatalf("got %v, want ErrNoAddressesFree", err)
+	}
+
+	after, err := repository.GetFirewallState(db)
+	if err != nil {
+		t.Fatalf("state after: %v", err)
+	}
+	if after.DesiredGeneration != before.DesiredGeneration {
+		t.Errorf("desired generation moved %d -> %d across a failed transaction",
+			before.DesiredGeneration, after.DesiredGeneration)
+	}
+	if got := fwSpy.applies.Load(); got != 0 {
+		t.Errorf("Apply ran %d times for a failed transaction", got)
+	}
+	if got := apSpy.assigns.Load(); got != 0 {
+		t.Errorf("AssignVLAN ran %d times for a failed transaction", got)
+	}
+	var generations int64
+	db.Model(&models.FirewallGeneration{}).Count(&generations)
+	if generations != 0 {
+		t.Errorf("%d generations recorded for a failed transaction", generations)
+	}
+	assertNoAuditEntries(t, db)
+}
+
+func TestReconcilerRetriesTransientFailure(t *testing.T) {
+	db := newServiceDB(t)
+	seedTopology(t, db)
+
+	deps := newDeps(t, db)
+	fwSpy := &countingFirewall{FirewallRenderer: deps.Firewall, failFirst: 2}
+	deps.Firewall = fwSpy
+	rec := startReconciler(t, deps)
+
+	gen := bumpDesired(t, db)
+	rec.Kick()
+
+	state := awaitInSync(t, db)
+	if state.AppliedGeneration != gen {
+		t.Errorf("applied = %d, want %d", state.AppliedGeneration, gen)
+	}
+	if got := fwSpy.applies.Load(); got < 3 {
+		t.Errorf("Apply ran %d times, want the 2 failures plus at least 1 success", got)
+	}
+
+	// One failure entry for the target and one recovery marker — the retries in between must
+	// not appear in the chain.
+	entries := auditEntriesByAction(t, db, "firewall.apply_result")
+	var failures, successes int
+	for _, e := range entries {
+		switch e.Result {
+		case models.AuditFailure:
+			failures++
+		case models.AuditSuccess:
+			successes++
+		}
+	}
+	if failures != 1 || successes != 1 {
+		t.Errorf("apply_result entries: %d failures and %d successes, want exactly 1 of each", failures, successes)
+	}
+}
+
+func TestReconcilerCoalescesBursts(t *testing.T) {
+	db := newServiceDB(t)
+	seedTopology(t, db)
+	deps := newDeps(t, db)
+	fwSpy := &countingFirewall{FirewallRenderer: deps.Firewall}
+	deps.Firewall = fwSpy
+	rec := startReconciler(t, deps)
+
+	var last int
+	for range 3 {
+		last = bumpDesired(t, db)
+		rec.Kick()
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if outcome := rec.AwaitApplied(ctx, last); outcome.Status != service.SyncApplied {
+		t.Fatalf("outcome = %+v, want applied", outcome)
+	}
+	state := awaitInSync(t, db)
+	if state.AppliedGeneration != last {
+		t.Errorf("applied = %d, want the final desired %d", state.AppliedGeneration, last)
+	}
+	// Coalescing is permitted, duplicating is not: at most one pass per bump.
+	if got := fwSpy.applies.Load(); got < 1 || got > 3 {
+		t.Errorf("Apply ran %d times for 3 bumps, want 1..3", got)
+	}
+}
+
+// TestAwaitAppliedTimesOutGracefully pins the degraded mode: a reconciler that is not running
+// (or too slow) yields a pending outcome at the deadline — never a hang, never a panic.
+func TestAwaitAppliedTimesOutGracefully(t *testing.T) {
+	db := newServiceDB(t)
+	seedTopology(t, db)
+	rec := service.NewFirewallReconciler(newDeps(t, db), service.ReconcilerConfig{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	outcome := rec.AwaitApplied(ctx, 1)
+	if outcome.Status != service.SyncPending {
+		t.Fatalf("outcome = %+v, want pending", outcome)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("AwaitApplied took %s to give up on a 50ms deadline", elapsed)
+	}
+}
+
+func TestRollbackHoldSuspendsConvergence(t *testing.T) {
+	db := newServiceDB(t)
+	seedTopology(t, db)
+	deps := newDeps(t, db)
+	rec := startReconciler(t, deps)
+
+	first := bumpDesired(t, db)
+	rec.Kick()
+	second := bumpDesired(t, db)
+	rec.Kick()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if outcome := rec.AwaitApplied(ctx, second); outcome.Status != service.SyncApplied {
+		t.Fatalf("setup convergence failed: %+v", outcome)
+	}
+
+	if err := rec.Rollback(context.Background(), first); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+
+	// Several ticks pass (the test reconciler ticks every 50ms); the hold must keep the
+	// kernel pinned to the rolled-back generation.
+	time.Sleep(200 * time.Millisecond)
+	state, err := repository.GetFirewallState(db)
+	if err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	if state.AppliedGeneration != first || !state.RollbackHold {
+		t.Fatalf("hold did not stick: %+v", state)
+	}
+
+	// New intent clears the hold and convergence resumes.
+	third := bumpDesired(t, db)
+	rec.Kick()
+	if outcome := rec.AwaitApplied(ctx, third); outcome.Status != service.SyncApplied {
+		t.Fatalf("post-rollback convergence failed: %+v", outcome)
+	}
+	state, _ = repository.GetFirewallState(db)
+	if state.RollbackHold {
+		t.Error("new intent must clear the rollback hold")
+	}
+}
+
+func TestReconcilerStopsCleanly(t *testing.T) {
+	db := newServiceDB(t)
+	seedTopology(t, db)
+	rec := service.NewFirewallReconciler(newDeps(t, db), service.ReconcilerConfig{
+		Interval: 20 * time.Millisecond,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := rec.Start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	cancel()
+
+	stopCtx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	if err := rec.Stop(stopCtx); err != nil {
+		t.Fatalf("reconciler did not stop before the deadline: %v", err)
+	}
+}
