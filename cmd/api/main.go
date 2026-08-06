@@ -149,6 +149,8 @@ func run() error {
 		Paths:     cfg.System.Paths,
 		DBPath:    cfg.Database.Path,
 		Version:   version,
+
+		HostapdInterface: cfg.System.HostapdInterface,
 	})
 	if err != nil {
 		return err

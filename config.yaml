@@ -40,6 +40,10 @@ audit:
 
 system:
   backend: mock
+  # The BSS carrying the per-device-PSK SSID. The appliance also runs a guest SSID on a second
+  # radio, so hostapd offers two control sockets; without this, hostapd_cli would query
+  # whichever it found first and could report guest associations as identified devices.
+  hostapd_interface: wlan1
   # Filesystem locations the linux backend reads. A wrong path is reported by name in the
   # preflight block of GET /system/status, never silently ignored.
   paths:

@@ -21,10 +21,11 @@ type Hostapd struct {
 
 	run        runner.Runner
 	controlDir string // hostapd control socket directory, system.paths.hostapd_control
+	iface      string // BSS to query, system.hostapd_interface
 }
 
-func NewHostapd(fallback system.HostapdManager, run runner.Runner, controlDir string) *Hostapd {
-	return &Hostapd{HostapdManager: fallback, run: run, controlDir: controlDir}
+func NewHostapd(fallback system.HostapdManager, run runner.Runner, controlDir, iface string) *Hostapd {
+	return &Hostapd{HostapdManager: fallback, run: run, controlDir: controlDir, iface: iface}
 }
 
 var _ system.HostapdManager = (*Hostapd)(nil)
@@ -33,11 +34,21 @@ var _ system.HostapdManager = (*Hostapd)(nil)
 // returned, never papered over with the mock's synthetic station: the preflight already names
 // the missing control socket directory, and a fake association on a security dashboard is
 // worse than an error.
+//
+// The BSS is named explicitly whenever iface is configured. hostapd puts one socket per
+// interface in the control directory, so an appliance running a second radio — the approved
+// guest SSID — offers hostapd_cli two of them, and without -i it queries whichever it happens
+// to find first. Reporting guest associations as the PSK-anchored device table would be wrong
+// in the direction that matters: it attributes an anonymous visitor's session to an identified
+// device.
 func (h *Hostapd) ConnectedStations(ctx context.Context) ([]system.Station, error) {
-	res, err := h.run.Run(ctx, runner.Command{
-		Path: hostapdCliPath,
-		Args: []string{"-p", h.controlDir, "all_sta"},
-	})
+	args := []string{"-p", h.controlDir}
+	if h.iface != "" {
+		args = append(args, "-i", h.iface)
+	}
+	args = append(args, "all_sta")
+
+	res, err := h.run.Run(ctx, runner.Command{Path: hostapdCliPath, Args: args})
 	if err != nil {
 		return nil, fmt.Errorf("hostapd_cli all_sta: %w", err)
 	}

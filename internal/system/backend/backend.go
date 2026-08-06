@@ -18,6 +18,10 @@ type Options struct {
 	Paths     config.SystemPathsConfig
 	DBPath    string // database file location, for statfs and factory reset
 	Version   string // reported by SystemController.Info
+
+	// HostapdInterface names the BSS carrying the per-device-PSK SSID; empty lets hostapd_cli
+	// pick, which is only unambiguous on a single-BSS appliance.
+	HostapdInterface string
 }
 
 func New(name string, opts Options) (system.Set, error) {

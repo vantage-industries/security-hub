@@ -39,6 +39,12 @@ type SystemConfig struct {
 	Backend string            `mapstructure:"backend"`
 	Paths   SystemPathsConfig `mapstructure:"paths"`
 
+	// HostapdInterface names the BSS carrying the per-device-PSK SSID. An appliance running a
+	// second radio for the guest SSID exposes two control sockets, and hostapd_cli without -i
+	// queries whichever it finds first. Empty means "let hostapd_cli choose", which is only
+	// safe on a single-BSS appliance.
+	HostapdInterface string `mapstructure:"hostapd_interface"`
+
 	// ReconcileWaitMS is how long a state-changing handler waits for the reconciler to
 	// converge before answering with a pending sync status. ReconcileIntervalSeconds is the
 	// periodic resync tick — the crash-recovery safety net behind the kick channel.
@@ -210,6 +216,7 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("audit.retention_days", 365)
 	v.SetDefault("system.backend", BackendMock)
+	v.SetDefault("system.hostapd_interface", "wlan1")
 	v.SetDefault("system.reconcile_wait_ms", 2000)
 	v.SetDefault("system.reconcile_interval_seconds", 30)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
@@ -285,6 +292,12 @@ func (c *Config) Validate() error {
 	}
 	if c.System.ReconcileIntervalSeconds < 1 {
 		errs = append(errs, errors.New("system.reconcile_interval_seconds must be at least 1"))
+	}
+
+	if c.System.HostapdInterface != "" && !ifaceName.MatchString(c.System.HostapdInterface) {
+		errs = append(errs, fmt.Errorf(
+			"system.hostapd_interface %q is not a valid interface name (1-15 chars, [A-Za-z0-9._-])",
+			c.System.HostapdInterface))
 	}
 
 	if c.Network.WANInterface != "" && !ifaceName.MatchString(c.Network.WANInterface) {
