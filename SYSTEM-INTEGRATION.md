@@ -1,0 +1,327 @@
+# SYSTEM-INTEGRATION.md — bringing `internal/system` to real VantageOS
+
+> Companion to CLAUDE.md. CLAUDE.md describes the mockup phase (done). This describes the
+> next phase: replacing `internal/system/mock` with real implementations on the Raspberry Pi.
+>
+> **Working agreement:** the agent has no access to the hub and must never acquire any. Every
+> step below is written as *agent writes code here* → *you run one named command on the hub* →
+> *you paste the output back*. No step assumes the agent can see the device.
+
+---
+
+## 0. What is already correct
+
+The seam is in the right place and does not need redesigning:
+
+- Seven interfaces in [system.go](internal/system/system.go), consumed only through
+  `service.Deps` ([classification.go:29](internal/service/classification.go:29)).
+- One wiring point: [main.go:131-142](cmd/api/main.go:131). Swapping an implementation is a
+  one-line change; handlers, services, DTOs and the OpenAPI contract are untouched.
+- `FirewallRenderer.Render` already emits real, syntactically valid nftables from the database
+  ([firewall.go](internal/system/mock/firewall.go)). **This is the single biggest head start** —
+  the hard part of the firewall work (materialisation) is done and only `Apply` is fake.
+- `HostapdManager.GeneratePSK` already produces real 256-bit entropy; only the `wpa_psk_file`
+  write is missing.
+- `database.FromContext` lets a system call join the caller's transaction — which is also the
+  source of problem §1 below.
+
+So this phase is *additive*. Nothing above `internal/system/` should change, with one exception:
+§1.
+
+---
+
+## 1. Blocking design decision: side effects inside the DB transaction
+
+`Classify` calls `Hostapd.AssignVLAN` and `Firewall.Apply` **inside** `database.Tx`
+([classification.go:133-144](internal/service/classification.go:133)). Against mocks this is
+harmless. Against real hardware it breaks in three ways:
+
+1. **Rollback divergence.** `Apply` mutates the kernel ruleset. If any later step in the
+   transaction fails, the database rolls back but the kernel keeps the new ruleset. That
+   directly violates the locked decision *"the database is the source of truth; nftables is a
+   rendered artifact"* — after a rollback the artifact is ahead of the truth.
+2. **Connection starvation.** `SetMaxOpenConns(1)`. A real `nft -f` or `hostapd_cli` exec holds
+   the *only* database connection for its entire duration. Every other write in the API stalls
+   behind it, and one hung subprocess wedges the whole appliance with no error and no timeout.
+3. **No retry path.** A transient exec failure aborts an otherwise valid device move.
+
+### Recommended fix — desired-state reconciliation
+
+The transaction writes **intent only** (device row, lease, firewall rules, audit entry, plus a
+bumped `desired_generation`) and commits. A single-threaded reconciler then notices
+`desired != applied`, renders, applies, and records `applied_generation` plus the result.
+
+This is not a workaround; it is the literal statement of the locked invariant. The database
+holds truth, the kernel converges toward it, and divergence becomes an *observable* state
+(`GET /firewall/status` reports drift) instead of a silent rollback. Retry comes free.
+
+Cost: `POST /devices/:id/classify` becomes eventually consistent. Mitigate by having the
+handler wait up to ~2s on the reconcile result, so the common case still returns final state
+synchronously and only a slow apply degrades to a pollable `generation`.
+
+### Alternative — post-commit synchronous apply
+
+Keep the call synchronous, but move it *after* commit and mark drift if it fails. Much smaller
+change, keeps current API semantics, but gives up retry and leaves a failure window where the
+database is ahead of the kernel.
+
+**Recommendation: reconciliation.** It is more work now and the right shape for a security
+appliance that must self-heal after a crash or power cut. Decide before Step 5 — everything up
+to Step 4 is unaffected either way.
+
+---
+
+## 2. The target image, as probed 2026-08-05
+
+| Fact | Value | Consequence |
+|---|---|---|
+| Kernel / arch | 6.12.58-v8-16k, aarch64, Pi 5 | Modern; nf_tables available in-kernel. |
+| init | **systemd** (`/sbin/init → lib/systemd/systemd`) | Ambient capabilities usable; `ServiceStatus` via D-Bus or `systemctl show`. Step 9 ships a unit file. |
+| Packet filter | **iptables only — `nft` binary absent**; nftables "eventually" | See §3. Blocks Step 8, nothing else. |
+| ipset | present, `/usr/sbin/ipset` | See §3 — ipset *is* needed for now. |
+| hostapd | v2.11, `/usr/sbin/hostapd` | Recent enough for everything we need. Build flags still unconfirmed — §2.1. |
+| DHCP | **dnsmasq**, `/usr/bin/dnsmasq` | Reservations via `dhcp-hostsfile` + SIGHUP — §2.2. |
+| Suricata | present, `/usr/bin/suricata` | Version/mode/`eve.json` path still unconfirmed. |
+| rootfs | `/dev/mmcblk0p2` ext4 **rw**, no separate `/var` | Writable; DB placement unconstrained. SD-card wear is the only concern. |
+
+### 2.1 hostapd build flags — **CONFIRMED GOOD**
+
+`strings /usr/sbin/hostapd` reports `wpa_psk_file`, `dynamic_vlan`, `vlan_tagged_interface`,
+`full_dynamic_vlan_init` and the runtime message `Assigned VLAN ID %d from wpa_psk_file to ...`.
+The binary is built with dynamic VLAN support, so the per-device-PSK identity anchor works on this
+image. **Step 7 is unblocked.**
+
+### 2.1a Preflight, as reported by the appliance
+
+Running `SECURITYHUB_SYSTEM_BACKEND=linux` on the hub gave `binaries_available=6`,
+`missing=[/usr/sbin/nft]` — every other allow-listed path is correct as written.
+
+### 2.2 dnsmasq reservations — SIGHUP, not restart
+
+dnsmasq re-reads `dhcp-hostsfile`, `addn-hosts` and `/etc/ethers` on **SIGHUP**, but *not* its
+main config file. So reservations must live in a dedicated `dhcp-hostsfile` directory the API
+owns exclusively — then adding one is a file write plus a signal, with no daemon restart and no
+disruption to existing leases. If reservations went into the main config, every change would
+require a restart and drop every lease on the appliance. This shapes Step 7.
+
+### 2.3 Still needed — Suricata and the filter backend
+
+```bash
+suricata --build-info | grep -iE '^Version|NFQ|AF_PACKET'; ls -l /var/log/suricata/ 2>/dev/null; iptables --version; cat /etc/dnsmasq.conf 2>/dev/null | grep -vE '^\s*(#|$)'
+```
+
+`iptables --version` is the important one — see §3.
+
+---
+
+## 3. Revised finding: iptables now, nftables later
+
+My earlier suggestion (drop ipset, use native nft set timeouts) is **wrong for this image** and
+is withdrawn. There is no `nft` binary, so:
+
+- **`IpsetManager` keeps ipset.** `/usr/sbin/ipset` is present and gives exactly the native
+  timeout semantics the design wants. Step 6 targets it directly. If nftables lands later, the
+  interface is unchanged and only the implementation swaps — which is the whole point of the seam.
+- **Step 8 is gated on `nft` arriving.** `FirewallRenderer.Render` emits nftables syntax, and
+  rewriting it as an iptables generator would be throwaway work against a subsystem you are
+  already planning to replace.
+
+**Resolved: nftables is available; only the userspace binary is missing.**
+
+Probed `iptables v1.8.11 (legacy)`, but `(legacy)` describes the *userspace binary variant*, not
+the kernel. The kernel is fine:
+
+- `nf_tables.ko.xz` present, and `nf_tables` is **already loaded** (refcount 0 — loaded, unused).
+- `x_tables` loaded with 9 dependents, including `iptable_nat` and `xt_MASQUERADE` — i.e. the
+  placeholder config is actively masquerading today. Confirmed as throwaway.
+
+So `nft` is a **package addition** (`nftables`), not a kernel rebuild, and Step 8 is **no longer
+gated on anything external**. It stays last in the ordering purely for blast radius. The
+`iptables-restore` fallback is withdrawn — unnecessary.
+
+**The hub commits to nftables exclusively.** x_tables and nf_tables register independently at the
+same netfilter hooks, so rules from both are evaluated with no single ordering a person can
+reason about. On the one box that *is* the firewall, that is not a state to debug in. Step 8
+therefore also owns tearing down the placeholder: flush the legacy ruleset and disable whatever
+unit installs it, in the same change that starts applying the rendered one.
+
+### Consequence: the renderer has no NAT chain
+
+`Render` emits `input`, `forward` and `output` filter chains and nothing else
+([firewall.go:105-139](internal/system/mock/firewall.go:105)). That was correct for the mockup —
+CLAUDE.md only ever specified filter semantics — but the hub is the router, and `xt_MASQUERADE`
+above is what currently gives every VLAN its internet. **Cut over to a rendered nft ruleset as it
+stands and every segment loses internet the moment the placeholder is flushed**, with the filter
+chains looking entirely correct while it happens.
+
+This needs a new Step 7b. It is pure text generation from database state, testable off the
+appliance, so it carries no device risk and can be done at any time.
+
+Design: masquerade is *mechanism*, not policy. The `forward` chain already encodes who is allowed
+to reach the internet, so the NAT chain does not need to re-express it — it masquerades everything
+leaving the WAN interface and lets the filter chain decide who gets that far:
+
+```
+chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    oifname "<wan>" masquerade
+}
+```
+
+Both answered and implemented in Step 7b: the uplink is **eth0**, and **DNS interception is
+wanted** — it forces `DNSDomain` observation rather than trusting a device to use our resolver.
+
+### 2.4 Remaining open questions
+
+| # | Question | Needed by |
+|---|---|---|
+| 1 | Management access path — SSH over which VLAN/interface? | Step 8 (this is what a bad ruleset locks you out of) |
+| 2 | Who owns the VLAN interfaces today — `systemd-networkd`, `ifupdown`, custom script? | Step 7 (the API must not fight another config owner) |
+
+---
+
+## 4. Ground rules for every step
+
+- Real implementations go in **`internal/system/linux/`**, one file per interface, each
+  `//go:build linux`. macOS development keeps compiling; `make arm` keeps proving no CGO.
+- Selection via config: `system.backend: mock | linux`, resolved by a factory in
+  `cmd/api/main.go`. On non-Linux the factory always returns mock, regardless of config.
+- **`TODO(system)` stays confined to `internal/system/`** — acceptance criterion 13 still holds.
+- The API runs **non-root**: `CAP_NET_ADMIN` (+`CAP_NET_RAW` if needed), granted by the unit
+  file or `setcap`. Not root, not sudo, ever.
+- No `sh -c`. Commands are exec'd with an argv slice, an absolute binary path from an
+  allow-list, and a context timeout.
+- Every step ships with a **verification command you run on the hub** and a **one-line
+  revert** (flip `system.backend` back to `mock`, restart).
+
+---
+
+## 5. The plan
+
+Ordered by dependency first, then blast radius. Everything that only **reads** from the hub is
+implemented and proven before anything **writes** to it.
+
+### Step 1 — exec runner + backend selection — **DONE**
+- [runner.go](internal/system/runner/runner.go) — allow-listed absolute paths, argv only (no
+  shell, ever), per-command timeout, bounded output capture, process-group kill, structured
+  logging. Secrets travel via `Stdin`, never argv, because `/proc/<pid>/cmdline` is
+  world-readable.
+- [scripted.go](internal/system/runner/scripted.go) — fake runner so Steps 3+ are testable off
+  the appliance.
+- [set.go](internal/system/set.go) + [backend/](internal/system/backend/backend.go) — one
+  `system.Set`, one factory, `system.backend: mock|linux` in config. Real code is
+  `//go:build linux`; macOS falls back to mock with a loud warning.
+- `backend/linux.go` returns the mock set today. Selecting `linux` is therefore a **no-op
+  behaviour-wise** — deliberately, so the switch is proven on the hub before it changes
+  anything on it.
+
+*Verified locally:* `go test ./...` green; `GOOS=linux GOARCH=arm64 CGO_ENABLED=0` builds and
+vets (the `linux` files are invisible to a macOS-only build, so this is the only real check);
+acceptance criterion 13 still returns nothing.
+
+*To verify on the hub* — deploy the ARM binary, then:
+
+```bash
+SECURITYHUB_SYSTEM_BACKEND=linux ./securityhub-api 2>&1 | head -20
+```
+
+Expected: a `linux backend selected` line, and a warning naming `/usr/sbin/nft` as absent
+(correct — §3) alongside any other missing path. Everything else behaves exactly as today.
+*Revert:* drop the env var, or `system.backend: mock`.
+
+### Step 2 — preflight / capability probe *(read-only)*
+At startup, probe for required binaries, kernel modules, socket paths and capabilities; surface
+the result through `GET /system/status`. Turns "why did nothing happen" into a precise error,
+and answers most of §2 automatically from then on.
+*Verify:* `curl /api/v1/system/status` on the hub, paste the JSON back.
+
+### Step 3 — `SystemController.Info` *(read-only)*
+Pure `/proc` and `/sys` reads — uptime, loadavg, meminfo, statfs. The smallest possible real
+implementation, so its job is to prove the Step 1 machinery end to end on real hardware.
+
+### Step 4 — the remaining read-only implementations
+In one batch, since they share the runner and none can damage anything:
+- `HostapdManager.ConnectedStations` — control socket / `hostapd_cli all_sta`.
+- `DHCPManager.ActiveLeases` — lease file parse (format per §2.2).
+- `SuricataReader.Status` + `RecentEvents` — service status + `eve.json` tail.
+- `IpsetManager.ActiveWindows` — `nft list set` (per §3).
+- `OUIResolver` — real IEEE file ingest into `oui_vendors`, replacing seed data.
+
+At the end of this step every dashboard number in the PWA is real, and nothing on the hub has
+been written to yet.
+
+### Step 5 — apply-model refactor *(local, zero device risk)*
+Implement the §1 decision: generation tracking, reconciler, drift reporting, handler wait.
+Still running against mocks, fully covered by the existing test suite. This is the last step
+before the API is allowed to mutate the hub.
+
+### Step 6 — `IpsetManager` writes *(smallest blast radius)*
+Grant/revoke the timed internet window. Additive, self-expiring, and a bug costs one device
+its internet for at most one TTL. Correct first writer.
+
+### Step 7 — `DHCPManager` reservations, then `HostapdManager` writes
+Reservations first (a bad write costs one device its address). Then `wpa_psk_file` write,
+revoke, `AssignVLAN` and reload — **high blast radius: a bad write can lock every device off
+the WiFi.** Do this on a lab SSID with a wired management path available, never remotely.
+Requires §2.3 confirmed first.
+
+### Step 7b — NAT in the renderer — **DONE**
+`Render` now emits both nat chains, driven by a new `network` config section
+(`wan_interface: eth0`, `dns_interception: true`):
+
+```
+chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+    ip saddr @lan_subnets udp dport 53 redirect to :53 comment "dns interception"
+    ip saddr @lan_subnets tcp dport 53 redirect to :53 comment "dns interception"
+}
+
+chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip saddr @lan_subnets oifname "eth0" masquerade comment "wan egress"
+}
+```
+
+- Masquerade is **mechanism, not policy** — the forward chain already decides who may reach the
+  internet, so the nat chain does not restate it. A test asserts the postrouting chain never
+  filters, because two places expressing the same policy is how they drift.
+- An unset `wan_interface` renders **no** masquerade and logs a warning, rather than guessing an
+  interface. A guess would produce a ruleset that looks complete and blackholes every segment.
+- Interface names are validated (`[A-Za-z0-9._-]{1,15}`, IFNAMSIZ) before being interpolated into
+  the ruleset, so a config value cannot terminate the nft string it sits in.
+- The `input` chain already accepts `@lan_subnets` port 53, so redirected queries land correctly.
+
+**Two honest limits of DNS interception**, neither introduced here:
+1. It catches **plain DNS only**. DoH (443) and DoT (853) never touch port 53. Denying them is a
+   forward-chain policy question — blocking 853 and known DoH endpoints — not something NAT can do.
+2. `ip saddr` matches **IPv4 only** in the inet family, consistent with `lan_subnets` and the rest
+   of the table. The whole ruleset is v4-only today; on a v6-enabled uplink that is a bypass of
+   every chain, not just NAT. Worth its own step before production.
+
+### Step 8 — `FirewallRenderer.Apply` / `Rollback` *(highest blast radius, deliberately last)*
+`Render` already works, so this is purely atomic application:
+- `nft -f` a fully generated ruleset (atomic by construction), never incremental edits.
+- **Dead-man switch:** apply, then require an explicit confirm within N seconds; absent
+  confirmation, automatically restore the previous generation. On a box that is router, AP and
+  IDS in one, a bad ruleset locks you out of the hub itself — including SSH and the API that
+  would fix it. This watchdog is not optional.
+- Keep every generation on disk so `Rollback(generation)` is a file replay.
+- **Retire the placeholder in the same change** — flush the legacy x_tables ruleset and disable
+  the unit that installs it, per §3. Leaving both backends live is the one outcome to avoid.
+
+### Step 9 — packaging and hardening
+Unit file with `AmbientCapabilities`, `NoNewPrivileges`, `ProtectSystem`, restart policy;
+journald logging; database on the writable partition; the Yocto recipe (`go.bb` with vendored
+modules, `CGO_ENABLED=0`); read-only-rootfs handling; audit-log retention job.
+
+---
+
+## 6. Suggested order of work
+
+Steps 1–3 need none of the §2 answers — we can start now, and Step 2 will answer most of them
+for us. The §1 decision is only needed by Step 5.
+
+§1 is settled: **reconciliation**, implemented at Step 5. Step 1 is done. Steps 2–4 need none of
+the outstanding answers, and Step 2's preflight will report most of §2.1/§2.3 automatically.
+
+**Next action:** Step 2 — the preflight probe, surfaced through `GET /system/status`.
