@@ -39,8 +39,14 @@ func newLinux(opts Options) (system.Set, error) {
 		HostapdControl: opts.Paths.HostapdControl,
 	})
 	set.Control = linux.NewController(run, opts.Hostname, opts.DBPath, opts.Version)
-	// TODO(system): Step 4 — Hostapd.ConnectedStations, DHCP.ActiveLeases, Suricata.Status and
-	//               RecentEvents, Ipset.ActiveWindows, OUI ingest. All read-only.
+
+	// The Step 4 read path. Each wraps the mock as fallback for its still-mocked write
+	// methods, so the seam swaps one method at a time as later steps land the writers.
+	set.Hostapd = linux.NewHostapd(set.Hostapd, run, opts.Paths.HostapdControl)
+	set.DHCP = linux.NewDHCP(set.DHCP, opts.DB, opts.Paths.DnsmasqLeases)
+	set.Suricata = linux.NewSuricata(run, opts.Paths.SuricataEve)
+	set.Ipset = linux.NewIpset(set.Ipset, run)
+
 	// TODO(system): Step 6 — Ipset writes. Step 7 — DHCP reservations, then hostapd PSK writes.
 	// TODO(system): Step 8 — FirewallRenderer.Apply/Rollback, gated on nft reaching the image.
 	return set, nil

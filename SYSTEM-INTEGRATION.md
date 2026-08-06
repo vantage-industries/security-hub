@@ -277,17 +277,36 @@ load, memory and disk should match `uptime` / `free -b` / `df`. Then, with a ses
 factory reset the same way (confirm `factory-reset`) boots it back into `503 setup_required`
 with a fresh setup token on the console.
 
-### Step 4 — the remaining read-only implementations
-In one batch, since they share the runner and none can damage anything:
-- `HostapdManager.ConnectedStations` — control socket / `hostapd_cli all_sta`.
-- `DHCPManager.ActiveLeases` — lease file parse (format per §2.2).
-- `SuricataReader.Status` + `RecentEvents` — service status + `eve.json` tail.
-- `IpsetManager.ActiveWindows` — `ipset list` (per §3: ipset stays; there is no `nft` binary
-  on the image yet).
-- `OUIResolver` — real IEEE file ingest into `oui_vendors`, replacing seed data.
+### Step 4 — the remaining read-only implementations — **DONE**
+One batch, sharing the runner; nothing writes to the hub. Each linux type wraps the mock as
+fallback for its still-mocked write methods, so later steps swap one method at a time:
+- `HostapdManager.ConnectedStations` — `hostapd_cli -p <control_dir> all_sta`, parsed by
+  [hostapd_parse.go](internal/system/linux/hostapd_parse.go) (keyid → PSKID, vlan_id, flags,
+  AKM suite → wpa2-psk/wpa3-sae).
+- `DHCPManager.ActiveLeases` — dnsmasq lease-file parse
+  ([dhcp_parse.go](internal/system/linux/dhcp_parse.go)); VLAN resolved from the lease IP
+  against the deployed VLANs' subnets; a missing lease file is an empty result, not an error.
+- `SuricataReader.Status` + `RecentEvents` — `systemctl show` + `suricata --build-info`;
+  bounded 512 KiB tail of `eve.json` with a shallow two-field header decode (timestamp,
+  event_type) — the full raw line stays in `Payload`, deep EVE parsing remains out of scope.
+- `IpsetManager.ActiveWindows` — `ipset save sh_inet_win` parse; "does not exist" is an empty
+  result (Step 6's first grant creates the set; both sides share the
+  `linux.InternetWindowSet` constant).
+- OUI ingest — `cmd/ouiimport`, a local-file IEEE CSV importer (MA-L/MA-M/MA-S with length
+  validation, batched upserts). It never fetches; the operator downloads the CSVs. The
+  DB-backed resolver in [mock/oui.go](internal/system/mock/oui.go) was already real and stays
+  the shared implementation.
 
-At the end of this step every dashboard number in the PWA is real, and nothing on the hub has
+Every dashboard number in the PWA is now real on the linux backend, and nothing on the hub has
 been written to yet.
+
+*Verified locally:* fixture tests for every parser; `make arm` + `GOOS=linux go vet` compile
+the tagged files.
+*To verify on the hub:* `curl -s localhost:8080/api/v1/system/status | jq .services` —
+`connected_stations` and `active_leases` should match `hostapd_cli all_sta` and the lease
+file; suricata block should show the real version. Then
+`go run ./cmd/ouiimport -db securityhub.db oui.csv` with a downloaded registry file and spot-check
+`GET /oui/lookup?mac=`.
 
 ### Step 5 — apply-model refactor *(local, zero device risk)*
 Implement the §1 decision: generation tracking, reconciler, drift reporting, handler wait.
