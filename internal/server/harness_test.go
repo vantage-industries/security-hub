@@ -117,8 +117,9 @@ func newAppliance(t *testing.T) *appliance {
 		DHCP:     mock.NewDHCPManager(),
 		Ipset:    mock.NewIpsetManager(),
 		OUI:      mock.NewOUIResolver(db),
-		Suricata: mock.NewSuricataReader(),
-		Control:  mock.NewSystemController("acceptance"),
+		Suricata:  mock.NewSuricataReader(),
+		Control:   mock.NewSystemController("acceptance"),
+		Preflight: mock.NewPreflightReporter(),
 	}
 
 	sessions := auth.NewSessionManager(secrets,

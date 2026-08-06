@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"security-hub/internal/system"
+	"security-hub/internal/system/linux"
 	"security-hub/internal/system/runner"
 )
 
@@ -32,6 +33,11 @@ func newLinux(opts Options) (system.Set, error) {
 	slog.Info("linux backend selected", "binaries_available", len(run.Allowed())-len(run.Missing()))
 
 	set := MockSet(opts)
+	set.Preflight = linux.NewPreflightReporter(run, linux.Paths{
+		DnsmasqLeases:  opts.Paths.DnsmasqLeases,
+		SuricataEve:    opts.Paths.SuricataEve,
+		HostapdControl: opts.Paths.HostapdControl,
+	})
 	// TODO(system): Step 3 — Control: /proc-backed SystemController.Info.
 	// TODO(system): Step 4 — Hostapd.ConnectedStations, DHCP.ActiveLeases, Suricata.Status and
 	//               RecentEvents, Ipset.ActiveWindows, OUI ingest. All read-only.

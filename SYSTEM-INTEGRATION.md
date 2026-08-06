@@ -233,11 +233,29 @@ Expected: a `linux backend selected` line, and a warning naming `/usr/sbin/nft` 
 (correct — §3) alongside any other missing path. Everything else behaves exactly as today.
 *Revert:* drop the env var, or `system.backend: mock`.
 
-### Step 2 — preflight / capability probe *(read-only)*
-At startup, probe for required binaries, kernel modules, socket paths and capabilities; surface
-the result through `GET /system/status`. Turns "why did nothing happen" into a precise error,
-and answers most of §2 automatically from then on.
-*Verify:* `curl /api/v1/system/status` on the hub, paste the JSON back.
+### Step 2 — preflight / capability probe *(read-only)* — **DONE**
+Probes binaries (runner allow-list), kernel modules (`/proc/modules`), the configured
+integration paths (`system.paths` in config: dnsmasq leases, suricata eve.json, hostapd control
+directory) and effective capabilities (`CapEff` from `/proc/self/status`: net_admin, net_raw,
+sys_boot), surfaced as the `preflight` block of `GET /system/status`. Turns "why did nothing
+happen" into a precise, named answer.
+
+- New `system.PreflightReporter` interface; mock reports a single honest "nothing was probed"
+  check; the real reporter lives in [internal/system/linux/](internal/system/linux/preflight.go).
+- `nft` and `iptables` are *optional* checks (they gate Step 8 only), as are the capability
+  checks; a missing integration path is *required* and clears `ready` — that is the exact
+  misconfiguration the probe exists to name.
+- Pure parsing and check assembly are untagged and fixture-tested on the dev host
+  ([parse.go](internal/system/linux/parse.go),
+  [preflight_checks.go](internal/system/linux/preflight_checks.go)); only the `/proc` and
+  `stat` access is `//go:build linux`.
+
+*Verified locally:* `go test ./...` green incl. the new parser fixtures; `make arm` +
+`GOOS=linux go vet` compile the tagged files; smoke test asserts the mock block.
+*To verify on the hub:* deploy the arm64 binary, `SECURITYHUB_SYSTEM_BACKEND=linux`, then
+`curl -s localhost:8080/api/v1/system/status | jq .preflight` (after bootstrap/login) and paste
+the JSON back. Expected: `ready: true` with `/usr/sbin/nft` failing as optional; any failing
+`path:` check means `system.paths` needs the image's real location.
 
 ### Step 3 — `SystemController.Info` *(read-only)*
 Pure `/proc` and `/sys` reads — uptime, loadavg, meminfo, statfs. The smallest possible real
@@ -313,6 +331,38 @@ chain postrouting {
 - Keep every generation on disk so `Rollback(generation)` is a file replay.
 - **Retire the placeholder in the same change** — flush the legacy x_tables ruleset and disable
   the unit that installs it, per §3. Leaving both backends live is the one outcome to avoid.
+
+#### Alternative considered: `github.com/google/nftables` instead of `nft -f`
+
+Raised 2026-08-06, not yet decided. The library talks netlink directly (`NFNETLINK`), pure Go,
+no CGO — doesn't violate the §3/CLAUDE.md constraint. Its appeal: Apply would no longer need the
+`nft` userspace package on the image at all, which removes the one binary §2.1a's preflight
+still reports missing (`missing=[/usr/sbin/nft]`).
+
+Staying with generated text + `nft -f` for now, for reasons specific to this design, not a
+rejection of netlink libraries in general:
+
+1. `GET /firewall/preview` returns the rendered ruleset as text — a real, already-shipped API
+   contract. `Render` produces that text today for free. `google/nftables` builds netlink
+   expression trees (`expr.Cmp`, `expr.Payload`, raw byte offsets); there is no built-in path
+   back from that to readable nft syntax, so the library would mean maintaining two
+   representations of the same ruleset instead of one.
+2. `Rollback(generation)` is designed as a file replay — "keep every generation on disk"
+   ([Step 8](#step-8--firewallrendererapply--rollback-highest-blast-radius-deliberately-last)
+   above). That falls out of text files for free; the library would need its own
+   generation-state serialisation.
+3. `nft -c -f` gives dry-run validation of a full ruleset before it is applied. No equivalent
+   exists in the library.
+4. `nft` is also the tool a human uses over SSH during the dead-man-switch recovery window
+   (§8) to hand-fix a bad ruleset. One code path producing the ruleset both the API and a
+   manually-recovering admin use is safer than two.
+5. Feature parity is unverified: `Render` already emits named sets (`@lan_subnets`), NAT
+   chains and comments (Step 7b). Whether `google/nftables` covers all of that as cleanly as
+   nft syntax does is unconfirmed, and it is the less battle-tested path for a
+   single-point-of-failure firewall.
+
+Revisit if `nft` turns out to be unavailable as a package on the production Yocto image, or if
+preview/rollback ever stop needing raw text.
 
 ### Step 9 — packaging and hardening
 Unit file with `AmbientCapabilities`, `NoNewPrivileges`, `ProtectSystem`, restart policy;

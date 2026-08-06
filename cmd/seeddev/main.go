@@ -96,8 +96,9 @@ func run() error {
 		DHCP:     mock.NewDHCPManager(),
 		Ipset:    mock.NewIpsetManager(),
 		OUI:      mock.NewOUIResolver(db),
-		Suricata: mock.NewSuricataReader(),
-		Control:  mock.NewSystemController("seeddev"),
+		Suricata:  mock.NewSuricataReader(),
+		Control:   mock.NewSystemController("seeddev"),
+		Preflight: mock.NewPreflightReporter(),
 	}, cfg.Auth)
 
 	ctx := context.Background()

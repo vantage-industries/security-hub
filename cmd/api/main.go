@@ -144,6 +144,7 @@ func run() error {
 		DeviceKey: cfg.Secrets.DeviceKey,
 		Hostname:  hostname(),
 		Network:   cfg.Network,
+		Paths:     cfg.System.Paths,
 	})
 	if err != nil {
 		return err
@@ -162,8 +163,9 @@ func run() error {
 		DHCP:     sys.DHCP,
 		Ipset:    sys.Ipset,
 		OUI:      sys.OUI,
-		Suricata: sys.Suricata,
-		Control:  sys.Control,
+		Suricata:  sys.Suricata,
+		Control:   sys.Control,
+		Preflight: sys.Preflight,
 	}
 
 	sessions := auth.NewSessionManager(sys.Secrets,

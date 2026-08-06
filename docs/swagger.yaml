@@ -774,6 +774,34 @@ definitions:
       protocol:
         type: string
     type: object
+  Preflight:
+    properties:
+      backend:
+        type: string
+      checks:
+        items:
+          $ref: '#/definitions/PreflightCheck'
+        type: array
+      probed_at:
+        description: RFC3339 UTC
+        type: string
+      ready:
+        type: boolean
+    type: object
+  PreflightCheck:
+    properties:
+      detail:
+        type: string
+      kind:
+        description: binary|module|path|capability|backend
+        type: string
+      name:
+        type: string
+      ok:
+        type: boolean
+      optional:
+        type: boolean
+    type: object
   ReauthRequest:
     properties:
       confirm:
@@ -954,6 +982,8 @@ definitions:
         $ref: '#/definitions/DatabaseStatus'
       firewall:
         $ref: '#/definitions/FirewallStatus'
+      preflight:
+        $ref: '#/definitions/Preflight'
       services:
         $ref: '#/definitions/ServicesStatus'
       uptime_seconds:

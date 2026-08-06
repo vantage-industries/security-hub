@@ -483,6 +483,12 @@ func TestWiFiAndSystemEndpoints(t *testing.T) {
 		if res.num(t, "counts.devices") == 0 {
 			t.Error("status reports no devices")
 		}
+		if got := res.str(t, "preflight.backend"); got != "mock" {
+			t.Errorf("preflight.backend = %q, want mock", got)
+		}
+		if !res.boolAt(t, "preflight.ready") {
+			t.Error("the mock backend must always report the preflight as ready")
+		}
 	})
 
 	t.Run("healthz reveals nothing", func(t *testing.T) {

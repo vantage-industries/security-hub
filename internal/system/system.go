@@ -119,6 +119,44 @@ type SystemController interface {
 	Info(ctx context.Context) (HostInfo, error)
 }
 
+// PreflightCheck is one probed fact about the host: a binary, a kernel module, a filesystem
+// path or a process capability.
+type PreflightCheck struct {
+	Name     string // e.g. "/usr/sbin/nft", "module:nf_tables", "path:/var/log/suricata/eve.json", "cap:net_admin"
+	Kind     string // binary|module|path|capability|backend
+	OK       bool
+	Optional bool   // a failed optional check does not clear PreflightReport.Ready
+	Detail   string // human-readable context, e.g. what the missing piece gates
+}
+
+// PreflightReport is the startup capability probe surfaced through GET /system/status. It turns
+// "why did nothing happen" into a precise, named answer.
+type PreflightReport struct {
+	Backend  string
+	Ready    bool // every non-optional check passed
+	ProbedAt time.Time
+	Checks   []PreflightCheck
+}
+
+// Finalize computes Ready from the checks and stamps ProbedAt if unset.
+func (r *PreflightReport) Finalize(now time.Time) {
+	r.Ready = true
+	for _, c := range r.Checks {
+		if !c.OK && !c.Optional {
+			r.Ready = false
+			break
+		}
+	}
+	if r.ProbedAt.IsZero() {
+		r.ProbedAt = now
+	}
+}
+
+// PreflightReporter probes the host for everything the selected backend depends on.
+type PreflightReporter interface {
+	Preflight(ctx context.Context) (PreflightReport, error)
+}
+
 // HostInfo describes the appliance itself, for GET /system/status.
 type HostInfo struct {
 	Version   string

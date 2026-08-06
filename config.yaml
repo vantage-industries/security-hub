@@ -40,6 +40,12 @@ audit:
 
 system:
   backend: mock
+  # Filesystem locations the linux backend reads. A wrong path is reported by name in the
+  # preflight block of GET /system/status, never silently ignored.
+  paths:
+    dnsmasq_leases: /var/lib/misc/dnsmasq.leases
+    suricata_eve: /var/log/suricata/eve.json
+    hostapd_control: /var/run/hostapd
 
 network:
   wan_interface: eth0

@@ -36,7 +36,16 @@ type Config struct {
 }
 
 type SystemConfig struct {
-	Backend string `mapstructure:"backend"`
+	Backend string            `mapstructure:"backend"`
+	Paths   SystemPathsConfig `mapstructure:"paths"`
+}
+
+// SystemPathsConfig locates the files the linux backend reads. Wrong values are not fatal:
+// the preflight probe reports each missing path by name through GET /system/status.
+type SystemPathsConfig struct {
+	DnsmasqLeases  string `mapstructure:"dnsmasq_leases"`
+	SuricataEve    string `mapstructure:"suricata_eve"`
+	HostapdControl string `mapstructure:"hostapd_control"`
 }
 
 type NetworkConfig struct {
@@ -187,6 +196,9 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("audit.retention_days", 365)
 	v.SetDefault("system.backend", BackendMock)
+	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
+	v.SetDefault("system.paths.suricata_eve", "/var/log/suricata/eve.json")
+	v.SetDefault("system.paths.hostapd_control", "/var/run/hostapd")
 
 	v.SetDefault("network.wan_interface", "eth0")
 	v.SetDefault("network.dns_interception", true)

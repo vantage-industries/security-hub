@@ -33,6 +33,7 @@ type Status struct {
 	Services      ServicesStatus
 	Counts        Counts
 	Firewall      FirewallStatus
+	Preflight     system.PreflightReport
 }
 
 type DatabaseStatus struct {
@@ -100,6 +101,20 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 		status.Firewall.LastGeneration = gen.Generation
 		applied := gen.AppliedAt
 		status.Firewall.AppliedAt = &applied
+	}
+
+	if report, err := s.deps.Preflight.Preflight(ctx); err == nil {
+		status.Preflight = report
+	} else {
+		// A failed probe is itself a finding worth surfacing, not a reason to fail the status.
+		status.Preflight = system.PreflightReport{
+			Backend: "unknown",
+			Checks: []system.PreflightCheck{{
+				Name: "preflight", Kind: "backend", OK: false,
+				Detail: fmt.Sprintf("probe failed: %v", err),
+			}},
+		}
+		status.Preflight.Finalize(nowUTC())
 	}
 
 	return status, nil

@@ -5695,6 +5695,48 @@ const docTemplate = `{
                 }
             }
         },
+        "Preflight": {
+            "type": "object",
+            "properties": {
+                "backend": {
+                    "type": "string"
+                },
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PreflightCheck"
+                    }
+                },
+                "probed_at": {
+                    "description": "RFC3339 UTC",
+                    "type": "string"
+                },
+                "ready": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "PreflightCheck": {
+            "type": "object",
+            "properties": {
+                "detail": {
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "binary|module|path|capability|backend",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ok": {
+                    "type": "boolean"
+                },
+                "optional": {
+                    "type": "boolean"
+                }
+            }
+        },
         "ReauthRequest": {
             "type": "object",
             "required": [
@@ -5965,6 +6007,9 @@ const docTemplate = `{
                 },
                 "firewall": {
                     "$ref": "#/definitions/FirewallStatus"
+                },
+                "preflight": {
+                    "$ref": "#/definitions/Preflight"
                 },
                 "services": {
                     "$ref": "#/definitions/ServicesStatus"

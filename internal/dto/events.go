@@ -3,6 +3,7 @@ package dto
 import (
 	"security-hub/internal/models"
 	"security-hub/internal/service"
+	"security-hub/internal/system"
 )
 
 type Alert struct {
@@ -86,6 +87,25 @@ type SystemStatus struct {
 	Services      ServicesStatus `json:"services"`
 	Counts        Counts         `json:"counts"`
 	Firewall      FirewallStatus `json:"firewall"`
+	Preflight     Preflight      `json:"preflight"`
+}
+
+// Preflight is the startup capability probe: which binaries, kernel modules, paths and
+// capabilities the selected backend found on this host. On the mock backend it reports a
+// single simulated check.
+type Preflight struct {
+	Backend  string           `json:"backend"`
+	Ready    bool             `json:"ready"`
+	ProbedAt string           `json:"probed_at"` // RFC3339 UTC
+	Checks   []PreflightCheck `json:"checks"`
+}
+
+type PreflightCheck struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // binary|module|path|capability|backend
+	OK       bool   `json:"ok"`
+	Optional bool   `json:"optional"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 type DatabaseStatus struct {
@@ -149,7 +169,23 @@ func NewSystemStatus(s service.Status) SystemStatus {
 			LastGeneration: s.Firewall.LastGeneration,
 			AppliedAt:      TimestampPtr(s.Firewall.AppliedAt),
 		},
+		Preflight: NewPreflight(s.Preflight),
 	}
+}
+
+func NewPreflight(r system.PreflightReport) Preflight {
+	out := Preflight{
+		Backend:  r.Backend,
+		Ready:    r.Ready,
+		ProbedAt: Timestamp(r.ProbedAt),
+		Checks:   make([]PreflightCheck, 0, len(r.Checks)),
+	}
+	for _, c := range r.Checks {
+		out.Checks = append(out.Checks, PreflightCheck{
+			Name: c.Name, Kind: c.Kind, OK: c.OK, Optional: c.Optional, Detail: c.Detail,
+		})
+	}
+	return out
 }
 
 type VerifyAuditResponse struct {

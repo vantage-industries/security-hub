@@ -27,15 +27,16 @@ var (
 )
 
 type Deps struct {
-	DB       *gorm.DB
-	Audit    *auth.Appender
-	Hostapd  system.HostapdManager
-	Firewall system.FirewallRenderer
-	DHCP     system.DHCPManager
-	Ipset    system.IpsetManager
-	OUI      system.OUIResolver
-	Suricata system.SuricataReader
-	Control  system.SystemController
+	DB        *gorm.DB
+	Audit     *auth.Appender
+	Hostapd   system.HostapdManager
+	Firewall  system.FirewallRenderer
+	DHCP      system.DHCPManager
+	Ipset     system.IpsetManager
+	OUI       system.OUIResolver
+	Suricata  system.SuricataReader
+	Control   system.SystemController
+	Preflight system.PreflightReporter
 }
 
 type ClassificationService struct {

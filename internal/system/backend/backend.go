@@ -15,6 +15,7 @@ type Options struct {
 	DeviceKey string
 	Hostname  string
 	Network   config.NetworkConfig
+	Paths     config.SystemPathsConfig
 }
 
 func New(name string, opts Options) (system.Set, error) {
@@ -40,7 +41,8 @@ func MockSet(opts Options) system.Set {
 		Ipset:    mock.NewIpsetManager(),
 		OUI:      mock.NewOUIResolver(opts.DB),
 		Suricata: mock.NewSuricataReader(),
-		Control:  mock.NewSystemController(opts.Hostname),
-		Secrets:  mock.NewSecretProvider(opts.DeviceKey),
+		Control:   mock.NewSystemController(opts.Hostname),
+		Secrets:   mock.NewSecretProvider(opts.DeviceKey),
+		Preflight: mock.NewPreflightReporter(),
 	}
 }
