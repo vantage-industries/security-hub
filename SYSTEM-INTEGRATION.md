@@ -443,10 +443,20 @@ modules, `CGO_ENABLED=0`); read-only-rootfs handling; audit-log retention job.
 
 ## 6. Suggested order of work
 
-Steps 1–3 need none of the §2 answers — we can start now, and Step 2 will answer most of them
-for us. The §1 decision is only needed by Step 5.
+**Steps 1–5 are done.** Everything that could be built and proven without touching the hub has
+been: the exec runner and backend seam, the preflight probe, `SystemController`, every read-only
+integration, and the apply-model refactor. §1 is settled and implemented.
 
-§1 is settled: **reconciliation**, implemented at Step 5. Step 1 is done. Steps 2–4 need none of
-the outstanding answers, and Step 2's preflight will report most of §2.1/§2.3 automatically.
+Everything remaining **writes to the appliance**, so each step now needs a hub round-trip. Before
+Step 6:
 
-**Next action:** Step 2 — the preflight probe, surfaced through `GET /system/status`.
+1. Deploy the arm64 binary and run it with `SECURITYHUB_SYSTEM_BACKEND=linux`, then paste back
+   `curl -s localhost:8080/api/v1/system/status | jq '.preflight, .host, .services'`. That
+   confirms the allow-list, the capability grants and the `system.paths` defaults in one go, and
+   answers most of §2.1/§2.3.
+2. Run the §2.3 probe command for the Suricata and dnsmasq specifics.
+3. Answer §2.4: the management access path (Step 8 is what a bad ruleset locks you out of) and
+   who owns the VLAN interfaces today (Step 7 must not fight another config owner).
+
+**Next action:** Step 6 — `IpsetManager` writes, the smallest blast radius and the correct first
+writer to the hub.
