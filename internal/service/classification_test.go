@@ -105,19 +105,19 @@ func seedTopology(t *testing.T, db *gorm.DB) models.Device {
 
 	quarantine := models.VLAN{
 		VID: models.VLANQuarantine, Name: "quarantine", DisplayName: "Quarantine",
-		SubnetCIDR: "10.0.5.0/24", GatewayIP: "10.0.5.1",
-		DHCPPoolStart: "10.0.5.100", DHCPPoolEnd: "10.0.5.200", IsDeployed: true,
+		SubnetCIDR: "192.168.5.0/24", GatewayIP: "192.168.5.1",
+		DHCPPoolStart: "192.168.5.100", DHCPPoolEnd: "192.168.5.200", IsDeployed: true,
 	}
 	iot := models.VLAN{
 		VID: models.VLANIoT, Name: "iot", DisplayName: "IoT",
-		SubnetCIDR: "10.0.50.0/24", GatewayIP: "10.0.50.1",
-		DHCPPoolStart: "10.0.50.100", DHCPPoolEnd: "10.0.50.200",
+		SubnetCIDR: "192.168.50.0/24", GatewayIP: "192.168.50.1",
+		DHCPPoolStart: "192.168.50.100", DHCPPoolEnd: "192.168.50.200",
 		PolicyProfileID: &profile.ID, IsDeployed: true,
 	}
 	// VLAN 99 is reserved and must never accept a device.
 	management := models.VLAN{
 		VID: models.VLANManagement, Name: "management", DisplayName: "Management",
-		SubnetCIDR: "10.0.99.0/24", GatewayIP: "10.0.99.1", IsDeployed: false,
+		SubnetCIDR: "192.168.99.0/24", GatewayIP: "192.168.99.1", IsDeployed: false,
 	}
 	for _, v := range []models.VLAN{quarantine, iot, management} {
 		if err := db.Create(&v).Error; err != nil {
@@ -145,7 +145,7 @@ func seedTopology(t *testing.T, db *gorm.DB) models.Device {
 	}
 
 	lease := models.IPLease{
-		DeviceID: device.ID, MAC: mac.MAC, IPAddress: "10.0.5.100",
+		DeviceID: device.ID, MAC: mac.MAC, IPAddress: "192.168.5.100",
 		VLANID: models.VLANQuarantine, IsCurrent: true, LeaseStart: time.Now().UTC().Add(-time.Hour),
 	}
 	if err := db.Create(&lease).Error; err != nil {
@@ -156,7 +156,7 @@ func seedTopology(t *testing.T, db *gorm.DB) models.Device {
 
 func testActor() auth.Actor {
 	id := "user-owner"
-	return auth.Actor{UserID: &id, Username: "owner", Role: string(models.RoleOwner), IPAddress: "10.0.10.5"}
+	return auth.Actor{UserID: &id, Username: "owner", Role: string(models.RoleOwner), IPAddress: "192.168.10.5"}
 }
 
 // classifyUnderDeadline runs Classify and fails on a hang rather than letting the suite stall.
@@ -239,7 +239,7 @@ func TestClassifyAppliesAllFiveSteps(t *testing.T) {
 			if l.VLANID != models.VLANIoT {
 				t.Errorf("current lease is in VLAN %d, want %d", l.VLANID, models.VLANIoT)
 			}
-			if !strings.HasPrefix(l.IPAddress, "10.0.50.") {
+			if !strings.HasPrefix(l.IPAddress, "192.168.50.") {
 				t.Errorf("current lease IP %q is not in the IoT subnet", l.IPAddress)
 			}
 		} else {

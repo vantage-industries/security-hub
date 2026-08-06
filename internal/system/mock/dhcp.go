@@ -41,7 +41,7 @@ func (m *DHCPManager) ActiveLeases(ctx context.Context) ([]system.Lease, error) 
 	return []system.Lease{
 		{
 			MAC:       "001a2bdeadbe",
-			IPAddress: "10.0.10.42",
+			IPAddress: "192.168.10.42",
 			VLANID:    10,
 			Hostname:  "living-room-laptop",
 			Starts:    now.Add(-6 * time.Hour),

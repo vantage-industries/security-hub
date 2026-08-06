@@ -27,14 +27,19 @@ VLAN ID matches the third octet of the addressing scheme.
 
 | VID | Name | Subnet | Purpose |
 |-----|------|--------|---------|
-| 5 | quarantine | 10.0.5.0/24 | New and suspicious devices |
-| 10 | trusted | 10.0.10.0/24 | Phones, laptops, NAS |
-| 20 | guest | 10.0.20.0/24 | Guests, internet-only access |
-| 30 | cloud_native | 10.0.30.0/24 | Devices requiring vendor cloud |
-| 40 | cam | 10.0.40.0/24 | IP cameras |
-| 50 | iot | 10.0.50.0/24 | Offline / hybrid IoT |
-| 60 | services | 10.0.60.0/24 | Home Assistant, local services |
-| 99 | management | 10.0.99.0/24 | **Reserved, not deployed** (`is_deployed = false`) |
+| 5 | quarantine | 192.168.5.0/24 | New and suspicious devices |
+| 10 | trusted | 192.168.10.0/24 | Phones, laptops, NAS |
+| 20 | guest | 192.168.20.0/24 | Guests, internet-only access |
+| 30 | cloud_native | 192.168.30.0/24 | Devices requiring vendor cloud |
+| 40 | cam | 192.168.40.0/24 | IP cameras |
+| 50 | iot | 192.168.50.0/24 | Offline / hybrid IoT |
+| 60 | services | 192.168.60.0/24 | Home Assistant, local services |
+| 99 | management | 192.168.99.0/24 ⚠️ | **Reserved, not deployed** (`is_deployed = false`) |
+
+⚠️ On the deployed appliance the WAN uplink (`eth0`) holds `192.168.99.254/24`, so segment 99 as
+addressed collides with it. Harmless while `is_deployed = false` — the renderer builds
+`@lan_subnets` from deployed VLANs only — but either the segment or the WAN must be renumbered
+before this one is ever brought up.
 
 ### Locked architectural decisions — do not change
 

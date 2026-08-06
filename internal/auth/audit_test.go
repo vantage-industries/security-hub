@@ -69,7 +69,7 @@ func TestChainSurvivesReopen(t *testing.T) {
 				ResourceType:  "device",
 				ResourceID:    fmt.Sprintf("dev-%d", i),
 				Result:        models.AuditSuccess,
-				IPAddress:     "10.0.10.5",
+				IPAddress:     "192.168.10.5",
 				UserAgent:     "Mozilla/5.0 (X11; Linux) Gecko & friends",
 				Details:       details,
 			}); err != nil {

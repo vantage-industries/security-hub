@@ -46,7 +46,7 @@ func seedTxFixtures(t *testing.T, db *gorm.DB) {
 
 	vlan := models.VLAN{
 		VID: models.VLANIoT, Name: "iot", DisplayName: "IoT",
-		SubnetCIDR: "10.0.50.0/24", GatewayIP: "10.0.50.1", IsDeployed: true,
+		SubnetCIDR: "192.168.50.0/24", GatewayIP: "192.168.50.1", IsDeployed: true,
 	}
 	if err := db.Create(&vlan).Error; err != nil {
 		t.Fatalf("seed vlan: %v", err)

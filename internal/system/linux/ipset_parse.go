@@ -16,7 +16,7 @@ const InternetWindowSet = "sh_inet_win"
 
 // ParseIpsetSave converts `ipset save <set>` output into windows. Each member renders as
 //
-//	add sh_inet_win 10.0.50.101 timeout 1742
+//	add sh_inet_win 192.168.50.101 timeout 1742
 //
 // where timeout is the seconds REMAINING at dump time, not the configured TTL — so the expiry
 // is now plus that value. `create` lines and anything malformed are skipped: the dump is

@@ -259,8 +259,8 @@ func seedVLAN(t *testing.T, db *gorm.DB, vid uint) {
 		VID:         vid,
 		Name:        "vlan-test",
 		DisplayName: "Test",
-		SubnetCIDR:  "10.0.0.0/24",
-		GatewayIP:   "10.0.0.1",
+		SubnetCIDR:  "192.168.0.0/24",
+		GatewayIP:   "192.168.0.1",
 		IsDeployed:  true,
 	}
 	if err := db.Create(&vlan).Error; err != nil {

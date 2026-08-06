@@ -135,27 +135,36 @@ tailscale0  100.76.232.127/32   MANAGEMENT PATH — §2.4 answered
   carries per-VLAN `.network` files for VIDs 5, 10, 30, 40, 50 and 60 — **VID 20 (guest) has no
   file**, consistent with guest living on its own radio rather than a tagged VLAN. The API must
   not fight this owner: it renders firewall state, never interface configuration.
-- **Addressing disagrees with the database — same structure, different second octet.**
+- **Addressing — RESOLVED: the database moved to the appliance's scheme.**
 
-  | VID | Appliance (`.network`) | Database (seed) |
+  The seed declared `10.0.<vid>.0/24` while the appliance uses `192.168.<vid>.0/24`. Same
+  structure, different prefix; the "VID is the third octet" rule held on both sides. The renderer
+  emits `SubnetCIDR` straight from the database, so applying a ruleset built from the old values
+  would have filtered segments this box does not have — every rule matching nothing, and the
+  forward chain's default drop taking every packet, from a ruleset that reads as correct.
+
+  The database moved rather than the appliance: six bridges, their dnsmasq ranges and six
+  `.network` files are already deployed and working, and the seed is demo data.
+
+  | VID | Interface | Subnet (both sides, now) |
   |---|---|---|
-  | 5 quarantine | `br-vlan5` 192.168.5.1/24 | 10.0.5.0/24 |
-  | 10 trusted | `br-vlan10` 192.168.10.1/24 | 10.0.10.0/24 |
-  | 20 guest | **`wlan0` 192.168.20.1/24 — no bridge, no tagged VLAN** | 10.0.20.0/24 |
-  | 30 cloud_native | `br-vlan30` 192.168.30.1/24 | 10.0.30.0/24 |
-  | 40 cam | `br-vlan40` 192.168.40.1/24 | 10.0.40.0/24 |
-  | 50 iot | `br-vlan50` 192.168.50.1/24 | 10.0.50.0/24 |
-  | 60 services | `br-vlan60` 192.168.60.1/24 | 10.0.60.0/24 |
-  | — | `wlan1` 192.168.88.1/24 (Alfa AP) | not modelled |
+  | 5 quarantine | `br-vlan5` | 192.168.5.0/24 |
+  | 10 trusted | `br-vlan10` | 192.168.10.0/24 |
+  | 20 guest | **`wlan0` — no bridge, no tagged VLAN** | 192.168.20.0/24 |
+  | 30 cloud_native | `br-vlan30` | 192.168.30.0/24 |
+  | 40 cam | `br-vlan40` | 192.168.40.0/24 |
+  | 50 iot | `br-vlan50` | 192.168.50.0/24 |
+  | 60 services | `br-vlan60` | 192.168.60.0/24 |
+  | 99 management | none — reserved | 192.168.99.0/24 ⚠️ **collides with the WAN** |
+  | — | `wlan1` 192.168.88.1/24 (Alfa AP) | not modelled, and does not need to be |
 
-  The "VID matches the third octet" rule holds on both sides; only the prefix differs. The
-  renderer emits `SubnetCIDR` straight from the database, so a ruleset applied today would filter
-  segments this box does not have — every rule would match nothing, and the forward chain's
-  default drop would take every packet. **This must be resolved before Step 8.**
+  ⚠️ Segment 99 as addressed is the WAN subnet (`eth0` holds 192.168.99.254/24). It reaches no
+  ruleset while `is_deployed = false`, because `@lan_subnets` is built from deployed VLANs only.
+  Renumber it or the WAN before it is ever brought up.
 
-  Note VID 20: guest is a raw radio at 192.168.20.1, not a bridge and not a tagged VLAN,
-  consistent with the approved second-SSID exception. Its `VLAN` row still needs a correct
-  `SubnetCIDR` because the renderer builds `@lan_subnets` from every deployed VLAN.
+  VID 20 is a raw radio, not a bridge and not a tagged VLAN, consistent with the approved
+  second-SSID exception. Its `VLAN` row still carries a real `SubnetCIDR` because `@lan_subnets`
+  covers every deployed segment however it is realised.
 
 ### 2.2 dnsmasq reservations — SIGHUP, not restart
 

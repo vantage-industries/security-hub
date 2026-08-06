@@ -51,8 +51,8 @@ func TestVLANAndPolicyEndpoints(t *testing.T) {
 		}
 		// The VLAN ID is the third octet of the subnet, which is the invariant the whole scheme
 		// rests on.
-		if got := res.str(t, "subnet_cidr"); got != "10.0.50.0/24" {
-			t.Errorf("got subnet %q, want 10.0.50.0/24", got)
+		if got := res.str(t, "subnet_cidr"); got != "192.168.50.0/24" {
+			t.Errorf("got subnet %q, want 192.168.50.0/24", got)
 		}
 	})
 
@@ -266,7 +266,7 @@ func TestDeviceCredentialAndAccessEndpoints(t *testing.T) {
 		segment := uint(current.num(t, "vlan_id"))
 
 		owner.do(t, http.MethodPut, "/api/v1/devices/"+device+"/static-ip", map[string]any{
-			"ip_address": "10.0." + vid(segment) + ".77",
+			"ip_address": "192.168." + vid(segment) + ".77",
 		}).expect(t, http.StatusOK)
 
 		leases := owner.get(t, "/api/v1/devices/"+device+"/leases").

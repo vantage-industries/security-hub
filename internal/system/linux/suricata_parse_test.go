@@ -86,7 +86,7 @@ func TestParseSuricataVersionUnrecognised(t *testing.T) {
 // eveLine builds one EVE record with the given suricata-style timestamp and type. The extra
 // fields stand in for the deep EVE payload the parser must leave opaque.
 func eveLine(ts, eventType string) string {
-	return `{"timestamp":"` + ts + `","event_type":"` + eventType + `","src_ip":"10.0.5.23","alert":{"signature":"test"}}`
+	return `{"timestamp":"` + ts + `","event_type":"` + eventType + `","src_ip":"192.168.5.23","alert":{"signature":"test"}}`
 }
 
 func TestParseEveTailDropsLeadingPartialLine(t *testing.T) {
@@ -106,7 +106,7 @@ func TestParseEveTailDropsLeadingPartialLine(t *testing.T) {
 	if !events[0].Timestamp.Equal(want) {
 		t.Errorf("timestamp = %v, want %v", events[0].Timestamp, want)
 	}
-	if !strings.Contains(events[0].Payload, `"src_ip":"10.0.5.23"`) {
+	if !strings.Contains(events[0].Payload, `"src_ip":"192.168.5.23"`) {
 		t.Error("payload should carry the full raw line untouched")
 	}
 }

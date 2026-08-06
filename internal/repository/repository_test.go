@@ -158,7 +158,7 @@ func TestDeviceSoftDeleteFreesMACForReOnboarding(t *testing.T) {
 	if err := db.Create(&deviceMAC).Error; err != nil {
 		t.Fatalf("create device MAC: %v", err)
 	}
-	lease := models.IPLease{DeviceID: device.ID, MAC: mac, IPAddress: "10.0.50.42", VLANID: models.VLANIoT,
+	lease := models.IPLease{DeviceID: device.ID, MAC: mac, IPAddress: "192.168.50.42", VLANID: models.VLANIoT,
 		IsCurrent: true, LeaseStart: time.Now().UTC()}
 	if err := db.Create(&lease).Error; err != nil {
 		t.Fatalf("create lease: %v", err)
@@ -263,8 +263,8 @@ func seedVLAN(t *testing.T, db *gorm.DB, vid uint) {
 		VID:         vid,
 		Name:        fmt.Sprintf("vlan-test-%d", vid),
 		DisplayName: "Test",
-		SubnetCIDR:  "10.0.0.0/24",
-		GatewayIP:   "10.0.0.1",
+		SubnetCIDR:  "192.168.0.0/24",
+		GatewayIP:   "192.168.0.1",
 		IsDeployed:  true,
 	}
 	if err := db.Create(&vlan).Error; err != nil {

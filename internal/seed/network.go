@@ -112,43 +112,50 @@ func seedVLANs(tx *gorm.DB, profiles map[string]uint) error {
 
 	vlans := []models.VLAN{
 		{VID: models.VLANQuarantine, Name: "quarantine", DisplayName: "Quarantine",
-			SubnetCIDR: "10.0.5.0/24", GatewayIP: "10.0.5.1",
-			DHCPPoolStart: "10.0.5.100", DHCPPoolEnd: "10.0.5.200",
+			SubnetCIDR: "192.168.5.0/24", GatewayIP: "192.168.5.1",
+			DHCPPoolStart: "192.168.5.100", DHCPPoolEnd: "192.168.5.200",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileQuarantineLockdown), IsDeployed: true},
 
 		{VID: models.VLANTrusted, Name: "trusted", DisplayName: "Trusted",
-			SubnetCIDR: "10.0.10.0/24", GatewayIP: "10.0.10.1",
-			DHCPPoolStart: "10.0.10.100", DHCPPoolEnd: "10.0.10.200",
+			SubnetCIDR: "192.168.10.0/24", GatewayIP: "192.168.10.1",
+			DHCPPoolStart: "192.168.10.100", DHCPPoolEnd: "192.168.10.200",
 			ClientIsolation: false, PolicyProfileID: profileID(ProfileTrustedOpen), IsDeployed: true},
 
 		{VID: models.VLANGuest, Name: "guest", DisplayName: "Guest",
-			SubnetCIDR: "10.0.20.0/24", GatewayIP: "10.0.20.1",
-			DHCPPoolStart: "10.0.20.100", DHCPPoolEnd: "10.0.20.200",
+			SubnetCIDR: "192.168.20.0/24", GatewayIP: "192.168.20.1",
+			DHCPPoolStart: "192.168.20.100", DHCPPoolEnd: "192.168.20.200",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileGuestInternetOnly), IsDeployed: true},
 
 		{VID: models.VLANCloudNative, Name: "cloud_native", DisplayName: "Cloud-dependent",
-			SubnetCIDR: "10.0.30.0/24", GatewayIP: "10.0.30.1",
-			DHCPPoolStart: "10.0.30.100", DHCPPoolEnd: "10.0.30.200",
+			SubnetCIDR: "192.168.30.0/24", GatewayIP: "192.168.30.1",
+			DHCPPoolStart: "192.168.30.100", DHCPPoolEnd: "192.168.30.200",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileCloudNativeEgress), IsDeployed: true},
 
 		{VID: models.VLANCam, Name: "cam", DisplayName: "Cameras",
-			SubnetCIDR: "10.0.40.0/24", GatewayIP: "10.0.40.1",
-			DHCPPoolStart: "10.0.40.100", DHCPPoolEnd: "10.0.40.200",
+			SubnetCIDR: "192.168.40.0/24", GatewayIP: "192.168.40.1",
+			DHCPPoolStart: "192.168.40.100", DHCPPoolEnd: "192.168.40.200",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileCamNoInternet), IsDeployed: true},
 
 		{VID: models.VLANIoT, Name: "iot", DisplayName: "IoT",
-			SubnetCIDR: "10.0.50.0/24", GatewayIP: "10.0.50.1",
-			DHCPPoolStart: "10.0.50.100", DHCPPoolEnd: "10.0.50.200",
+			SubnetCIDR: "192.168.50.0/24", GatewayIP: "192.168.50.1",
+			DHCPPoolStart: "192.168.50.100", DHCPPoolEnd: "192.168.50.200",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileIoTStrict), IsDeployed: true},
 
 		{VID: models.VLANServices, Name: "services", DisplayName: "Local services",
-			SubnetCIDR: "10.0.60.0/24", GatewayIP: "10.0.60.1",
-			DHCPPoolStart: "10.0.60.100", DHCPPoolEnd: "10.0.60.200",
+			SubnetCIDR: "192.168.60.0/24", GatewayIP: "192.168.60.1",
+			DHCPPoolStart: "192.168.60.100", DHCPPoolEnd: "192.168.60.200",
 			ClientIsolation: false, PolicyProfileID: profileID(ProfileTrustedOpen), IsDeployed: true},
 
 		// Reserved. No profile, not deployed.
+		//
+		// WARNING: 192.168.99.0/24 follows the VID-is-third-octet rule but collides with the
+		// WAN on the deployed appliance (eth0 holds 192.168.99.254/24). Deploying this segment
+		// as addressed would make the hub route its own uplink subnet locally and lose its
+		// upstream. IsDeployed=false is what keeps that harmless today: the renderer builds
+		// @lan_subnets from deployed VLANs only, so this row reaches no ruleset. Renumber
+		// either this segment or the WAN before flipping the flag.
 		{VID: models.VLANManagement, Name: "management", DisplayName: "Management",
-			SubnetCIDR: "10.0.99.0/24", GatewayIP: "10.0.99.1",
+			SubnetCIDR: "192.168.99.0/24", GatewayIP: "192.168.99.1",
 			ClientIsolation: true, PolicyProfileID: nil, IsDeployed: false},
 	}
 

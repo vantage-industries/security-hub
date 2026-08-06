@@ -213,18 +213,18 @@ func TestSetStaticIPValidatesSubnetAndCollision(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	if err := svc.SetStaticIP(ctx, device.ID, "10.0.99.50", testActor()); !errors.Is(err, service.ErrIPOutsideSubnet) {
+	if err := svc.SetStaticIP(ctx, device.ID, "192.168.99.50", testActor()); !errors.Is(err, service.ErrIPOutsideSubnet) {
 		t.Errorf("out-of-subnet address: got %v, want ErrIPOutsideSubnet", err)
 	}
 	if err := svc.SetStaticIP(ctx, device.ID, "not-an-ip", testActor()); !errors.Is(err, service.ErrIPOutsideSubnet) {
 		t.Errorf("malformed address: got %v, want ErrIPOutsideSubnet", err)
 	}
 
-	if err := svc.SetStaticIP(ctx, device.ID, "10.0.5.120", testActor()); err != nil {
+	if err := svc.SetStaticIP(ctx, device.ID, "192.168.5.120", testActor()); err != nil {
 		t.Fatalf("valid in-subnet address: %v", err)
 	}
 	lease, _ := repository.GetCurrentDeviceLease(db, device.ID)
-	if !lease.IsStatic || lease.IPAddress != "10.0.5.120" {
+	if !lease.IsStatic || lease.IPAddress != "192.168.5.120" {
 		t.Errorf("reservation not applied: %+v", lease)
 	}
 
@@ -238,14 +238,14 @@ func TestSetStaticIPValidatesSubnetAndCollision(t *testing.T) {
 		t.Fatalf("create second device: %v", err)
 	}
 	otherLease := models.IPLease{
-		DeviceID: other.ID, IPAddress: "10.0.5.130", VLANID: models.VLANQuarantine,
+		DeviceID: other.ID, IPAddress: "192.168.5.130", VLANID: models.VLANQuarantine,
 		IsCurrent: true, LeaseStart: time.Now().UTC(),
 	}
 	if err := db.Create(&otherLease).Error; err != nil {
 		t.Fatalf("create second lease: %v", err)
 	}
 
-	if err := svc.SetStaticIP(ctx, device.ID, "10.0.5.130", testActor()); !errors.Is(err, service.ErrIPInUse) {
+	if err := svc.SetStaticIP(ctx, device.ID, "192.168.5.130", testActor()); !errors.Is(err, service.ErrIPInUse) {
 		t.Errorf("duplicate address: got %v, want ErrIPInUse", err)
 	}
 }
@@ -343,7 +343,7 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 	// A closed lease from a previous segment, more recent than the current one so a query that
 	// forgets to filter on is_current would pick it up first.
 	stale := models.IPLease{
-		DeviceID: device.ID, MAC: "5ce931aabbcc", IPAddress: "10.0.50.42",
+		DeviceID: device.ID, MAC: "5ce931aabbcc", IPAddress: "192.168.50.42",
 		VLANID: models.VLANIoT, IsCurrent: false, LeaseStart: time.Now().UTC(),
 	}
 	if err := db.Create(&stale).Error; err != nil {
@@ -361,8 +361,8 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 	}
 	view := dto.NewDevice(loaded)
 
-	if view.IPAddress != "10.0.5.100" {
-		t.Errorf("IPAddress = %q, want the current lease 10.0.5.100", view.IPAddress)
+	if view.IPAddress != "192.168.5.100" {
+		t.Errorf("IPAddress = %q, want the current lease 192.168.5.100", view.IPAddress)
 	}
 	if len(view.IPAddresses) != 1 {
 		t.Fatalf("IPAddresses = %v, want exactly the current lease", view.IPAddresses)
@@ -379,12 +379,12 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 	if len(devices) != 1 {
 		t.Fatalf("List returned %d devices, want 1", len(devices))
 	}
-	if got := dto.NewDevice(devices[0]).IPAddress; got != "10.0.5.100" {
-		t.Errorf("List IPAddress = %q, want 10.0.5.100", got)
+	if got := dto.NewDevice(devices[0]).IPAddress; got != "192.168.5.100" {
+		t.Errorf("List IPAddress = %q, want 192.168.5.100", got)
 	}
 
 	// A reservation is visible as such, so the UI can distinguish it from a pool address.
-	if err := svc.SetStaticIP(ctx, device.ID, "10.0.5.50", testActor()); err != nil {
+	if err := svc.SetStaticIP(ctx, device.ID, "192.168.5.50", testActor()); err != nil {
 		t.Fatalf("set static ip: %v", err)
 	}
 	reserved, err := svc.Get(ctx, device.ID)
@@ -392,8 +392,8 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 		t.Fatalf("get after reservation: %v", err)
 	}
 	view = dto.NewDevice(reserved)
-	if view.IPAddress != "10.0.5.50" || !view.IsStaticIP {
-		t.Errorf("after reservation: IPAddress = %q, IsStaticIP = %v; want 10.0.5.50 and true",
+	if view.IPAddress != "192.168.5.50" || !view.IsStaticIP {
+		t.Errorf("after reservation: IPAddress = %q, IsStaticIP = %v; want 192.168.5.50 and true",
 			view.IPAddress, view.IsStaticIP)
 	}
 }

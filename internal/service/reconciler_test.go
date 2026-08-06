@@ -115,8 +115,8 @@ func TestFailedTransactionTouchesNoKernelState(t *testing.T) {
 	// Exhaust the guest VLAN: a one-address pool whose only address is already leased.
 	guest := models.VLAN{
 		VID: models.VLANGuest, Name: "guest", DisplayName: "Guest",
-		SubnetCIDR: "10.0.20.0/24", GatewayIP: "10.0.20.1",
-		DHCPPoolStart: "10.0.20.100", DHCPPoolEnd: "10.0.20.100", IsDeployed: true,
+		SubnetCIDR: "192.168.20.0/24", GatewayIP: "192.168.20.1",
+		DHCPPoolStart: "192.168.20.100", DHCPPoolEnd: "192.168.20.100", IsDeployed: true,
 	}
 	if err := db.Create(&guest).Error; err != nil {
 		t.Fatalf("seed guest vlan: %v", err)
@@ -129,7 +129,7 @@ func TestFailedTransactionTouchesNoKernelState(t *testing.T) {
 		t.Fatalf("seed squatter: %v", err)
 	}
 	lease := models.IPLease{
-		DeviceID: squatter.ID, MAC: "aabbccddeeff", IPAddress: "10.0.20.100",
+		DeviceID: squatter.ID, MAC: "aabbccddeeff", IPAddress: "192.168.20.100",
 		VLANID: models.VLANGuest, IsCurrent: true, LeaseStart: time.Now().UTC(),
 	}
 	if err := db.Create(&lease).Error; err != nil {

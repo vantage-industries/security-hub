@@ -196,7 +196,7 @@ func TestRoleChangeRevokesSessions(t *testing.T) {
 	}
 
 	sessions := auth.NewSessionManager(testSecrets(), 30, 12)
-	issued, err := sessions.Issue(ctx, viewer.ID, "10.0.10.9", "test")
+	issued, err := sessions.Issue(ctx, viewer.ID, "192.168.10.9", "test")
 	if err != nil {
 		t.Fatalf("issue session: %v", err)
 	}
