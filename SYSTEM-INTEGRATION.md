@@ -166,6 +166,22 @@ tailscale0  100.76.232.127/32   MANAGEMENT PATH — §2.4 answered
   second-SSID exception. Its `VLAN` row still carries a real `SubnetCIDR` because `@lan_subnets`
   covers every deployed segment however it is realised.
 
+### 2.2a dnsmasq as configured — pools, and where reservations go
+
+`/etc/dnsmasq.conf` binds one `interface=` / `listen-address=` / `dhcp-range=` triple per
+segment, hands out **`.10`–`.99`** with a 12h lease, and pushes the hub as both router and DNS
+(`dhcp-option 3` and `6`). It also carries `host-record=home-assistant.lan,192.168.60.10`, which
+is the address the deployed nft rules reference by literal.
+
+The seed originally declared pools of `.100`–`.200` — **disjoint from what dnsmasq actually
+hands out**. The API would have "allocated" addresses dnsmasq would never issue while treating
+the real range as free. Corrected: the seed now mirrors `.10`–`.99` per segment, and Home
+Assistant is seeded at `192.168.60.10` to match the host-record and the rules that name it.
+
+`conf-dir=/etc/dnsmasq.d/,*.conf` is already set, so Step 7's reservations get their own file
+there — the API owning one file exclusively, per §2.2 — rather than editing the main config.
+There is no `dhcp-hostsfile` yet; Step 7 adds one.
+
 ### 2.2 dnsmasq reservations — SIGHUP, not restart
 
 dnsmasq re-reads `dhcp-hostsfile`, `addn-hosts` and `/etc/ethers` on **SIGHUP**, but *not* its
@@ -242,6 +258,53 @@ same netfilter hooks, so rules from both are evaluated with no single ordering a
 reason about. On the one box that *is* the firewall, that is not a state to debug in. Step 8
 therefore also owns tearing down the placeholder: flush the legacy ruleset and disable whatever
 unit installs it, in the same change that starts applying the rendered one.
+
+### 3.1 The deployed ruleset is the specification — captured 2026-08-07
+
+`vantageos-router.service` installs a complete, hand-written `table ip vantageos`. It is not a
+placeholder to be swept away; on several points it is **better than what `Render` currently
+emits**, and Step 8 must reproduce its semantics rather than replace them with something
+weaker. Four things it does that the renderer does not:
+
+1. **It matches on interfaces, not subnets.** `iifname "br-vlan5" oifname "br-vlan10" drop`
+   versus the renderer's `ip saddr 192.168.5.0/24`. Interface matching cannot be defeated by a
+   device configuring an address from another segment; subnet matching can. The renderer should
+   move to `iifname`/`oifname`, which means `VLAN` needs the interface name — `br-vlan<vid>`,
+   except guest, which is `wlan0`.
+2. **The timed internet windows already exist**, one set per segment that has the feature:
+   `quarantine_window`, `cam_window`, `iot_window`, all `type ipv4_addr; flags timeout`, used as
+   `iifname "br-vlan5" oifname "eth0" ip saddr @quarantine_window accept`. **Step 6 populates
+   these rather than inventing `sh_inet_win`.** The mechanism the product needs is already
+   deployed and idiomatic; only the API-driven grant is missing.
+3. **`cloud_allow`** is a destination allow-list for the cloud-native segment, paired with a
+   `log prefix "CLOUD-EGRESS-ANOMALY "` rule before the drop. The data model has no equivalent
+   for "permitted destination addresses per segment" — `DstIP` is per-rule, not a set.
+4. **Suricata runs inline on NFQUEUE 0**, via `queue flags bypass to 0` on IoT traffic in both
+   directions plus IoT→services and IoT→internet. `flags bypass` means traffic still flows if
+   Suricata dies. **A rendered ruleset that omits these queue rules silently turns the IDS off**
+   while every filter chain still reads as correct — the same failure shape as the missing NAT
+   chain in Step 7b, and worse, because nothing stops working.
+
+#### What applying the current renderer output would do — do not run it
+
+| Deployed | Rendered today | Result |
+|---|---|---|
+| `input` policy **accept**, `iifname "tailscale0" accept`, `iifname "eth0" accept`, vlan10 → 22/443 | `input` policy **drop**, no tailscale0, no SSH | **Locks the operator out of the appliance**, over both Tailscale and SSH |
+| `forward` policy **accept** with explicit drops | `forward` policy **drop** with explicit accepts | Every flow not enumerated dies; the deployed policy is not yet fully expressed in the database |
+| `queue ... to 0` on IoT | absent | IDS goes blind, silently |
+| `oifname "eth0" masquerade` | same, plus `@lan_subnets` restriction | Compatible |
+
+Step 8's whitelist is therefore not optional and not generic: **`iifname "tailscale0" accept`
+and the vlan10 management ports must be in the input chain before the first apply**, alongside
+the dead-man switch.
+
+#### Also observed: the IDS is loaded with no rules
+
+The `eve.json` stats report `"rules_loaded": 0` with `"alert": 0` and zero decoder packets.
+Zero packets is expected — no station is associated and the lease file is empty — but zero rules
+is not explained by an idle network. Suricata is running, wired into NFQUEUE, and incapable of
+detecting anything. That is a product gap rather than an integration one, but the alerts half of
+this API has nothing real to report until it is fixed.
 
 ### Consequence: the renderer had no NAT chain — **resolved by Step 7b**
 
@@ -550,5 +613,12 @@ Step 6:
 3. Answer §2.4: the management access path (Step 8 is what a bad ruleset locks you out of) and
    who owns the VLAN interfaces today (Step 7 must not fight another config owner).
 
-**Next action:** Step 6 — `IpsetManager` writes, the smallest blast radius and the correct first
-writer to the hub.
+Two units already exist for work still ahead: `vantageos-api.service` (where this binary
+belongs, Step 9) and `vantageos-resetd.service` (a reset daemon that `SystemController.
+FactoryReset` should probably call instead of unlinking the database itself). `nginx` and
+`vantageos-certgen.service` front the appliance with TLS.
+
+**Next action:** Step 6 — timed internet windows, writing into the `quarantine_window`,
+`cam_window` and `iot_window` sets the deployed ruleset already declares (§3.1). Smallest blast
+radius, self-expiring, and it needs no change to the ruleset itself — only `nft add element`
+and `nft delete element` against sets that are already there.
