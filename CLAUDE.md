@@ -41,7 +41,16 @@ VLAN ID matches the third octet of the addressing scheme.
 1. **Device identity is anchored to a per-device PSK, not to a MAC address.**
    MAC randomisation breaks MAC-anchored identity. A single onboarding SSID plus `hostapd`
    with `wpa_psk_file` and `dynamic_vlan=2` assigns the VLAN based on the PSK.
-2. **SSID-per-VLAN is forbidden** — it breaks the reclassification flow.
+2. **SSID-per-VLAN is forbidden** — it breaks the reclassification flow. A device is moved
+   between segments by changing the VLAN its PSK maps to, which only works while every
+   segment shares one SSID.
+
+   **Approved exception: a second, guest-only SSID on its own radio.** The deployed appliance
+   runs `VantageOS-Setup` on `wlan1` (the Alfa card) carrying the whole per-device-PSK scheme,
+   and `VantageOS-Guest` on `wlan0` for visitors who get a printed password. This is not
+   SSID-per-VLAN: the guest SSID maps to exactly one segment, is never a reclassification
+   target, and is physically separated onto a second radio. The rule stands for every other
+   segment.
 3. **The database is the source of truth; nftables is a rendered artifact.**
    The orchestrator generates the ruleset from the database and applies it atomically.
    Never the other way around.

@@ -83,8 +83,8 @@ to Step 4 is unaffected either way.
 |---|---|---|
 | Kernel / arch | 6.12.58-v8-16k, aarch64, Pi 5 | Modern; nf_tables available in-kernel. |
 | init | **systemd** (`/sbin/init → lib/systemd/systemd`) | Ambient capabilities usable; `ServiceStatus` via D-Bus or `systemctl show`. Step 9 ships a unit file. |
-| Packet filter | **iptables only — `nft` binary absent**; nftables "eventually" | See §3. Blocks Step 8, nothing else. |
-| ipset | present, `/usr/sbin/ipset` | See §3 — ipset *is* needed for now. |
+| Packet filter | ~~iptables only — `nft` binary absent~~ → **`nft` present and executable** (re-probed 2026-08-07) | Step 8 is unblocked. See §3. |
+| ipset | ~~present~~ → **absent** (re-probed 2026-08-07) | Step 6 must use nft sets. See §3. |
 | hostapd | v2.11, `/usr/sbin/hostapd` | Recent enough for everything we need. Build flags still unconfirmed — §2.1. |
 | DHCP | **dnsmasq**, `/usr/bin/dnsmasq` | Reservations via `dhcp-hostsfile` + SIGHUP — §2.2. |
 | Suricata | present, `/usr/bin/suricata` | Version/mode/`eve.json` path still unconfirmed. |
@@ -97,10 +97,65 @@ to Step 4 is unaffected either way.
 The binary is built with dynamic VLAN support, so the per-device-PSK identity anchor works on this
 image. **Step 7 is unblocked.**
 
-### 2.1a Preflight, as reported by the appliance
+### 2.1a Preflight, as reported by the appliance — re-run 2026-08-07
 
-Running `SECURITYHUB_SYSTEM_BACKEND=linux` on the hub gave `binaries_available=6`,
-`missing=[/usr/sbin/nft]` — every other allow-listed path is correct as written.
+`GET /system/status` on the hub with `system.backend: linux` reported `ready: false` and these
+facts, several of which contradict the table above as originally written:
+
+| Finding | Consequence |
+|---|---|
+| `/usr/sbin/ipset` **absent** | Step 6 retargeted to nft sets — §3. |
+| `/usr/sbin/nft` **present, executable** | Step 8 ungated — §3. |
+| `nf_tables` and `x_tables` both loaded | The legacy placeholder is still masquerading; Step 8 retires it. |
+| `cap_net_admin`, `cap_net_raw`, `cap_sys_boot` all held | Running as root today; Step 9's unit file grants these ambiently instead. |
+| `/var/lib/misc/dnsmasq.leases`, `/var/log/suricata/eve.json` present | Default `system.paths` are right. |
+| `/var/run/hostapd` **missing** | Neither hostapd config declares `ctrl_interface`, so no control socket exists. `hostapd_cli` — and therefore `ConnectedStations` — cannot work until one is added and the service restarted. |
+| Suricata **7.0.13**, running and enabled | `SuricataReader.Status` returns real data. |
+| dnsmasq lease file parses, 0 leases | Correct: no station has associated yet. |
+
+Host figures also came back real (Pi 5, 8 GB RAM, uptime and load from `/proc`). One number is
+worth watching: the database partition reported **138 MB free of 497 MB**. Audit retention of 365
+days plus one full rendered ruleset per `FirewallGeneration` will grow into that. Step 9 owns the
+retention job; generation pruning needs to join it.
+
+### 2.1b Radios and interfaces, as deployed
+
+```
+eth0        192.168.99.254/24   WAN uplink (matches network.wan_interface: eth0)
+wlan1       192.168.88.1/24     Alfa card — VantageOS-Setup, the per-device-PSK SSID
+wlan0       192.168.20.1/24     VantageOS-Guest, a separate radio for visitors
+tailscale0  100.76.232.127/32   MANAGEMENT PATH — §2.4 answered
+```
+
+- **`tailscale0` is how the appliance is administered.** Step 8's input chain must accept it
+  before anything else, or the first rendered ruleset locks the operator out of the box that
+  would fix it. This is exactly the scenario the dead-man switch exists for; the whitelist is the
+  cheaper half of the answer.
+- **`systemd-networkd` owns the interfaces** (§2.4's other question). `/etc/systemd/network/`
+  carries per-VLAN `.network` files for VIDs 5, 10, 30, 40, 50 and 60 — **VID 20 (guest) has no
+  file**, consistent with guest living on its own radio rather than a tagged VLAN. The API must
+  not fight this owner: it renders firewall state, never interface configuration.
+- **Addressing disagrees with the database — same structure, different second octet.**
+
+  | VID | Appliance (`.network`) | Database (seed) |
+  |---|---|---|
+  | 5 quarantine | `br-vlan5` 192.168.5.1/24 | 10.0.5.0/24 |
+  | 10 trusted | `br-vlan10` 192.168.10.1/24 | 10.0.10.0/24 |
+  | 20 guest | **`wlan0` 192.168.20.1/24 — no bridge, no tagged VLAN** | 10.0.20.0/24 |
+  | 30 cloud_native | `br-vlan30` 192.168.30.1/24 | 10.0.30.0/24 |
+  | 40 cam | `br-vlan40` 192.168.40.1/24 | 10.0.40.0/24 |
+  | 50 iot | `br-vlan50` 192.168.50.1/24 | 10.0.50.0/24 |
+  | 60 services | `br-vlan60` 192.168.60.1/24 | 10.0.60.0/24 |
+  | — | `wlan1` 192.168.88.1/24 (Alfa AP) | not modelled |
+
+  The "VID matches the third octet" rule holds on both sides; only the prefix differs. The
+  renderer emits `SubnetCIDR` straight from the database, so a ruleset applied today would filter
+  segments this box does not have — every rule would match nothing, and the forward chain's
+  default drop would take every packet. **This must be resolved before Step 8.**
+
+  Note VID 20: guest is a raw radio at 192.168.20.1, not a bridge and not a tagged VLAN,
+  consistent with the approved second-SSID exception. Its `VLAN` row still needs a correct
+  `SubnetCIDR` because the renderer builds `@lan_subnets` from every deployed VLAN.
 
 ### 2.2 dnsmasq reservations — SIGHUP, not restart
 
@@ -120,7 +175,35 @@ suricata --build-info | grep -iE '^Version|NFQ|AF_PACKET'; ls -l /var/log/surica
 
 ---
 
-## 3. Revised finding: iptables now, nftables later
+## 3. Reversed 2026-08-07: nftables now, ipset never
+
+**The preflight run on the appliance inverted both facts this section was built on.**
+`/usr/sbin/ipset` does not exist. `/usr/sbin/nft` does, and is executable. Everything below the
+horizontal rule is the superseded reasoning, kept because it explains why the code targets the
+interfaces it does.
+
+Consequences:
+
+- **`IpsetManager` drops ipset and uses an nft set with a native timeout.** The interface is
+  unchanged — `GrantInternetWindow` / `RevokeInternetWindow` / `ActiveWindows` still describe a
+  timed grant — so only the implementation swaps. `linux.InternetWindowSet` becomes a set inside
+  the rendered `inet securityhub` table rather than a standalone ipset, and
+  `ParseIpsetSave` is replaced by parsing `nft -j list set`. This is the arrangement the original
+  §3 recommended and then withdrew for want of a binary; the binary is here.
+- **Step 8 is gated on nothing.** It stays last purely for blast radius.
+- **Nothing else moves.** The renderer already emits nftables, which is now the only filter
+  backend the appliance will use.
+
+Two things to confirm before Step 6 writes anything: that `nft --version` runs (the binary is
+only 68 KB), and that the set survives the whole-ruleset replace `Apply` performs — a set
+declared in the rendered table is flushed with it, so timed grants must either be re-rendered
+from the database each apply or live in a table `Apply` does not touch. **The second is
+correct**: grants expire in kernel time, and re-rendering them would reset every countdown on an
+unrelated firewall change.
+
+---
+
+### Superseded reasoning (kept for the record)
 
 My earlier suggestion (drop ipset, use native nft set timeouts) is **wrong for this image** and
 is withdrawn. There is no `nft` binary, so:

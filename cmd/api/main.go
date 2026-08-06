@@ -90,7 +90,9 @@ const version = "0.3.0-mockup"
 //	@tag.name dns
 //	@tag.description Observed domains per device.
 //	@tag.name wifi
-//	@tag.description Radio configuration. There is exactly one SSID by design.
+//	@tag.description Radio configuration. One SSID carries every classified segment, because a device is moved
+//	@tag.description between segments by changing the VLAN its PSK maps to. A separate guest-only SSID on its own
+//	@tag.description radio is the single approved exception; it is never a reclassification target.
 //	@tag.name system
 //	@tag.description Appliance status, OUI lookup and whole-appliance operations.
 
