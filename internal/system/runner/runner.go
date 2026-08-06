@@ -85,10 +85,20 @@ func (e *Exec) Allowed() []string {
 	return out
 }
 
+// Missing reports allow-listed paths this host cannot actually run.
+//
+// Existence is not enough: a file that is present but not executable, or a directory sitting
+// where a binary should be, passes a bare os.Stat and then fails at exec time — which reports
+// the capability as available right up until the moment it is used. Stat follows symlinks, so a
+// binary reached through one is judged by its target.
 func (e *Exec) Missing() []string {
 	var missing []string
 	for p := range e.allowed {
-		if _, err := os.Stat(p); err != nil {
+		info, err := os.Stat(p)
+		switch {
+		case err != nil:
+			missing = append(missing, p)
+		case info.IsDir(), info.Mode().Perm()&0o111 == 0:
 			missing = append(missing, p)
 		}
 	}

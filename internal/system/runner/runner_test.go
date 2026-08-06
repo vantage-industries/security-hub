@@ -3,6 +3,10 @@ package runner
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +145,40 @@ func TestMissingReportsAbsentBinaries(t *testing.T) {
 	}
 	if len(e.Allowed()) != 2 {
 		t.Fatalf("Allowed() = %v", e.Allowed())
+	}
+}
+
+// A present-but-unrunnable path is the failure mode that reads as success: the probed appliance
+// carried a /usr/sbin/nft that existed and could not be executed, and a bare existence check
+// reported the capability as available right up until something tried to use it.
+func TestMissingReportsPresentButUnrunnablePaths(t *testing.T) {
+	dir := t.TempDir()
+
+	notExecutable := filepath.Join(dir, "not-executable")
+	if err := os.WriteFile(notExecutable, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	directory := filepath.Join(dir, "a-directory")
+	if err := os.Mkdir(directory, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	executable := filepath.Join(dir, "executable")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	e, err := New([]string{notExecutable, directory, executable})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	missing := e.Missing()
+	want := []string{directory, executable, notExecutable}
+	sort.Strings(want)
+	want = slices.DeleteFunc(want, func(p string) bool { return p == executable })
+
+	if !slices.Equal(missing, want) {
+		t.Fatalf("Missing() = %v, want %v", missing, want)
 	}
 }
 
