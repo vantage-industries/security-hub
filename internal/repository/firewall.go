@@ -6,6 +6,7 @@ import (
 	"gorm.io/gorm"
 
 	"security-hub/internal/models"
+	"security-hub/internal/system"
 )
 
 type FirewallRuleFilter struct {
@@ -230,6 +231,22 @@ func ActiveInternetWindows(db *gorm.DB, now time.Time) ([]InternetWindow, error)
 		Where("firewall_rules.expires_at IS NOT NULL AND firewall_rules.expires_at > ?", now).
 		Where("firewall_rules.dst_ip <> '' AND firewall_rules.dst_ip = leases.ip_address").
 		Order("ip_address asc").
+		Scan(&out).Error
+	return out, translate(err)
+}
+
+// StaticReservations returns every current lease marked static — the desired contents of
+// dnsmasq's reservation file. The device's display name rides along as the hostname, which is
+// what makes a reserved device resolvable by name on the LAN.
+func StaticReservations(db *gorm.DB) ([]system.Reservation, error) {
+	var out []system.Reservation
+	err := db.Model(&models.IPLease{}).
+		Select("ip_leases.mac as mac, ip_leases.ip_address as ip_address, "+
+			"ip_leases.vlan_id as vlan_id, devices.display_name as hostname").
+		Joins("JOIN devices ON devices.id = ip_leases.device_id AND devices.deleted_at IS NULL").
+		Where("ip_leases.is_static = ? AND ip_leases.is_current = ?", true, true).
+		Where("ip_leases.mac <> ''").
+		Order("mac asc").
 		Scan(&out).Error
 	return out, translate(err)
 }

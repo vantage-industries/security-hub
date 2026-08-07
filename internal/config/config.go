@@ -70,9 +70,14 @@ func (c SystemConfig) ReconcileInterval() time.Duration {
 // SystemPathsConfig locates the files the linux backend reads. Wrong values are not fatal:
 // the preflight probe reports each missing path by name through GET /system/status.
 type SystemPathsConfig struct {
-	DnsmasqLeases  string `mapstructure:"dnsmasq_leases"`
-	SuricataEve    string `mapstructure:"suricata_eve"`
-	HostapdControl string `mapstructure:"hostapd_control"`
+	DnsmasqLeases string `mapstructure:"dnsmasq_leases"`
+	SuricataEve   string `mapstructure:"suricata_eve"`
+	// DnsmasqReservations is the dhcp-hostsfile this API owns exclusively. dnsmasq re-reads it
+	// on SIGHUP but re-reads its config only on restart, so the `dhcp-hostsfile=` directive
+	// naming this path must be added to the config once, by hand, before reservations take
+	// effect. Everything after that is a file write and a signal, with no lease dropped.
+	DnsmasqReservations string `mapstructure:"dnsmasq_reservations"`
+	HostapdControl      string `mapstructure:"hostapd_control"`
 }
 
 type NetworkConfig struct {
@@ -229,6 +234,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("system.reconcile_wait_ms", 2000)
 	v.SetDefault("system.reconcile_interval_seconds", 30)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
+	v.SetDefault("system.paths.dnsmasq_reservations", "/etc/dnsmasq.d/securityhub-reservations")
 	v.SetDefault("system.paths.suricata_eve", "/var/log/suricata/eve.json")
 	v.SetDefault("system.paths.hostapd_control", "/var/run/hostapd")
 

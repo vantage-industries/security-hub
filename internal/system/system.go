@@ -69,10 +69,23 @@ type HostapdManager interface {
 	ConnectedStations(ctx context.Context) ([]Station, error)
 }
 
+// Reservation is one static address assignment: this MAC always gets this address.
+type Reservation struct {
+	MAC       string
+	IPAddress string
+	VLANID    uint
+	Hostname  string
+}
+
 // DHCPManager controls DHCP reservations and reports active leases.
+//
+// Reservations are declared as a whole set rather than one at a time. The original interface
+// had SetReservation/RemoveReservation, but dnsmasq's reservation file is a rendered artifact
+// like every other piece of kernel-adjacent state here: writing it wholesale from the database
+// is simpler than a read-modify-write per device, and it is self-healing — a file lost to a
+// reflash or edited by hand converges back on the next pass instead of drifting forever.
 type DHCPManager interface {
-	SetReservation(ctx context.Context, mac, ip string, vid uint) error
-	RemoveReservation(ctx context.Context, mac string) error
+	SyncReservations(ctx context.Context, reservations []Reservation) error
 	ActiveLeases(ctx context.Context) ([]Lease, error)
 }
 

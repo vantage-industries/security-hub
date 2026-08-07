@@ -186,7 +186,7 @@ func (s *DeviceService) RevokePSK(ctx context.Context, deviceID string, actor au
 }
 
 func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, actor auth.Actor) error {
-	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
+	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, deviceID)
 		if err != nil {
 			return translateNotFound(err, ErrDeviceNotFound)
@@ -211,8 +211,10 @@ func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, ac
 		if err := repository.SetStaticIP(tx, deviceID, ip); err != nil {
 			return translateNotFound(err, ErrNoActiveLease)
 		}
-		if err := s.deps.DHCP.SetReservation(txCtx, lease.MAC, ip, device.VLANID); err != nil {
-			return fmt.Errorf("set dhcp reservation: %w", err)
+		// The reservation reaches dnsmasq through the reconciler, which renders the whole
+		// hostsfile from the static leases after commit — never from inside this transaction.
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{"from": before, "to": ip})
@@ -225,10 +227,15 @@ func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, ac
 		}.WithActor(actor))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.rec.Kick()
+	return nil
 }
 
 func (s *DeviceService) ClearStaticIP(ctx context.Context, deviceID string, actor auth.Actor) error {
-	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
+	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		lease, err := repository.GetCurrentDeviceLease(tx, deviceID)
 		if err != nil {
 			return translateNotFound(err, ErrNoActiveLease)
@@ -236,8 +243,8 @@ func (s *DeviceService) ClearStaticIP(ctx context.Context, deviceID string, acto
 		if err := repository.ClearStaticIP(tx, deviceID); err != nil {
 			return translateNotFound(err, ErrNoActiveLease)
 		}
-		if err := s.deps.DHCP.RemoveReservation(txCtx, lease.MAC); err != nil {
-			return fmt.Errorf("remove dhcp reservation: %w", err)
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{"released": lease.IPAddress})
@@ -250,6 +257,11 @@ func (s *DeviceService) ClearStaticIP(ctx context.Context, deviceID string, acto
 		}.WithActor(actor))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.rec.Kick()
+	return nil
 }
 
 func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string, minutes int, actor auth.Actor) (models.FirewallRule, error) {

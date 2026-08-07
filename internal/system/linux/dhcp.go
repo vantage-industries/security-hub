@@ -15,27 +15,33 @@ import (
 	"security-hub/internal/database"
 	"security-hub/internal/models"
 	"security-hub/internal/system"
+	"security-hub/internal/system/runner"
 )
 
-// DHCP is the real system.DHCPManager for reads. Only ActiveLeases is real here (Step 4);
-// SetReservation and RemoveReservation still delegate to the embedded fallback until Step 7
-// lands the dhcp-hostsfile writer plus SIGHUP.
+// DHCP is the real system.DHCPManager: ActiveLeases reads dnsmasq's lease file (Step 4) and
+// SyncReservations renders its dhcp-hostsfile and signals it (Step 7).
+//
+// One operator step stands behind the writer: dnsmasq re-reads a hostsfile on SIGHUP but only
+// re-reads its *config* on restart, so the `dhcp-hostsfile=` directive naming reservationPath
+// has to exist in the config before any of this takes effect. That directive is added once, by
+// hand, with one restart; from then on every reservation is a file write and a signal, with no
+// daemon restart and no lease dropped.
 type DHCP struct {
-	system.DHCPManager // fallback for the reservation writes
-
-	db        *gorm.DB
-	leasePath string
+	db              *gorm.DB
+	run             runner.Runner
+	leasePath       string
+	reservationPath string
 }
 
-// NewDHCP builds a DHCP reading leasePath (dnsmasq's lease file, per system.paths in config)
-// and resolving VLANs against db.
+// NewDHCP builds a DHCP reading leasePath (dnsmasq's lease file, per system.paths in config),
+// writing reservationPath, and resolving VLANs against db.
 //
 // db is only the fallback: the query in ActiveLeases resolves its handle through
 // database.FromContext, so a read performed inside a caller's transaction joins it. With
 // SetMaxOpenConns(1) a read blocks on the single connection just as readily as a write, and
 // deadlocking against the caller's own transaction is not a theoretical concern.
-func NewDHCP(fallback system.DHCPManager, db *gorm.DB, leasePath string) *DHCP {
-	return &DHCP{DHCPManager: fallback, db: db, leasePath: leasePath}
+func NewDHCP(db *gorm.DB, run runner.Runner, leasePath, reservationPath string) *DHCP {
+	return &DHCP{db: db, run: run, leasePath: leasePath, reservationPath: reservationPath}
 }
 
 var _ system.DHCPManager = (*DHCP)(nil)

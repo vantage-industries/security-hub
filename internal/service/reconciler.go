@@ -198,9 +198,13 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 	// loop: two set reads and whatever add/delete the difference calls for.
 	r.applyMu.Lock()
 	windowErr := r.convergeWindows(ctx)
+	reservationErr := r.convergeReservations(ctx)
 	r.applyMu.Unlock()
 	if windowErr != nil {
 		slog.ErrorContext(ctx, "reconciler: converge internet windows", "error", windowErr)
+	}
+	if reservationErr != nil {
+		slog.ErrorContext(ctx, "reconciler: converge dhcp reservations", "error", reservationErr)
 	}
 
 	if state.RollbackHold || state.DesiredGeneration <= state.AppliedGeneration {
@@ -238,10 +242,14 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		r.recordFailure(ctx, target, "hostapd", err, firstFailureForTarget)
 		return true
 	}
-	// A window that could not be granted is reported against this generation, since the
-	// operator's grant is part of what this pass was asked to make true.
+	// A window or reservation that could not be declared is reported against this generation,
+	// since the operator's grant is part of what this pass was asked to make true.
 	if windowErr != nil {
 		r.recordFailure(ctx, target, "windows", windowErr, firstFailureForTarget)
+		return true
+	}
+	if reservationErr != nil {
+		r.recordFailure(ctx, target, "reservations", reservationErr, firstFailureForTarget)
 		return true
 	}
 
@@ -321,6 +329,21 @@ func (r *FirewallReconciler) convergeWindows(ctx context.Context) error {
 		if err := r.deps.Windows.GrantInternetWindow(ctx, k.vid, k.ip, remaining); err != nil {
 			return fmt.Errorf("grant window for %s in vlan %d: %w", k.ip, k.vid, err)
 		}
+	}
+	return nil
+}
+
+// convergeReservations declares dnsmasq's whole reservation set from the static leases in the
+// database. Like the window sets, it is idempotent and cheap, and the implementation skips the
+// write and the signal when nothing changed — so running it every pass costs a query and a
+// string comparison, and buys self-healing against a file lost to a reflash or edited by hand.
+func (r *FirewallReconciler) convergeReservations(ctx context.Context) error {
+	reservations, err := repository.StaticReservations(r.deps.DB.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("load static reservations: %w", err)
+	}
+	if err := r.deps.DHCP.SyncReservations(ctx, reservations); err != nil {
+		return fmt.Errorf("sync dhcp reservations: %w", err)
 	}
 	return nil
 }

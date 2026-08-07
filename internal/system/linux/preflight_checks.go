@@ -2,6 +2,7 @@ package linux
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 
 	"security-hub/internal/system"
@@ -14,6 +15,10 @@ type Paths struct {
 	DnsmasqLeases  string // dnsmasq lease file, parsed by DHCPManager.ActiveLeases
 	SuricataEve    string // eve.json, tailed by SuricataReader.RecentEvents
 	HostapdControl string // hostapd control socket directory, used by hostapd_cli
+
+	// DnsmasqReservations is written, not read, so its absence is not a finding — the API
+	// creates it. Its *directory* must exist, which is what the check below reports.
+	DnsmasqReservations string
 }
 
 // optionalBinaries are allow-listed but not required for the currently implemented steps; a
@@ -93,6 +98,7 @@ func BuildPreflightChecks(
 		{paths.DnsmasqLeases, "DHCPManager.ActiveLeases reads this lease file"},
 		{paths.SuricataEve, "SuricataReader.RecentEvents tails this log"},
 		{paths.HostapdControl, "hostapd_cli talks to this control socket directory"},
+		{reservationDir(paths.DnsmasqReservations), "the DHCP reservation file is written into this directory"},
 	} {
 		if p.path == "" {
 			continue
@@ -105,4 +111,14 @@ func BuildPreflightChecks(
 	}
 
 	return checks
+}
+
+// reservationDir reports the directory the reservation file lives in. The file itself is
+// created by the API, so probing for it would report a finding on every appliance that has
+// never had a reservation; the directory is what must already exist.
+func reservationDir(path string) string {
+	if path == "" {
+		return ""
+	}
+	return filepath.Dir(path)
 }

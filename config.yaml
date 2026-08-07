@@ -53,6 +53,11 @@ system:
   # preflight block of GET /system/status, never silently ignored.
   paths:
     dnsmasq_leases: /var/lib/misc/dnsmasq.leases
+    # The dhcp-hostsfile this API owns exclusively. dnsmasq re-reads it on SIGHUP but re-reads
+    # its config only on restart, so add `dhcp-hostsfile=<this path>` to the dnsmasq config once
+    # by hand and restart it once. Every reservation after that is a file write plus a signal,
+    # with no daemon restart and no lease dropped.
+    dnsmasq_reservations: /etc/dnsmasq.d/securityhub-reservations
     suricata_eve: /var/log/suricata/eve.json
     hostapd_control: /var/run/hostapd
 

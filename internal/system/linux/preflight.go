@@ -37,8 +37,11 @@ func (p *PreflightReporter) Preflight(ctx context.Context) (system.PreflightRepo
 	modulesText, _ := os.ReadFile("/proc/modules")
 	modules := ParseModules(string(modulesText))
 
-	pathExists := make(map[string]bool, 3)
-	for _, path := range []string{p.paths.DnsmasqLeases, p.paths.SuricataEve, p.paths.HostapdControl} {
+	pathExists := make(map[string]bool, 4)
+	for _, path := range []string{
+		p.paths.DnsmasqLeases, p.paths.SuricataEve, p.paths.HostapdControl,
+		reservationDir(p.paths.DnsmasqReservations),
+	} {
 		if path == "" {
 			continue
 		}
