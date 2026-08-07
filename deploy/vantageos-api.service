@@ -1,0 +1,50 @@
+[Unit]
+Description=SecurityHub API
+Documentation=https://github.com/wegrzynm/security-hub
+# The API renders the firewall, so it must not start before the interfaces it
+# names exist. It does not depend on vantageos-router.service: that unit is the
+# ruleset this one replaces, and both running is the one outcome to avoid.
+After=network-online.target systemd-networkd.service dnsmasq.service
+Wants=network-online.target
+Conflicts=vantageos-router.service
+
+[Service]
+Type=exec
+# The config is read from the working directory, so pinning it here is what
+# stops a service started from elsewhere silently falling back to defaults —
+# which on this appliance means no legacy-table retirement and no LAN
+# management rule.
+WorkingDirectory=/etc/securityhub
+ExecStart=/usr/bin/security_hub
+Restart=on-failure
+RestartSec=5s
+
+# Not root. CAP_NET_ADMIN applies the ruleset and the window sets; CAP_SYS_BOOT
+# is what POST /system/reboot and the factory reset need. Nothing else is
+# granted, and NoNewPrivileges stops the exec'd nft/hostapd_cli/systemctl
+# regaining anything.
+User=securityhub
+Group=securityhub
+AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_BOOT
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_BOOT
+NoNewPrivileges=yes
+
+# The database, the rendered generations and the two files the API owns. Every
+# other path is read-only or invisible.
+StateDirectory=securityhub
+ReadWritePaths=/var/lib/securityhub /etc/dnsmasq.d /etc/hostapd
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
