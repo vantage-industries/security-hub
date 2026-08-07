@@ -65,19 +65,27 @@ func (h *Hostapd) SyncAssignments(ctx context.Context, assignments []system.PSKA
 	}
 	secrets := ParsePSKFile(string(existing))
 
+	// Held across the entry loop below because warnedMissing is read and written there too.
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	for id, psk := range h.pending {
 		secrets[id] = psk
 	}
 	placed := make([]string, 0, len(h.pending))
-	h.mu.Unlock()
 
 	entries := make([]PSKEntry, 0, len(assignments))
 	for _, a := range assignments {
 		passphrase, ok := secrets[a.PSKID]
 		if !ok {
-			slog.WarnContext(ctx, "hostapd: no passphrase for assignment; the device cannot "+
-				"associate until its PSK is rotated", "psk_id", a.PSKID, "vid", a.VLANID)
+			// Warn once per identifier. This is a durable condition, not an event: a PSK with
+			// no passphrase — a seeded placeholder, or one whose secret was lost to a crash
+			// before it reached the file — stays that way until someone rotates it. Repeating
+			// the warning on every convergence pass would bury the failures that are new.
+			if _, warned := h.warnedMissing[a.PSKID]; !warned {
+				h.warnedMissing[a.PSKID] = struct{}{}
+				slog.WarnContext(ctx, "hostapd: no passphrase for assignment; the device cannot "+
+					"associate until its PSK is rotated", "psk_id", a.PSKID, "vid", a.VLANID)
+			}
 			continue
 		}
 		entries = append(entries, PSKEntry{PSKID: a.PSKID, VLANID: a.VLANID, Passphrase: passphrase})
@@ -105,11 +113,9 @@ func (h *Hostapd) SyncAssignments(ctx context.Context, assignments []system.PSKA
 
 	// Only drop a pending secret once it is durably in the file and hostapd has taken it.
 	// Clearing earlier would lose a credential to a failed write with nothing left to retry.
-	h.mu.Lock()
 	for _, id := range placed {
 		delete(h.pending, id)
 	}
-	h.mu.Unlock()
 
 	slog.InfoContext(ctx, "hostapd: assignments synced", "entries", len(entries))
 	return nil

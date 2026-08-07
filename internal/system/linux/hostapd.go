@@ -31,12 +31,16 @@ type Hostapd struct {
 	// commit, so this is where a freshly minted secret lives in between.
 	mu      sync.Mutex
 	pending map[string]string
+	// warnedMissing remembers which assignments have already been reported as having no
+	// passphrase, so a durable condition is stated once rather than on every pass.
+	warnedMissing map[string]struct{}
 }
 
 func NewHostapd(run runner.Runner, controlDir, iface, pskFilePath string) *Hostapd {
 	return &Hostapd{
 		run: run, controlDir: controlDir, iface: iface, pskFilePath: pskFilePath,
-		pending: make(map[string]string),
+		pending:       make(map[string]string),
+		warnedMissing: make(map[string]struct{}),
 	}
 }
 
