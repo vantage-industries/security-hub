@@ -61,11 +61,28 @@ type FirewallRenderer interface {
 	Rollback(ctx context.Context, generation int) error
 }
 
+// PSKAssignment is one entry of the desired wpa_psk_file: which segment a PSK steers into.
+type PSKAssignment struct {
+	PSKID  string
+	VLANID uint
+}
+
+// HostapdManager controls the access point: minting per-device credentials, declaring which
+// segment each steers into, and reporting who is associated.
+//
+// SyncAssignments replaces the original RevokePSK/AssignVLAN/Reload trio. The wpa_psk_file is
+// rendered whole from the given set, so revocation is the absence of an entry rather than an
+// edit, and the file cannot accumulate credentials for devices that no longer exist.
+//
+// GeneratePSK deliberately does not write anything. It mints the secret, hands it to the caller
+// once, and holds it until the next SyncAssignments places it in the file — which keeps it out
+// of the database (where it must never be) and out of the caller's transaction (where a file
+// write and a daemon reload must never be). A crash before that convergence loses the secret,
+// and the device needs another rotation: the fail-safe direction, since the alternative is a
+// credential nobody can account for.
 type HostapdManager interface {
 	GeneratePSK(ctx context.Context, deviceID string) (psk string, pskID string, err error)
-	RevokePSK(ctx context.Context, pskID string) error
-	AssignVLAN(ctx context.Context, pskID string, vid uint) error
-	Reload(ctx context.Context) error
+	SyncAssignments(ctx context.Context, assignments []PSKAssignment) error
 	ConnectedStations(ctx context.Context) ([]Station, error)
 }
 

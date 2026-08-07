@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"sort"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,12 +16,14 @@ import (
 )
 
 // HostapdManager is the mock system.HostapdManager. Nothing here touches hostapd_cli or
-// wpa_psk_file; GeneratePSK is the one method that must still be real, since the
-// secret it returns is handed to the caller exactly once and never persisted.
-type HostapdManager struct{}
+// wpa_psk_file; GeneratePSK is the one method that must still be real, since the secret it
+// returns is handed to the caller exactly once and never persisted.
+type HostapdManager struct {
+	mu          sync.Mutex
+	assignments []system.PSKAssignment
+}
 
-// NewHostapdManager builds a HostapdManager. It takes nothing because the mock has no state to
-// track between calls beyond the PSK it generates and immediately forgets.
+// NewHostapdManager builds a HostapdManager.
 func NewHostapdManager() *HostapdManager { return &HostapdManager{} }
 
 var _ system.HostapdManager = (*HostapdManager)(nil)
@@ -32,8 +36,6 @@ const pskEntropyBytes = 32
 // pskID because DevicePSK.PSKID and Device.PSKID need something to store — the raw secret itself
 // is never persisted.
 func (m *HostapdManager) GeneratePSK(ctx context.Context, deviceID string) (psk string, pskID string, err error) {
-	// TODO(system): write a wpa_psk_file entry (pskID -> psk, dynamic_vlan target) and reload
-	// hostapd, instead of only minting the value and handing it back.
 	buf := make([]byte, pskEntropyBytes)
 	if _, err := rand.Read(buf); err != nil {
 		return "", "", fmt.Errorf("generate PSK entropy: %w", err)
@@ -44,27 +46,28 @@ func (m *HostapdManager) GeneratePSK(ctx context.Context, deviceID string) (psk 
 	return psk, pskID, nil
 }
 
-// RevokePSK is a no-op beyond logging. The database-side revocation (DevicePSK.Status,
-// Device.PSKID -> nil) is the caller's job; this only represents the hostapd side of it.
-func (m *HostapdManager) RevokePSK(ctx context.Context, pskID string) error {
-	// TODO(system): remove the wpa_psk_file entry for pskID and reload hostapd so the station can
-	// no longer associate.
-	slog.InfoContext(ctx, "mock hostapd: revoke PSK", "psk_id", pskID)
+// SyncAssignments records the declared mapping so a test can assert what the reconciler asked
+// for. A real implementation renders the wpa_psk_file from exactly this set and reloads.
+func (m *HostapdManager) SyncAssignments(ctx context.Context, assignments []system.PSKAssignment) error {
+	// TODO(system): render wpa_psk_file from the assignments and hostapd_cli reload_wpa_psk.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.assignments = make([]system.PSKAssignment, len(assignments))
+	copy(m.assignments, assignments)
+	sort.Slice(m.assignments, func(i, j int) bool { return m.assignments[i].PSKID < m.assignments[j].PSKID })
+
+	slog.InfoContext(ctx, "mock hostapd: assignments synced", "count", len(assignments))
 	return nil
 }
 
-// AssignVLAN is a no-op beyond logging.
-func (m *HostapdManager) AssignVLAN(ctx context.Context, pskID string, vid uint) error {
-	// TODO(system): rewrite the wpa_psk_file dynamic_vlan mapping for pskID and reload hostapd.
-	slog.InfoContext(ctx, "mock hostapd: assign VLAN", "psk_id", pskID, "vid", vid)
-	return nil
-}
-
-// Reload is a no-op beyond logging.
-func (m *HostapdManager) Reload(ctx context.Context) error {
-	// TODO(system): invoke hostapd_cli reload_wpa_psk (or equivalent) against the running daemon.
-	slog.InfoContext(ctx, "mock hostapd: reload")
-	return nil
+// Assignments exposes the current mapping. Not part of the interface; tests use it.
+func (m *HostapdManager) Assignments() []system.PSKAssignment {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]system.PSKAssignment, len(m.assignments))
+	copy(out, m.assignments)
+	return out
 }
 
 // ConnectedStations returns one plausible synthetic association. The station is the seeded

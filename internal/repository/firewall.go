@@ -251,16 +251,10 @@ func StaticReservations(db *gorm.DB) ([]system.Reservation, error) {
 	return out, translate(err)
 }
 
-// PSKAssignment is one row of the desired hostapd mapping: which VLAN each live PSK steers to.
-type PSKAssignment struct {
-	PSKID  string
-	VLANID uint
-}
-
 // ListPSKAssignments returns the entire desired wpa_psk_file content — every active device
 // holding a PSK — which is what the reconciler converges hostapd toward.
-func ListPSKAssignments(db *gorm.DB) ([]PSKAssignment, error) {
-	var out []PSKAssignment
+func ListPSKAssignments(db *gorm.DB) ([]system.PSKAssignment, error) {
+	var out []system.PSKAssignment
 	err := db.Model(&models.Device{}).
 		Select("psk_id as psk_id, vlan_id as vlan_id").
 		Where("psk_id IS NOT NULL AND is_active = ?", true).

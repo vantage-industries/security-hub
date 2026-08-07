@@ -78,6 +78,10 @@ type SystemPathsConfig struct {
 	// effect. Everything after that is a file write and a signal, with no lease dropped.
 	DnsmasqReservations string `mapstructure:"dnsmasq_reservations"`
 	HostapdControl      string `mapstructure:"hostapd_control"`
+	// HostapdPSKFile is the wpa_psk_file this API renders. It is the sole store for device
+	// passphrases — the database holds identifiers and segments, never secrets — so it is
+	// written 0600 and never re-derived, only read back and re-rendered.
+	HostapdPSKFile string `mapstructure:"hostapd_psk_file"`
 }
 
 type NetworkConfig struct {
@@ -237,6 +241,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("system.paths.dnsmasq_reservations", "/etc/dnsmasq.d/securityhub-reservations")
 	v.SetDefault("system.paths.suricata_eve", "/var/log/suricata/eve.json")
 	v.SetDefault("system.paths.hostapd_control", "/var/run/hostapd")
+	v.SetDefault("system.paths.hostapd_psk_file", "/etc/hostapd/securityhub-wpa-psk")
 
 	v.SetDefault("network.wan_interface", "eth0")
 	v.SetDefault("network.dns_interception", true)

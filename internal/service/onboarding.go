@@ -113,9 +113,10 @@ func (s *OnboardingService) revokePSK(ctx context.Context, tx *gorm.DB, device m
 	if device.PSKID == nil {
 		return nil
 	}
-	if err := s.deps.Hostapd.RevokePSK(ctx, *device.PSKID); err != nil {
-		return fmt.Errorf("revoke psk on the access point: %w", err)
-	}
+	// The access point learns of the revocation through the reconciler, which renders the
+	// wpa_psk_file from the PSKs still active in the database: a revoked credential is simply
+	// absent from the next render. Calling hostapd here would put a file write and a daemon
+	// reload inside the caller's transaction.
 	if err := repository.RevokeDevicePSK(tx, *device.PSKID, reason, nowUTC()); err != nil &&
 		!errors.Is(err, repository.ErrNotFound) {
 		// A missing history row is tolerable — the device may predate PSK tracking — but a real

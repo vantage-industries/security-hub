@@ -375,9 +375,9 @@ type flakyHostapd struct {
 	healed atomic.Bool
 }
 
-func (f *flakyHostapd) AssignVLAN(ctx context.Context, pskID string, vid uint) error {
+func (f *flakyHostapd) SyncAssignments(ctx context.Context, assignments []system.PSKAssignment) error {
 	if f.healed.Load() {
-		return f.HostapdManager.AssignVLAN(ctx, pskID, vid)
+		return f.HostapdManager.SyncAssignments(ctx, assignments)
 	}
 	return errors.New("hostapd refused the VLAN assignment")
 }

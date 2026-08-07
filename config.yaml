@@ -60,6 +60,11 @@ system:
     dnsmasq_reservations: /etc/dnsmasq.d/securityhub-reservations
     suricata_eve: /var/log/suricata/eve.json
     hostapd_control: /var/run/hostapd
+    # The wpa_psk_file this API renders. It is the ONLY store for device passphrases — the
+    # database holds identifiers and segments, never secrets — so it is written 0600 and read
+    # back on every convergence rather than re-derived. Add `wpa_psk_file=<this path>` to the
+    # hostapd config for the per-device-PSK BSS.
+    hostapd_psk_file: /etc/hostapd/securityhub-wpa-psk
 
 network:
   wan_interface: eth0

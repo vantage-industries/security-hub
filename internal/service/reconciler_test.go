@@ -37,9 +37,9 @@ type countingHostapd struct {
 	assigns atomic.Int32
 }
 
-func (c *countingHostapd) AssignVLAN(ctx context.Context, pskID string, vid uint) error {
+func (c *countingHostapd) SyncAssignments(ctx context.Context, assignments []system.PSKAssignment) error {
 	c.assigns.Add(1)
-	return c.HostapdManager.AssignVLAN(ctx, pskID, vid)
+	return c.HostapdManager.SyncAssignments(ctx, assignments)
 }
 
 func bumpDesired(t *testing.T, db *gorm.DB) int {

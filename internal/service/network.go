@@ -223,8 +223,10 @@ func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) 
 		}
 		updated = settings
 
-		if err := s.deps.Hostapd.Reload(txCtx); err != nil {
-			return fmt.Errorf("reload hostapd: %w", err)
+		// Radio settings reach hostapd through the reconciler's next pass, not from inside
+		// this transaction.
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{
@@ -239,6 +241,9 @@ func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) 
 		}.WithActor(req.Actor))
 		return err
 	})
+	if err == nil {
+		s.rec.Kick()
+	}
 	return updated, err
 }
 

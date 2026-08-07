@@ -265,13 +265,8 @@ func (r *FirewallReconciler) convergeHostapd(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list psk assignments: %w", err)
 	}
-	for _, a := range assignments {
-		if err := r.deps.Hostapd.AssignVLAN(ctx, a.PSKID, a.VLANID); err != nil {
-			return fmt.Errorf("assign vlan %d for psk %s: %w", a.VLANID, a.PSKID, err)
-		}
-	}
-	if err := r.deps.Hostapd.Reload(ctx); err != nil {
-		return fmt.Errorf("reload hostapd: %w", err)
+	if err := r.deps.Hostapd.SyncAssignments(ctx, assignments); err != nil {
+		return fmt.Errorf("sync psk assignments: %w", err)
 	}
 	return nil
 }
