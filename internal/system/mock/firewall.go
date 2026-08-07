@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,6 +128,23 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 		b.WriteString("\t\ttype ipv4_addr\n")
 		b.WriteString("\t\tflags interval\n")
 		fmt.Fprintf(&b, "\t\telements = { %s }\n", strings.Join(subnets, ", "))
+		b.WriteString("\t}\n\n")
+	}
+
+	// One timed-access set per segment whose policy denies the internet by default. They are
+	// declared here, empty, and never populated by the renderer: their contents are grants with
+	// live countdowns, and rendering elements into them would reset every device's remaining
+	// time on an unrelated firewall change. The reconciler fills them, and refills them after an
+	// apply — nft replaces a table wholesale, which empties every set it contains.
+	//
+	// A segment that permits the internet outright needs no set: there is nothing to grant.
+	for _, vlan := range vlanRows {
+		if !segmentUsesWindows(vlan, rules) {
+			continue
+		}
+		fmt.Fprintf(&b, "\tset %s_window {\n", vlan.Name)
+		b.WriteString("\t\ttype ipv4_addr\n")
+		b.WriteString("\t\tflags timeout\n")
 		b.WriteString("\t}\n\n")
 	}
 
@@ -311,6 +329,23 @@ func renderForwardRule(rule models.FirewallRule, vlans map[uint]models.VLAN, dev
 
 	proto := protocolExpr(rule.Protocol, rule.DstPort)
 
+	// A timed grant is rendered as a set membership test rather than a literal address. The
+	// rule is then permanent and the *membership* expires, which is the whole point: the kernel
+	// owns the countdown, so a hung process cannot leave a device with indefinite internet.
+	if rule.ExpiresAt != nil && rule.Scope == models.ScopeDevice && rule.DeviceID != nil {
+		if vlan, ok := windowVLANFor(rule, vlans, deviceAddr); ok {
+			parts := []string{}
+			if src := fmt.Sprintf("iifname %q", vlan.InterfaceName); vlan.InterfaceName != "" {
+				parts = append(parts, src)
+			}
+			parts = append(parts,
+				fmt.Sprintf("ip saddr @%s_window", vlan.Name),
+				string(rule.Action),
+				"comment", strconv.Quote(fmt.Sprintf("rule:%d origin:%s timed window", rule.ID, rule.Origin)))
+			return strings.Join(parts, " ")
+		}
+	}
+
 	comment := fmt.Sprintf("rule:%d origin:%s", rule.ID, rule.Origin)
 	if rule.DstDomain != "" {
 		comment += " domain:" + rule.DstDomain
@@ -448,4 +483,48 @@ func ifaceKeyword(field string) string {
 		return "iifname"
 	}
 	return "oifname"
+}
+
+// segmentUsesWindows reports whether a segment needs a timed-access set: it does when its
+// policy denies internet egress, since a window is the exception to that denial. A segment that
+// permits the internet outright has nothing to grant, and declaring an empty set for it would
+// leave a kernel object no rule ever reads.
+func segmentUsesWindows(vlan models.VLAN, rules []models.FirewallRule) bool {
+	for _, r := range rules {
+		if r.Scope != models.ScopeVLAN || r.VLANID == nil || *r.VLANID != vlan.VID {
+			continue
+		}
+		if r.Direction == models.DirectionEgress && r.DstZone == "internet" && r.Action != models.ActionAccept {
+			return true
+		}
+	}
+	return false
+}
+
+// windowVLANFor resolves the segment a timed grant belongs to, by matching the rule's address
+// against the device's current lease. A grant whose device has since moved renders as an
+// ordinary rule rather than pointing at a set in a segment it has left.
+func windowVLANFor(rule models.FirewallRule, vlans map[uint]models.VLAN, deviceAddr map[string]string) (models.VLAN, bool) {
+	ip, ok := deviceAddr[*rule.DeviceID]
+	if !ok || ip != rule.DstIP {
+		return models.VLAN{}, false
+	}
+	for _, vlan := range vlans {
+		if inSubnet(ip, vlan.SubnetCIDR) {
+			return vlan, true
+		}
+	}
+	return models.VLAN{}, false
+}
+
+func inSubnet(ip, cidr string) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return false
+	}
+	return prefix.Contains(addr)
 }

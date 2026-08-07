@@ -24,7 +24,10 @@ func newTestFirewall(t *testing.T, window time.Duration) (*Firewall, *runner.Scr
 	t.Helper()
 	run := runner.NewScripted()
 	run.Respond(nftPath+" list ruleset", "table inet securityhub {\n\t# previous\n}\n")
-	return NewFirewall(stubRenderer{}, run, t.TempDir(), window), run
+	return NewFirewall(stubRenderer{}, run, FirewallOptions{
+		GenerationDir: t.TempDir(), ConfirmWindow: window,
+		Family: "inet", Table: "securityhub",
+	}), run
 }
 
 func nftInvocations(t *testing.T, run *runner.Scripted) []runner.Command {
@@ -57,7 +60,7 @@ func TestApplyPipesTheRulesetThroughStdin(t *testing.T) {
 	}
 	// A ruleset exceeds any argv limit, and /proc/<pid>/cmdline is world-readable — stdin is
 	// the only correct channel for it.
-	if string(applied.Stdin) != ruleset {
+	if !strings.Contains(string(applied.Stdin), ruleset) {
 		t.Errorf("ruleset did not travel via stdin: %q", string(applied.Stdin))
 	}
 	for _, arg := range applied.Args {
@@ -169,9 +172,13 @@ func TestRollbackReplaysTheRecordedGeneration(t *testing.T) {
 	if err := fw.Rollback(context.Background(), 2); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
-	last := nftInvocations(t, run)[len(nftInvocations(t, run))-1]
-	if string(last.Stdin) != gen2 {
+	calls := nftInvocations(t, run)
+	last := calls[len(calls)-1]
+	if !strings.Contains(string(last.Stdin), "# generation two") {
 		t.Errorf("rollback replayed %q, want the recorded generation 2", string(last.Stdin))
+	}
+	if strings.Contains(string(last.Stdin), "# generation three") {
+		t.Error("rollback replayed the newer generation")
 	}
 }
 
@@ -199,5 +206,95 @@ func TestRollbackToAnUnrecordedGenerationFails(t *testing.T) {
 	fw, _ := newTestFirewall(t, 0)
 	if err := fw.Rollback(context.Background(), 99); err == nil {
 		t.Fatal("rolling back to a generation with no recorded ruleset should fail")
+	}
+}
+
+// The ruleset must be installed as a replacement, not merged into whatever is already there.
+// The idiom is `table` (create if absent) then `delete` then the definition, all in one nft
+// transaction — deleting rather than flushing, so chains and sets the new ruleset no longer
+// declares cannot linger and go on matching traffic nobody can account for.
+func TestApplyReplacesTheTableAtomically(t *testing.T) {
+	fw, run := newTestFirewall(t, 0)
+
+	if err := fw.Apply(context.Background(), 1, "table inet securityhub {\n}\n"); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	var installed string
+	for _, c := range nftInvocations(t, run) {
+		if len(c.Args) == 2 && c.Args[0] == "-f" {
+			installed = string(c.Stdin)
+		}
+	}
+	create := strings.Index(installed, "table inet securityhub\n")
+	del := strings.Index(installed, "delete table inet securityhub")
+	body := strings.Index(installed, "table inet securityhub {")
+	if create < 0 || del < 0 || body < 0 {
+		t.Fatalf("transaction is not the atomic replace idiom:\n%s", installed)
+	}
+	if !(create < del && del < body) {
+		t.Errorf("create/delete/define are out of order:\n%s", installed)
+	}
+	if strings.Contains(installed, "flush table") {
+		t.Error("flushing leaves behind chains and sets the new ruleset no longer declares")
+	}
+}
+
+// A malformed ruleset must be caught by `nft -c` before it reaches the kernel. Catching it at
+// apply time means a failed generation the reconciler retries; catching it with the dead-man
+// switch would mean the appliance spent the whole confirm window under a bad ruleset.
+func TestApplyValidatesBeforeInstalling(t *testing.T) {
+	fw, run := newTestFirewall(t, 0)
+
+	if err := fw.Apply(context.Background(), 1, "table inet securityhub {\n}\n"); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	var checkIdx, installIdx = -1, -1
+	for i, c := range nftInvocations(t, run) {
+		switch {
+		case len(c.Args) == 3 && c.Args[0] == "-c":
+			checkIdx = i
+		case len(c.Args) == 2 && c.Args[0] == "-f":
+			installIdx = i
+		}
+	}
+	if checkIdx < 0 {
+		t.Fatalf("no `nft -c` validation before install: %+v", run.Calls())
+	}
+	if installIdx < checkIdx {
+		t.Error("the ruleset was installed before it was validated")
+	}
+}
+
+// The legacy table is retired in the same transaction as the replacement. Two rulesets at the
+// same netfilter hooks are evaluated with no ordering a person can reason about, so this cannot
+// be a separate step someone forgets.
+func TestApplyRetiresTheLegacyTableInTheSameTransaction(t *testing.T) {
+	run := runner.NewScripted()
+	run.Respond(nftPath+" list ruleset", "table ip vantageos {\n}\n")
+	fw := NewFirewall(stubRenderer{}, run, FirewallOptions{
+		GenerationDir: t.TempDir(),
+		Family:        "inet", Table: "securityhub",
+		RetireFamily: "ip", RetireTable: "vantageos",
+	})
+
+	if err := fw.Apply(context.Background(), 1, "table inet securityhub {\n}\n"); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	var installed string
+	for _, c := range nftInvocations(t, run) {
+		if len(c.Args) == 2 && c.Args[0] == "-f" {
+			installed = string(c.Stdin)
+		}
+	}
+	if !strings.Contains(installed, "delete table ip vantageos") {
+		t.Fatalf("the legacy table is not retired:\n%s", installed)
+	}
+	// In the same transaction, and before the replacement is defined.
+	if strings.Index(installed, "delete table ip vantageos") >
+		strings.Index(installed, "table inet securityhub {") {
+		t.Error("the legacy table is retired after the replacement is defined")
 	}
 }

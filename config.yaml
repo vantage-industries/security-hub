@@ -44,11 +44,17 @@ system:
   # radio, so hostapd offers two control sockets; without this, hostapd_cli would query
   # whichever it found first and could report guest associations as identified devices.
   hostapd_interface: wlan1
-  # The deployed ruleset that declares the per-segment internet-window sets
-  # (quarantine_window, cam_window, iot_window). Timed grants are written into those existing
-  # sets — a set no rule matches on would let a window appear to work while changing nothing.
-  nft_family: ip
-  nft_table: vantageos
+  # The table this API owns: rendered, applied and replaced as a unit. The per-segment
+  # internet-window sets live inside it, because nft sets must share a table with the rules
+  # that reference them.
+  nft_family: inet
+  nft_table: securityhub
+  # The legacy table retired in the same nft transaction as the first applied ruleset. On this
+  # appliance that is `ip vantageos`, installed by vantageos-router.service — leaving both live
+  # at the same netfilter hooks gives an evaluation order nobody can reason about. Disable that
+  # unit at the same time, or it reinstates its table on the next boot. Empty retires nothing.
+  retire_nft_family: ip
+  retire_nft_table: vantageos
   # Every applied ruleset is kept here, so a rollback replays exactly what was running rather
   # than re-deriving it from a database that may have moved on.
   firewall_generation_dir: /var/lib/securityhub/generations

@@ -45,12 +45,19 @@ type SystemConfig struct {
 	// safe on a single-BSS appliance.
 	HostapdInterface string `mapstructure:"hostapd_interface"`
 
-	// NftFamily and NftTable locate the deployed ruleset that declares the per-segment
-	// internet-window sets. Timed grants are written into that table's existing sets rather
-	// than a table of our own: a set no rule matches on would let a window appear to work
-	// while changing nothing.
+	// NftFamily and NftTable name the table this API owns: the one the renderer defines, the
+	// applier replaces, and the per-segment internet-window sets live in. Sets must share a
+	// table with the rules that reference them, so these cannot diverge from the renderer.
 	NftFamily string `mapstructure:"nft_family"`
 	NftTable  string `mapstructure:"nft_table"`
+
+	// RetireNftTable is the legacy table deleted in the same nft transaction as the first
+	// applied ruleset. On this appliance that is `ip vantageos`, installed by
+	// vantageos-router.service — two rulesets at the same netfilter hooks are evaluated with no
+	// ordering a person can reason about, so the placeholder goes in the same breath as its
+	// replacement rather than as a separate step someone can forget. Empty retires nothing.
+	RetireNftFamily string `mapstructure:"retire_nft_family"`
+	RetireNftTable  string `mapstructure:"retire_nft_table"`
 
 	// FirewallGenerationDir keeps every applied ruleset on disk, so a rollback replays exactly
 	// what was running rather than re-deriving it from a database that may have moved on.
@@ -258,8 +265,10 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("audit.retention_days", 365)
 	v.SetDefault("system.backend", BackendMock)
 	v.SetDefault("system.hostapd_interface", "wlan1")
-	v.SetDefault("system.nft_family", "ip")
-	v.SetDefault("system.nft_table", "vantageos")
+	v.SetDefault("system.nft_family", "inet")
+	v.SetDefault("system.nft_table", "securityhub")
+	v.SetDefault("system.retire_nft_family", "ip")
+	v.SetDefault("system.retire_nft_table", "")
 	v.SetDefault("system.firewall_generation_dir", "/var/lib/securityhub/generations")
 	v.SetDefault("system.firewall_confirm_seconds", 60)
 	v.SetDefault("system.reconcile_wait_ms", 2000)

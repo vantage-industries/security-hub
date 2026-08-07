@@ -242,6 +242,15 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		r.recordFailure(ctx, target, "hostapd", err, firstFailureForTarget)
 		return true
 	}
+	// The apply replaced the table wholesale, which empties every set it declares — including
+	// the timed-access sets. Refill them immediately rather than waiting for the next pass, or
+	// every device holding a window loses its internet until the tick comes round.
+	r.applyMu.Lock()
+	if err := r.convergeWindows(ctx); err != nil {
+		windowErr = err
+	}
+	r.applyMu.Unlock()
+
 	// A window or reservation that could not be declared is reported against this generation,
 	// since the operator's grant is part of what this pass was asked to make true.
 	if windowErr != nil {

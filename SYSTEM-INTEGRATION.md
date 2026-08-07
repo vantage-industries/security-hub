@@ -605,10 +605,10 @@ chain postrouting {
    of the table. The whole ruleset is v4-only today; on a v6-enabled uplink that is a bypass of
    every chain, not just NAT. Worth its own step before production.
 
-### Step 8 — `Apply` / `Rollback` *(highest blast radius, deliberately last)* — **CODE DONE, NOT YET CUT OVER**
+### Step 8 — `Apply` / `Rollback` *(highest blast radius, deliberately last)* — **DONE**
 
-**8a — the renderer now matches the deployed semantics** (§3.1). Three corrections, each of
-which would have been a silent failure:
+**8a — the renderer matches the deployed semantics** (§3.1). Three corrections, each of which
+would otherwise have failed silently:
 - **Management is admitted first.** The appliance is administered over `tailscale0` and the old
   input chain had no rule for it, so the first apply would have removed the network and the
   means of repairing it in the same instant. A test asserts the rule exists *and* that nothing
@@ -617,61 +617,80 @@ which would have been a silent failure:
   for guest). A device can configure another segment's address; it cannot arrive on another
   interface.
 - **Inspected segments are queued to the IDS**, before the conntrack shortcut, with
-  `flags bypass`. `VLAN.IDSInspected` drives it. Omitting these turns Suricata off while every
-  chain still reads as correct.
+  `flags bypass`. `VLAN.IDSInspected` drives it.
 
-**8b — the applier.** `nft -f` over stdin (a ruleset exceeds any argv limit, and
-`/proc/<pid>/cmdline` is world-readable), atomic by construction. Every generation is written to
-disk *before* it is applied, so a crash between the two leaves an unapplied file rather than a
-live ruleset with no recorded way back, and `Rollback` replays the file rather than re-deriving
-from a database that may have moved on.
+**8b — the applier.** `nft -c -f -` validates the whole transaction without touching the kernel,
+then `nft -f -` installs it, both over stdin (a ruleset exceeds any argv limit, and
+`/proc/<pid>/cmdline` is world-readable). Catching a malformed render at validation makes it a
+failed generation the reconciler retries, rather than something the dead-man switch discovers a
+minute later — after the appliance has already spent that minute under it.
 
-**The dead-man switch** is the reason this is survivable at all. `Apply` arms a timer;
-`Confirm` — called by the reconciler only *after* it has durably recorded the generation, which
-it can only do if the appliance is still reachable — cancels it. An operator who locks
-themselves out stops confirming by construction. A rollback disarms rather than re-arms: the
-switch guards against exactly what the operator is then doing deliberately.
+The transaction is the atomic replace idiom — `table` (create if absent), `delete table`, then
+the rendered body — so there is no instant with half a ruleset live. Deleting rather than
+flushing matters: a flush leaves behind chains and sets the new ruleset no longer declares, and
+those go on matching traffic nobody can account for by reading the configuration.
 
-**Still to do before cutover, and it needs a person at the appliance:**
-1. Retire the placeholder: flush the legacy x_tables ruleset and disable
-   `vantageos-router.service`, in the same change that starts applying the rendered one. Two
-   backends live at the same hooks is the one outcome to avoid (§3).
-2. The rendered table is `inet securityhub` while the deployed one is `ip vantageos` — the
-   window sets live in the latter, so cutover has to reconcile the two names or move the sets.
-3. Verify with `nft -c -f <generation file>` on the hub *before* any apply: it syntax-checks
-   without installing.
+**The dead-man switch.** `Apply` arms a timer; `Confirm` — called by the reconciler only after
+it has durably recorded the generation, which it can only do if the appliance is still reachable
+— cancels it. An operator who locks themselves out stops confirming by construction. A stale
+confirm for an older generation is ignored. A rollback disarms rather than re-arms, since it is
+exactly the deliberate act the switch guards against.
 
-#### Alternative considered: `github.com/google/nftables` instead of `nft -f`
+**The table conflict is resolved by ownership.** The API owns `inet securityhub` outright: the
+renderer defines it, the applier replaces it, and the per-segment window sets live inside it,
+because nft sets must share a table with the rules that reference them. `ip vantageos` is
+retired in the *same* nft transaction as the first apply (`system.retire_nft_table`), so the two
+never coexist at the same hooks.
 
-Raised 2026-08-06, not yet decided. The library talks netlink directly (`NFNETLINK`), pure Go,
-no CGO — doesn't violate the §3/CLAUDE.md constraint. Its appeal: Apply would no longer need the
-`nft` userspace package on the image at all, which removes the one binary §2.1a's preflight
-still reports missing (`missing=[/usr/sbin/nft]`).
+**Windows survive an apply.** Replacing a table empties every set in it, so the reconciler
+refills the timed-access sets immediately after applying rather than waiting for the next tick —
+otherwise an unrelated firewall change would drop every live grant. A test pins this.
 
-Staying with generated text + `nft -f` for now, for reasons specific to this design, not a
-rejection of netlink libraries in general:
+*Verified locally:* eleven applier tests (stdin transport, record-before-apply, atomic replace
+ordering, validate-before-install, legacy retirement, unconfirmed restore, confirmed no-restore,
+stale confirm ignored, rollback replay, rollback disarm, unknown generation) plus the
+window-survives-apply test. `go test -race` clean.
 
-1. `GET /firewall/preview` returns the rendered ruleset as text — a real, already-shipped API
-   contract. `Render` produces that text today for free. `google/nftables` builds netlink
-   expression trees (`expr.Cmp`, `expr.Payload`, raw byte offsets); there is no built-in path
-   back from that to readable nft syntax, so the library would mean maintaining two
-   representations of the same ruleset instead of one.
-2. `Rollback(generation)` is designed as a file replay — "keep every generation on disk"
-   ([Step 8](#step-8--firewallrendererapply--rollback-highest-blast-radius-deliberately-last)
-   above). That falls out of text files for free; the library would need its own
-   generation-state serialisation.
-3. `nft -c -f` gives dry-run validation of a full ruleset before it is applied. No equivalent
-   exists in the library.
-4. `nft` is also the tool a human uses over SSH during the dead-man-switch recovery window
-   (§8) to hand-fix a bad ruleset. One code path producing the ruleset both the API and a
-   manually-recovering admin use is safer than two.
-5. Feature parity is unverified: `Render` already emits named sets (`@lan_subnets`), NAT
-   chains and comments (Step 7b). Whether `google/nftables` covers all of that as cleanly as
-   nft syntax does is unconfirmed, and it is the less battle-tested path for a
-   single-point-of-failure firewall.
+#### Cutover on the hub — the one procedure left, and it needs a person there
 
-Revisit if `nft` turns out to be unavailable as a package on the production Yocto image, or if
-preview/rollback ever stop needing raw text.
+Nothing below is reversible from a keyboard once the ruleset is live, so do it with a serial
+console or physical access available.
+
+1. **Prerequisites, one time each** (both daemons re-read data files on demand but config only
+   on restart):
+   ```
+   dhcp-hostsfile=/etc/dnsmasq.d/securityhub-reservations   → dnsmasq config, then restart it
+   wpa_psk_file=/etc/hostapd/securityhub-wpa-psk            → the wlan1 hostapd config, then restart it
+   ```
+2. **Dry-run the ruleset before anything installs it.** With `system.backend: linux` and
+   `firewall_confirm_seconds` still at its default, fetch the render and check it *without*
+   applying:
+   ```bash
+   curl -s -b jar localhost:8080/api/v1/firewall/preview > /tmp/gen.nft
+   nft -c -f /tmp/gen.nft && echo "syntax OK"
+   grep -n 'tailscale0' /tmp/gen.nft   # must appear, and must be the first accept in input
+   ```
+   If `tailscale0` is not there, stop: `network.management_interfaces` is wrong and applying
+   would strand you.
+3. **Disable the placeholder unit in the same maintenance window.** The applier deletes
+   `ip vantageos` on every apply, but `vantageos-router.service` reinstates it on the next boot:
+   ```bash
+   systemctl disable vantageos-router.service
+   ```
+   Leave it *running* for now — the delete happens inside the apply transaction, and stopping it
+   first would flush the network before the replacement is installed.
+4. **Apply**, then watch. `POST /api/v1/firewall/apply` returns `sync.status`. If you lose the
+   connection, do nothing: the switch restores the previous ruleset within
+   `firewall_confirm_seconds` and the appliance comes back.
+5. **Verify**, then reboot once to prove the ruleset survives a cold start with the unit
+   disabled:
+   ```bash
+   nft list ruleset | head -n 40
+   nft list set inet securityhub iot_window
+   ```
+
+*Revert at any point:* `system.backend: mock`, restart, `systemctl enable --now
+vantageos-router.service`.
 
 ### Step 9 — packaging and hardening
 Unit file with `AmbientCapabilities`, `NoNewPrivileges`, `ProtectSystem`, restart policy;
@@ -702,14 +721,11 @@ belongs, Step 9) and `vantageos-resetd.service` (a reset daemon that `SystemCont
 FactoryReset` should probably call instead of unlinking the database itself). `nginx` and
 `vantageos-certgen.service` front the appliance with TLS.
 
-**Next action: cutover, which needs a person at the appliance.** Every writer is implemented and
-tested; none has yet been pointed at the hub. In order of blast radius:
+**Steps 1–8 are implemented and tested. Nothing is pointed at the hub yet.**
 
-1. Add the two config directives (§ Step 7) and restart dnsmasq and hostapd once each.
-2. Switch `system.backend: linux` and exercise the read paths plus a timed window — all
-   reversible, none of it touches the ruleset.
-3. Reservations, then a PSK rotation on a lab SSID with a wired path available.
-4. Only then Step 8's cutover: `nft -c -f` the rendered generation first, retire
-   `vantageos-router.service` in the same change, and keep a serial console within reach. The
-   dead-man switch is there precisely because this step can strand the operator, but it is a
-   safety net rather than a substitute for physical access.
+**Next action: the cutover, which needs a person at the appliance.** Follow Step 8's procedure
+in order — prerequisites, dry-run, disable the placeholder unit, apply, verify, reboot. It is
+laid out there with the exact commands and the revert.
+
+After that, Step 9 (packaging) is what remains, and it is the only step with no device risk
+left in it.

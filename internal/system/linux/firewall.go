@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,12 +40,27 @@ const nftPath = "/usr/sbin/nft"
 type Firewall struct {
 	system.FirewallRenderer // Render, from the shared renderer
 
-	run           runner.Runner
-	generationDir string
-	confirmWindow time.Duration
+	run  runner.Runner
+	opts FirewallOptions
 
 	mu    sync.Mutex
 	armed *deadMan
+}
+
+// FirewallOptions configures the applier.
+type FirewallOptions struct {
+	GenerationDir string
+	ConfirmWindow time.Duration
+
+	// Family and Table name the table the rendered ruleset defines, so Apply can replace it
+	// atomically rather than merging into whatever happens to be there already.
+	Family, Table string
+
+	// RetireFamily and RetireTable name a legacy table deleted in the same nft transaction as
+	// the applied ruleset. Two rulesets registered at the same netfilter hooks are evaluated
+	// with no ordering a person can reason about, so the placeholder goes in the same breath as
+	// its replacement rather than as a separate step someone can forget. Empty retires nothing.
+	RetireFamily, RetireTable string
 }
 
 // deadMan is an applied-but-unconfirmed generation and the timer that will undo it.
@@ -54,13 +70,37 @@ type deadMan struct {
 	timer      *time.Timer
 }
 
-func NewFirewall(renderer system.FirewallRenderer, run runner.Runner, generationDir string, confirmWindow time.Duration) *Firewall {
-	return &Firewall{
-		FirewallRenderer: renderer,
-		run:              run,
-		generationDir:    generationDir,
-		confirmWindow:    confirmWindow,
+func NewFirewall(renderer system.FirewallRenderer, run runner.Runner, opts FirewallOptions) *Firewall {
+	if opts.Family == "" {
+		opts.Family = "inet"
 	}
+	if opts.Table == "" {
+		opts.Table = "securityhub"
+	}
+	return &Firewall{FirewallRenderer: renderer, run: run, opts: opts}
+}
+
+// transaction wraps a rendered table in the atomic replace idiom.
+//
+// The bare `table` line creates it if absent, so the `delete` that follows cannot fail on a
+// fresh appliance; the delete then removes whatever was there, and the rendered body defines it
+// anew. nft executes the whole file as one transaction, so there is no instant at which the
+// appliance is running half a ruleset.
+//
+// Deleting rather than flushing is deliberate. A flush would leave behind chains and sets the
+// new ruleset no longer declares, and those would go on matching traffic that nobody could
+// account for by reading the current configuration.
+func (f *Firewall) transaction(ruleset string) string {
+	var b strings.Builder
+	if f.opts.RetireTable != "" {
+		// Same idiom, so retiring a table that is already gone is not an error.
+		fmt.Fprintf(&b, "table %s %s\n", f.opts.RetireFamily, f.opts.RetireTable)
+		fmt.Fprintf(&b, "delete table %s %s\n", f.opts.RetireFamily, f.opts.RetireTable)
+	}
+	fmt.Fprintf(&b, "table %s %s\n", f.opts.Family, f.opts.Table)
+	fmt.Fprintf(&b, "delete table %s %s\n", f.opts.Family, f.opts.Table)
+	b.WriteString(ruleset)
+	return b.String()
 }
 
 var _ system.FirewallRenderer = (*Firewall)(nil)
@@ -80,19 +120,31 @@ func (f *Firewall) Apply(ctx context.Context, generation int, ruleset string) er
 		return err
 	}
 
+	transaction := f.transaction(ruleset)
+
+	// Syntax-check before installing. `nft -c` parses and validates the whole transaction
+	// without touching the kernel, so a malformed render is caught here — where it is a failed
+	// generation the reconciler retries — rather than by the dead-man switch a minute later,
+	// which would mean the appliance had already spent that minute under a bad ruleset.
+	if _, err := f.run.Run(ctx, runner.Command{
+		Path: nftPath, Args: []string{"-c", "-f", "-"}, Stdin: []byte(transaction),
+	}); err != nil {
+		return fmt.Errorf("generation %d did not pass nft -c: %w", generation, err)
+	}
+
 	// nft reads the ruleset from stdin rather than argv: a ruleset is far larger than an argv
 	// limit, and /proc/<pid>/cmdline is world-readable.
 	if _, err := f.run.Run(ctx, runner.Command{
 		Path:  nftPath,
 		Args:  []string{"-f", "-"},
-		Stdin: []byte(ruleset),
+		Stdin: []byte(transaction),
 	}); err != nil {
 		return fmt.Errorf("nft -f (generation %d): %w", generation, err)
 	}
 
 	f.arm(generation, previous)
 	slog.InfoContext(ctx, "firewall: ruleset applied, awaiting confirmation",
-		"generation", generation, "confirm_within", f.confirmWindow)
+		"generation", generation, "confirm_within", f.opts.ConfirmWindow)
 	return nil
 }
 
@@ -120,7 +172,7 @@ func (f *Firewall) arm(generation int, previous string) {
 	if f.armed != nil {
 		f.armed.timer.Stop()
 	}
-	if f.confirmWindow <= 0 {
+	if f.opts.ConfirmWindow <= 0 {
 		f.armed = nil
 		return
 	}
@@ -129,7 +181,7 @@ func (f *Firewall) arm(generation int, previous string) {
 	f.armed = &deadMan{
 		generation: generation,
 		previous:   previous,
-		timer: time.AfterFunc(f.confirmWindow, func() {
+		timer: time.AfterFunc(f.opts.ConfirmWindow, func() {
 			f.restore(gen, prev)
 		}),
 	}
@@ -152,7 +204,7 @@ func (f *Firewall) restore(generation int, previous string) {
 		// Nothing to restore to. Flushing is the safer failure: it leaves the kernel with no
 		// SecurityHub table at all rather than one nobody can reach the appliance through.
 		if _, err := f.run.Run(ctx, runner.Command{
-			Path: nftPath, Args: []string{"delete", "table", "inet", "securityhub"},
+			Path: nftPath, Args: []string{"delete", "table", f.opts.Family, f.opts.Table},
 		}); err != nil {
 			slog.ErrorContext(ctx, "firewall: could not flush the unconfirmed table", "error", err)
 		}
@@ -180,7 +232,7 @@ func (f *Firewall) Rollback(ctx context.Context, generation int) error {
 		return err
 	}
 	if _, err := f.run.Run(ctx, runner.Command{
-		Path: nftPath, Args: []string{"-f", "-"}, Stdin: []byte(ruleset),
+		Path: nftPath, Args: []string{"-f", "-"}, Stdin: []byte(f.transaction(ruleset)),
 	}); err != nil {
 		return fmt.Errorf("nft -f (rollback to generation %d): %w", generation, err)
 	}
@@ -215,11 +267,11 @@ func (f *Firewall) currentRuleset(ctx context.Context) (string, error) {
 }
 
 func (f *Firewall) generationPath(generation int) string {
-	return filepath.Join(f.generationDir, fmt.Sprintf("generation-%d.nft", generation))
+	return filepath.Join(f.opts.GenerationDir, fmt.Sprintf("generation-%d.nft", generation))
 }
 
 func (f *Firewall) saveGeneration(generation int, ruleset string) error {
-	if err := os.MkdirAll(f.generationDir, 0o750); err != nil {
+	if err := os.MkdirAll(f.opts.GenerationDir, 0o750); err != nil {
 		return fmt.Errorf("create the generation directory: %w", err)
 	}
 	return writeFileAtomic(f.generationPath(generation), []byte(ruleset), 0o640)

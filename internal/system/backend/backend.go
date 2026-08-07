@@ -36,6 +36,11 @@ type Options struct {
 	// generation store and its dead-man switch.
 	FirewallGenerationDir string
 	FirewallConfirmWindow time.Duration
+
+	// RetireNftFamily and RetireNftTable name a legacy table deleted in the same nft
+	// transaction as the first apply. Leaving two rulesets registered at the same hooks is the
+	// one outcome the cutover must avoid.
+	RetireNftFamily, RetireNftTable string
 }
 
 func New(name string, opts Options) (system.Set, error) {

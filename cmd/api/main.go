@@ -166,6 +166,8 @@ func run() error {
 		ManagementVLANInterface: managementIface,
 		FirewallGenerationDir:   cfg.System.FirewallGenerationDir,
 		FirewallConfirmWindow:   cfg.System.FirewallConfirmWindow(),
+		RetireNftFamily:         cfg.System.RetireNftFamily,
+		RetireNftTable:          cfg.System.RetireNftTable,
 	})
 	if err != nil {
 		return err

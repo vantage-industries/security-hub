@@ -391,6 +391,63 @@ func TestWindowsAreConvergedFromTheDatabase(t *testing.T) {
 	waitForWindow(false)
 }
 
+// TestWindowsSurviveAnApply pins the interaction between the two halves of the loop. `nft -f`
+// replaces the table wholesale, which empties every set it declares — including the timed-access
+// sets. If the reconciler did not refill them straight after applying, every device holding a
+// window would lose its internet until the next tick, from an unrelated firewall change.
+func TestWindowsSurviveAnApply(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+	deps := newDeps(t, db)
+	rec := startReconciler(t, deps)
+	svc := service.NewDeviceService(deps, rec)
+
+	if _, err := classifyUnderDeadline(t, service.NewClassificationService(deps, rec),
+		service.ClassifyRequest{
+			DeviceID: device.ID, TargetVLANID: models.VLANIoT,
+			By: models.ByUser, Actor: testActor(),
+		}); err != nil {
+		t.Fatalf("classify: %v", err)
+	}
+	if _, err := svc.GrantInternetWindow(context.Background(), device.ID, 30, testActor()); err != nil {
+		t.Fatalf("GrantInternetWindow: %v", err)
+	}
+	lease, err := repository.GetCurrentDeviceLease(db, device.ID)
+	if err != nil {
+		t.Fatalf("current lease: %v", err)
+	}
+
+	hasWindow := func() bool {
+		windows, err := deps.Windows.ActiveWindows(context.Background())
+		if err != nil {
+			t.Fatalf("ActiveWindows: %v", err)
+		}
+		for _, w := range windows {
+			if w.IPAddress == lease.IPAddress {
+				return true
+			}
+		}
+		return false
+	}
+
+	deadline := time.Now().Add(testTimeout)
+	for !hasWindow() {
+		if time.Now().After(deadline) {
+			t.Fatal("the grant never reached the kernel")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// An unrelated firewall apply, which on a real appliance replaces the table and empties
+	// every set inside it.
+	if _, err := service.NewFirewallService(deps, rec).Apply(context.Background(), testActor()); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !hasWindow() {
+		t.Fatal("an unrelated apply dropped a live internet window")
+	}
+}
+
 func TestReconcilerStopsCleanly(t *testing.T) {
 	db := newServiceDB(t)
 	seedTopology(t, db)
