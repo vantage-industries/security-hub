@@ -125,6 +125,9 @@ func (n *NftWindows) ActiveWindows(ctx context.Context) ([]system.Window, error)
 		res, err := n.run.Run(ctx, runner.Command{
 			Path: nftPath,
 			Args: []string{"-j", "list", "set", n.family, n.table, set},
+			// Absent until the table is applied, and absent for every segment that has no
+			// window feature. Both are answers, not faults.
+			Quiet: true,
 		})
 		if err != nil {
 			var exitErr *runner.ExitError

@@ -105,3 +105,57 @@ func TestSeedIsIdempotent(t *testing.T) {
 		t.Errorf("device count went from %d to %d on a second seed run", before, after)
 	}
 }
+
+// TestBackfillFillsExistingSegments covers the field-upgrade case: a database written before
+// VLAN carried an interface name. The seed only runs on an empty database, so without a
+// backfill those rows would stay empty — and the consequences are silent, not loud: the
+// renderer falls back to subnet matching, which a device can spoof, and the IDS queue rules
+// disappear from the ruleset while every chain still reads as correct.
+func TestBackfillFillsExistingSegments(t *testing.T) {
+	db := seededDB(t)
+	// Simulate the pre-upgrade state.
+	if err := db.Model(&models.VLAN{}).Where("1 = 1").
+		Updates(map[string]any{"interface_name": "", "ids_inspected": false}).Error; err != nil {
+		t.Fatalf("clear topology: %v", err)
+	}
+
+	if err := seed.BackfillVLANTopology(context.Background(), db); err != nil {
+		t.Fatalf("BackfillVLANTopology: %v", err)
+	}
+
+	var iot, guest, management models.VLAN
+	db.First(&iot, "vid = ?", models.VLANIoT)
+	db.First(&guest, "vid = ?", models.VLANGuest)
+	db.First(&management, "vid = ?", models.VLANManagement)
+
+	if iot.InterfaceName != "br-vlan50" || !iot.IDSInspected {
+		t.Errorf("iot = %q inspected=%v, want br-vlan50 inspected", iot.InterfaceName, iot.IDSInspected)
+	}
+	// Guest is a radio, not a tagged VLAN.
+	if guest.InterfaceName != "wlan0" {
+		t.Errorf("guest = %q, want wlan0", guest.InterfaceName)
+	}
+	// The reserved segment is realised nowhere in the kernel and must stay empty.
+	if management.InterfaceName != "" {
+		t.Errorf("management = %q, want no interface", management.InterfaceName)
+	}
+}
+
+// The backfill repairs an absence; it must not overwrite a deliberate choice.
+func TestBackfillLeavesOperatorChangesAlone(t *testing.T) {
+	db := seededDB(t)
+	if err := db.Model(&models.VLAN{}).Where("vid = ?", models.VLANIoT).
+		Update("interface_name", "br-custom").Error; err != nil {
+		t.Fatalf("rename interface: %v", err)
+	}
+
+	if err := seed.BackfillVLANTopology(context.Background(), db); err != nil {
+		t.Fatalf("BackfillVLANTopology: %v", err)
+	}
+
+	var iot models.VLAN
+	db.First(&iot, "vid = ?", models.VLANIoT)
+	if iot.InterfaceName != "br-custom" {
+		t.Errorf("interface = %q; the backfill overwrote an operator's rename", iot.InterfaceName)
+	}
+}

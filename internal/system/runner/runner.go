@@ -28,6 +28,11 @@ type Command struct {
 	Stdin     []byte
 	Timeout   time.Duration
 	Sensitive bool
+	// Quiet marks a command whose non-zero exit is an expected answer rather than a fault —
+	// probing for an nft set that does not exist yet, for instance. Without it the reconciler
+	// would log a warning for each such probe on every pass, and real failures would be lost in
+	// the noise.
+	Quiet bool
 }
 
 type Result struct {
@@ -153,8 +158,12 @@ func (e *Exec) Run(ctx context.Context, cmd Command) (Result, error) {
 
 	case errors.As(runErr, &exitErr):
 		res.ExitCode = exitErr.ExitCode()
-		slog.WarnContext(ctx, "system command exited non-zero",
-			append(attrs, "exit_code", res.ExitCode, "stderr", strings.TrimSpace(res.Stderr))...)
+		attrs = append(attrs, "exit_code", res.ExitCode, "stderr", strings.TrimSpace(res.Stderr))
+		if cmd.Quiet {
+			slog.DebugContext(ctx, "system command exited non-zero (expected)", attrs...)
+		} else {
+			slog.WarnContext(ctx, "system command exited non-zero", attrs...)
+		}
 		return res, &ExitError{Path: path, ExitCode: res.ExitCode, Stderr: res.Stderr}
 
 	default:

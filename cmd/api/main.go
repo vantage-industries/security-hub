@@ -141,6 +141,13 @@ func run() error {
 		return err
 	}
 
+	// Databases written before VLAN carried an interface name need it filled in before anything
+	// reads it — the renderer would otherwise fall back to spoofable subnet matching and drop
+	// the IDS queue rules, both silently.
+	if err := seed.BackfillVLANTopology(context.Background(), db); err != nil {
+		return err
+	}
+
 	// The management segment's interface is resolved from the database, not configured twice:
 	// network.management_vlan names the segment, and the VLAN row already knows its interface.
 	managementIface, err := database.VLANInterface(db, cfg.Network.ManagementVLAN)
