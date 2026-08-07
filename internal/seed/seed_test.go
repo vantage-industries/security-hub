@@ -231,3 +231,19 @@ func TestMigrateLegacyAddressingLeavesDeliberateSchemesAlone(t *testing.T) {
 		t.Errorf("subnet = %q; the migration overwrote a deliberate scheme", iot.SubnetCIDR)
 	}
 }
+
+// A freshly seeded database must be able to answer "which interface carries the management
+// segment". Startup resolves that to build the rendered input chain's LAN management rule, and
+// an unanswerable lookup drops the rule silently — leaving only the out-of-band path, which is
+// the one an operator is least likely to notice missing until they need it.
+func TestSeededDatabaseResolvesTheManagementInterface(t *testing.T) {
+	db := seededDB(t)
+
+	iface, err := database.VLANInterface(db, models.VLANTrusted)
+	if err != nil {
+		t.Fatalf("VLANInterface on a seeded database: %v", err)
+	}
+	if iface != "br-vlan10" {
+		t.Errorf("interface = %q, want br-vlan10", iface)
+	}
+}

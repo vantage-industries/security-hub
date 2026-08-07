@@ -141,6 +141,19 @@ func run() error {
 		return err
 	}
 
+	// Reference data first, before anything reads it.
+	//
+	// The seed populates an empty database and the two repairs fix an existing one; between
+	// them, every VLAN row is correct by the time the next line looks one up. Ordering these
+	// after the backend was built is what silently dropped the LAN management rule on a fresh
+	// appliance: the interface lookup below found no VLAN 10 yet, so the renderer was
+	// constructed believing the segment had no interface.
+	if err := seed.Run(context.Background(), db); err != nil {
+		return err
+	}
+	if err := seed.MaterializeSeedRules(context.Background(), db); err != nil {
+		return err
+	}
 	// Databases written before VLAN carried an interface name need it filled in before anything
 	// reads it — the renderer would otherwise fall back to spoofable subnet matching and drop
 	// the IDS queue rules, both silently.
@@ -228,13 +241,6 @@ func run() error {
 		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
 		System:         service.NewSystemService(deps, cfg.Database.Path, version),
-	}
-
-	if err := seed.Run(context.Background(), db); err != nil {
-		return err
-	}
-	if err := seed.MaterializeSeedRules(context.Background(), db); err != nil {
-		return err
 	}
 
 	token, err := setupSvc.EnsureSetupToken(context.Background())

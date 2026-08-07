@@ -106,14 +106,15 @@ func (a *Appender) Append(ctx context.Context, db *gorm.DB, e Entry) (*models.Au
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	// Find rather than Take: an empty chain is the expected state of every appliance's first
+	// audited action, and Take reports it as ErrRecordNotFound, which the GORM logger prints as
+	// an error while the appliance is doing nothing wrong.
 	var last models.AuditLog
-	err := db.WithContext(ctx).Order("id DESC").Limit(1).Take(&last).Error
-	switch {
-	case err == nil:
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		last = models.AuditLog{ID: 0, Hash: models.GenesisPrevHash}
-	default:
+	if err := db.WithContext(ctx).Order("id DESC").Limit(1).Find(&last).Error; err != nil {
 		return nil, fmt.Errorf("audit: read chain head: %w", err)
+	}
+	if last.ID == 0 {
+		last.Hash = models.GenesisPrevHash
 	}
 
 	entry := models.AuditLog{
