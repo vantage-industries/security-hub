@@ -2,6 +2,7 @@ package seed_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -157,5 +158,76 @@ func TestBackfillLeavesOperatorChangesAlone(t *testing.T) {
 	db.First(&iot, "vid = ?", models.VLANIoT)
 	if iot.InterfaceName != "br-custom" {
 		t.Errorf("interface = %q; the backfill overwrote an operator's rename", iot.InterfaceName)
+	}
+}
+
+// TestMigrateLegacyAddressing covers the field-upgrade case the dry-run gate caught on the
+// appliance: a database seeded before the addressing was aligned with the hardware. The
+// renderer builds @lan_subnets from these rows, and the masquerade matches against that set, so
+// stale subnets mean a ruleset that matches no real traffic — every segment losing its internet
+// while the output reads as correct.
+func TestMigrateLegacyAddressing(t *testing.T) {
+	db := seededDB(t)
+
+	// Wind the database back to the pre-alignment scheme.
+	for _, vid := range []uint{models.VLANQuarantine, models.VLANIoT} {
+		if err := db.Model(&models.VLAN{}).Where("vid = ?", vid).Updates(map[string]any{
+			"subnet_cidr":     fmt.Sprintf("10.0.%d.0/24", vid),
+			"gateway_ip":      fmt.Sprintf("10.0.%d.1", vid),
+			"dhcp_pool_start": fmt.Sprintf("10.0.%d.10", vid),
+			"dhcp_pool_end":   fmt.Sprintf("10.0.%d.99", vid),
+		}).Error; err != nil {
+			t.Fatalf("wind back vlan %d: %v", vid, err)
+		}
+	}
+	if err := db.Model(&models.IPLease{}).Where("vlan_id = ?", models.VLANIoT).
+		Update("ip_address", "10.0.50.11").Error; err != nil {
+		t.Fatalf("wind back lease: %v", err)
+	}
+
+	if err := seed.MigrateLegacyAddressing(context.Background(), db); err != nil {
+		t.Fatalf("MigrateLegacyAddressing: %v", err)
+	}
+
+	var iot models.VLAN
+	db.First(&iot, "vid = ?", models.VLANIoT)
+	if iot.SubnetCIDR != "192.168.50.0/24" {
+		t.Errorf("subnet = %q, want 192.168.50.0/24", iot.SubnetCIDR)
+	}
+	if iot.GatewayIP != "192.168.50.1" {
+		t.Errorf("gateway = %q, want 192.168.50.1", iot.GatewayIP)
+	}
+	if iot.DHCPPoolStart != "192.168.50.10" || iot.DHCPPoolEnd != "192.168.50.99" {
+		t.Errorf("pool = %q-%q, want 192.168.50.10-99", iot.DHCPPoolStart, iot.DHCPPoolEnd)
+	}
+
+	// Leases must follow, or a device-scoped rule points at an address in a segment that no
+	// longer exists.
+	var stale int64
+	db.Model(&models.IPLease{}).Where("ip_address LIKE ?", "10.0.%").Count(&stale)
+	if stale != 0 {
+		t.Errorf("%d leases still carry the old scheme", stale)
+	}
+}
+
+// An exact match with a superseded default is evidence of staleness; anything else is evidence
+// of intent, and must survive.
+func TestMigrateLegacyAddressingLeavesDeliberateSchemesAlone(t *testing.T) {
+	db := seededDB(t)
+
+	if err := db.Model(&models.VLAN{}).Where("vid = ?", models.VLANIoT).Updates(map[string]any{
+		"subnet_cidr": "172.16.50.0/24", "gateway_ip": "172.16.50.1",
+	}).Error; err != nil {
+		t.Fatalf("set a deliberate scheme: %v", err)
+	}
+
+	if err := seed.MigrateLegacyAddressing(context.Background(), db); err != nil {
+		t.Fatalf("MigrateLegacyAddressing: %v", err)
+	}
+
+	var iot models.VLAN
+	db.First(&iot, "vid = ?", models.VLANIoT)
+	if iot.SubnetCIDR != "172.16.50.0/24" {
+		t.Errorf("subnet = %q; the migration overwrote a deliberate scheme", iot.SubnetCIDR)
 	}
 }

@@ -147,6 +147,9 @@ func run() error {
 	if err := seed.BackfillVLANTopology(context.Background(), db); err != nil {
 		return err
 	}
+	if err := seed.MigrateLegacyAddressing(context.Background(), db); err != nil {
+		return err
+	}
 
 	// The management segment's interface is resolved from the database, not configured twice:
 	// network.management_vlan names the segment, and the VLAN row already knows its interface.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -66,4 +67,104 @@ func BackfillVLANTopology(ctx context.Context, db *gorm.DB) error {
 			"segments", filled)
 	}
 	return nil
+}
+
+// legacyPrefix is the addressing the seed used before it was aligned with the appliance. A row
+// still carrying it was written by that older seed and has never been touched since.
+const legacyPrefix = "10.0."
+
+// currentPrefix is what the appliance actually uses. Both schemes put the VID in the third
+// octet; only the leading two differ, which is what makes the repair a pure substitution.
+const currentPrefix = "192.168."
+
+// MigrateLegacyAddressing rewrites segment addresses that still use the pre-alignment `10.0.x`
+// scheme, and the device leases that go with them.
+//
+// This exists because the failure it prevents is invisible. The renderer builds `@lan_subnets`
+// from these rows, and the masquerade and DNS-interception rules match against that set — so a
+// ruleset built from stale subnets matches no real traffic at all. Every segment loses its
+// internet while the ruleset reads as entirely correct, which is the worst way for a firewall
+// to be wrong.
+//
+// It rewrites **only** values that match the old seed exactly. An operator running a genuinely
+// different scheme, or one who has renumbered a segment deliberately, keeps what they chose:
+// an exact match with a superseded default is evidence of staleness, anything else is evidence
+// of intent.
+func MigrateLegacyAddressing(ctx context.Context, db *gorm.DB) error {
+	var vlans []models.VLAN
+	if err := db.WithContext(ctx).Find(&vlans).Error; err != nil {
+		return fmt.Errorf("load vlans for addressing migration: %w", err)
+	}
+
+	var migrated int
+	for _, vlan := range vlans {
+		expected := fmt.Sprintf("%s%d.0/24", legacyPrefix, vlan.VID)
+		if vlan.SubnetCIDR != expected {
+			continue // renumbered, already migrated, or never on the old scheme
+		}
+
+		updates := map[string]any{
+			"subnet_cidr": rescope(vlan.SubnetCIDR),
+			"gateway_ip":  rescope(vlan.GatewayIP),
+		}
+		if vlan.DHCPPoolStart != "" {
+			updates["dhcp_pool_start"] = rescope(vlan.DHCPPoolStart)
+		}
+		if vlan.DHCPPoolEnd != "" {
+			updates["dhcp_pool_end"] = rescope(vlan.DHCPPoolEnd)
+		}
+		if err := db.WithContext(ctx).Model(&models.VLAN{}).
+			Where("vid = ?", vlan.VID).Updates(updates).Error; err != nil {
+			return fmt.Errorf("migrate addressing for vlan %d: %w", vlan.VID, err)
+		}
+		migrated++
+	}
+
+	if migrated == 0 {
+		return nil
+	}
+
+	// Leases carry the addresses those subnets handed out. Leaving them behind would point
+	// device-scoped rules — a timed internet window among them — at addresses in a segment that
+	// no longer exists.
+	var leases []models.IPLease
+	if err := db.WithContext(ctx).Where("ip_address LIKE ?", legacyPrefix+"%").
+		Find(&leases).Error; err != nil {
+		return fmt.Errorf("load leases for addressing migration: %w", err)
+	}
+	for _, lease := range leases {
+		if err := db.WithContext(ctx).Model(&models.IPLease{}).
+			Where("id = ?", lease.ID).
+			Update("ip_address", rescope(lease.IPAddress)).Error; err != nil {
+			return fmt.Errorf("migrate lease %d: %w", lease.ID, err)
+		}
+	}
+
+	// Firewall rules pin the address they were written for, so the same substitution applies.
+	var rules []models.FirewallRule
+	if err := db.WithContext(ctx).Where("dst_ip LIKE ?", legacyPrefix+"%").
+		Find(&rules).Error; err != nil {
+		return fmt.Errorf("load firewall rules for addressing migration: %w", err)
+	}
+	for _, rule := range rules {
+		if err := db.WithContext(ctx).Model(&models.FirewallRule{}).
+			Where("id = ?", rule.ID).
+			Update("dst_ip", rescope(rule.DstIP)).Error; err != nil {
+			return fmt.Errorf("migrate firewall rule %d: %w", rule.ID, err)
+		}
+	}
+
+	slog.WarnContext(ctx, "migrated segment addressing from the superseded 10.0.x scheme; "+
+		"a ruleset built from the old values would have matched no real traffic",
+		"segments", migrated, "leases", len(leases), "rules", len(rules))
+	return nil
+}
+
+// rescope swaps the leading two octets, leaving the rest — including the VID in the third
+// octet — untouched.
+func rescope(addr string) string {
+	if !strings.HasPrefix(addr, legacyPrefix) {
+		return addr
+	}
+	return currentPrefix + strings.TrimPrefix(addr, legacyPrefix)
 }
