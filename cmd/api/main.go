@@ -141,6 +141,15 @@ func run() error {
 		return err
 	}
 
+	// The management segment's interface is resolved from the database, not configured twice:
+	// network.management_vlan names the segment, and the VLAN row already knows its interface.
+	managementIface, err := database.VLANInterface(db, cfg.Network.ManagementVLAN)
+	if err != nil {
+		slog.Warn("could not resolve the management VLAN's interface; "+
+			"the rendered ruleset will admit management only over the out-of-band path",
+			"vlan", cfg.Network.ManagementVLAN, "error", err)
+	}
+
 	sys, err := backend.New(cfg.System.Backend, backend.Options{
 		DB:        db,
 		DeviceKey: cfg.Secrets.DeviceKey,
@@ -153,6 +162,8 @@ func run() error {
 		HostapdInterface: cfg.System.HostapdInterface,
 		NftFamily:        cfg.System.NftFamily,
 		NftTable:         cfg.System.NftTable,
+
+		ManagementVLANInterface: managementIface,
 	})
 	if err != nil {
 		return err

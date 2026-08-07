@@ -45,13 +45,17 @@ func newServiceDB(t *testing.T) *gorm.DB {
 func newDeps(t *testing.T, db *gorm.DB) service.Deps {
 	t.Helper()
 	return service.Deps{
-		DB:       db,
-		Audit:    auth.NewAppender(),
-		Hostapd:  mock.NewHostapdManager(),
-		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{WANInterface: "eth0", DNSInterception: true}),
-		DHCP:     mock.NewDHCPManager(),
-		Windows:  mock.NewInternetWindowManager(),
-		OUI:      mock.NewOUIResolver(db),
+		DB:      db,
+		Audit:   auth.NewAppender(),
+		Hostapd: mock.NewHostapdManager(),
+		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{
+			WANInterface: "eth0", DNSInterception: true,
+			ManagementInterfaces:    []string{"tailscale0"},
+			ManagementVLANInterface: "br-vlan10", ManagementPorts: []int{22, 443},
+		}),
+		DHCP:    mock.NewDHCPManager(),
+		Windows: mock.NewInternetWindowManager(),
+		OUI:     mock.NewOUIResolver(db),
 	}
 }
 
@@ -107,12 +111,14 @@ func seedTopology(t *testing.T, db *gorm.DB) models.Device {
 		VID: models.VLANQuarantine, Name: "quarantine", DisplayName: "Quarantine",
 		SubnetCIDR: "192.168.5.0/24", GatewayIP: "192.168.5.1",
 		DHCPPoolStart: "192.168.5.100", DHCPPoolEnd: "192.168.5.200", IsDeployed: true,
+		InterfaceName: "br-vlan5",
 	}
 	iot := models.VLAN{
 		VID: models.VLANIoT, Name: "iot", DisplayName: "IoT",
 		SubnetCIDR: "192.168.50.0/24", GatewayIP: "192.168.50.1",
 		DHCPPoolStart: "192.168.50.100", DHCPPoolEnd: "192.168.50.200",
 		PolicyProfileID: &profile.ID, IsDeployed: true,
+		InterfaceName: "br-vlan50", IDSInspected: true,
 	}
 	// VLAN 99 is reserved and must never accept a device.
 	management := models.VLAN{

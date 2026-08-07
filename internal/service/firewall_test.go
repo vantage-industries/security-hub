@@ -321,6 +321,117 @@ func TestApplyAndRollback(t *testing.T) {
 // The hub is the router. Filter chains alone can be entirely correct while no segment reaches the
 // internet, and that failure reads as a routing problem rather than a firewall one — so the
 // masquerade is asserted explicitly rather than left to the structural test above.
+// TestRenderAdmitsTheManagementPathFirst is the single most consequential assertion in the
+// suite. This appliance is router, access point and firewall at once, and it is administered
+// over an interface the ruleset itself controls. A rendered input chain that drops that
+// interface removes the network and the means of repairing it in the same instant — recovery
+// means walking to the box with a serial cable. The rule must exist, and it must come before
+// anything that could go wrong further down.
+func TestRenderAdmitsTheManagementPathFirst(t *testing.T) {
+	_, _, deps := deviationFixture(t)
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	inputChain := chainBody(t, ruleset, "chain input {")
+	want := `iifname "tailscale0" accept`
+	if !strings.Contains(inputChain, want) {
+		t.Fatalf("the management interface is not admitted at all:\n%s", inputChain)
+	}
+
+	// "First" is not decoration: a drop or a policy change above this line would strand the
+	// operator regardless of the accept below it.
+	lines := strings.Split(strings.TrimSpace(inputChain), "\n")
+	var idx int
+	for i, line := range lines {
+		if strings.Contains(line, want) {
+			idx = i
+			break
+		}
+	}
+	for _, earlier := range lines[:idx] {
+		if strings.Contains(earlier, "drop") && !strings.Contains(earlier, "policy drop") {
+			t.Errorf("a drop precedes the management accept, which can strand the operator:\n%s", inputChain)
+		}
+	}
+	if idx > 1 {
+		t.Errorf("the management accept is at line %d of the input chain; it must lead:\n%s", idx, inputChain)
+	}
+}
+
+// The IDS is wired inline on a netfilter queue. Omit the queue rules and Suricata sees nothing
+// while every filter chain still reads as correct — a silent failure with no symptom, which is
+// the worst kind for a security appliance.
+func TestRenderQueuesInspectedSegmentsToTheIDS(t *testing.T) {
+	_, _, deps := deviationFixture(t)
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	forward := chainBody(t, ruleset, "chain forward {")
+
+	// The IoT segment is the inspected one in the seed.
+	for _, want := range []string{
+		`iifname "br-vlan50" queue flags bypass to 0`,
+		`oifname "br-vlan50" queue flags bypass to 0`,
+	} {
+		if !strings.Contains(forward, want) {
+			t.Errorf("missing IDS queue rule %q:\n%s", want, forward)
+		}
+	}
+
+	// `flags bypass` is what keeps a dead Suricata from becoming a dead network.
+	if strings.Contains(forward, "queue to ") {
+		t.Error("an IDS queue rule without `flags bypass` turns a Suricata crash into a black hole")
+	}
+
+	// The queue must precede the conntrack shortcut, or the inspector only ever sees handshakes.
+	queueIdx := strings.Index(forward, "queue flags bypass")
+	ctIdx := strings.Index(forward, "ct state established,related accept")
+	if queueIdx < 0 || ctIdx < 0 || queueIdx > ctIdx {
+		t.Errorf("the IDS queue must come before the established-flow accept:\n%s", forward)
+	}
+}
+
+// A device can configure an address belonging to another segment; it cannot arrive on another
+// interface. Matching on iifname/oifname is the check an attacker on the LAN cannot forge, and
+// it is what the deployed ruleset already does.
+func TestRenderMatchesSegmentsByInterface(t *testing.T) {
+	_, _, deps := deviationFixture(t)
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	forward := chainBody(t, ruleset, "chain forward {")
+
+	if !strings.Contains(forward, `iifname "br-vlan50"`) {
+		t.Errorf("segment rules are not matched by interface:\n%s", forward)
+	}
+	// The IoT segment has an interface, so no rule should fall back to its subnet.
+	if strings.Contains(forward, "ip saddr 192.168.50.0/24") {
+		t.Errorf("a spoofable subnet match survived where an interface was available:\n%s", forward)
+	}
+}
+
+// chainBody extracts one chain's body for assertions about ordering within it.
+func chainBody(t *testing.T, ruleset, header string) string {
+	t.Helper()
+	start := strings.Index(ruleset, header)
+	if start < 0 {
+		t.Fatalf("no %q in:\n%s", header, ruleset)
+	}
+	rest := ruleset[start+len(header):]
+	end := strings.Index(rest, "\n\t}")
+	if end < 0 {
+		t.Fatalf("unterminated %q", header)
+	}
+	return rest[:end]
+}
+
 func TestRenderEmitsNATChains(t *testing.T) {
 	_, _, deps := deviationFixture(t)
 

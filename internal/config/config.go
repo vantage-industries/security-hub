@@ -87,6 +87,18 @@ type SystemPathsConfig struct {
 type NetworkConfig struct {
 	WANInterface    string `mapstructure:"wan_interface"`
 	DNSInterception bool   `mapstructure:"dns_interception"`
+
+	// ManagementInterfaces are accepted first in the rendered input chain. This appliance is
+	// administered over Tailscale, and a ruleset that drops that interface takes away both the
+	// network and the means of repairing it — the operator would need a serial cable.
+	ManagementInterfaces []string `mapstructure:"management_interfaces"`
+	// ManagementVLAN admits an operator who is on the LAN instead, over these TCP ports.
+	ManagementVLAN  uint  `mapstructure:"management_vlan"`
+	ManagementPorts []int `mapstructure:"management_ports"`
+
+	// IDSQueue is the netfilter queue Suricata reads. Segments flagged IDSInspected are queued
+	// to it; omit those rules and the IDS sees nothing while the ruleset still reads correctly.
+	IDSQueue int `mapstructure:"ids_queue"`
 }
 
 var ifaceName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,15}$`)
@@ -245,6 +257,10 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("network.wan_interface", "eth0")
 	v.SetDefault("network.dns_interception", true)
+	v.SetDefault("network.management_interfaces", []string{"tailscale0"})
+	v.SetDefault("network.management_vlan", 10)
+	v.SetDefault("network.management_ports", []int{22, 443})
+	v.SetDefault("network.ids_queue", 0)
 	v.SetDefault("secrets.device_key", placeholderDeviceKey)
 }
 
@@ -318,6 +334,21 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf(
 			"system.hostapd_interface %q is not a valid interface name (1-15 chars, [A-Za-z0-9._-])",
 			c.System.HostapdInterface))
+	}
+
+	for _, iface := range c.Network.ManagementInterfaces {
+		if !ifaceName.MatchString(iface) {
+			errs = append(errs, fmt.Errorf(
+				"network.management_interfaces: %q is not a valid interface name", iface))
+		}
+	}
+	for _, p := range c.Network.ManagementPorts {
+		if p < 1 || p > 65535 {
+			errs = append(errs, fmt.Errorf("network.management_ports: %d is out of range", p))
+		}
+	}
+	if c.Network.IDSQueue < 0 || c.Network.IDSQueue > 65535 {
+		errs = append(errs, fmt.Errorf("network.ids_queue out of range: %d", c.Network.IDSQueue))
 	}
 
 	if c.Network.WANInterface != "" && !ifaceName.MatchString(c.Network.WANInterface) {

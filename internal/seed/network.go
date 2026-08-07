@@ -113,36 +113,43 @@ func seedVLANs(tx *gorm.DB, profiles map[string]uint) error {
 	vlans := []models.VLAN{
 		{VID: models.VLANQuarantine, Name: "quarantine", DisplayName: "Quarantine",
 			SubnetCIDR: "192.168.5.0/24", GatewayIP: "192.168.5.1",
+			InterfaceName: "br-vlan5",
 			DHCPPoolStart: "192.168.5.10", DHCPPoolEnd: "192.168.5.99",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileQuarantineLockdown), IsDeployed: true},
 
 		{VID: models.VLANTrusted, Name: "trusted", DisplayName: "Trusted",
 			SubnetCIDR: "192.168.10.0/24", GatewayIP: "192.168.10.1",
+			InterfaceName: "br-vlan10",
 			DHCPPoolStart: "192.168.10.10", DHCPPoolEnd: "192.168.10.99",
 			ClientIsolation: false, PolicyProfileID: profileID(ProfileTrustedOpen), IsDeployed: true},
 
 		{VID: models.VLANGuest, Name: "guest", DisplayName: "Guest",
 			SubnetCIDR: "192.168.20.0/24", GatewayIP: "192.168.20.1",
+			InterfaceName: "wlan0",
 			DHCPPoolStart: "192.168.20.10", DHCPPoolEnd: "192.168.20.99",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileGuestInternetOnly), IsDeployed: true},
 
 		{VID: models.VLANCloudNative, Name: "cloud_native", DisplayName: "Cloud-dependent",
 			SubnetCIDR: "192.168.30.0/24", GatewayIP: "192.168.30.1",
+			InterfaceName: "br-vlan30",
 			DHCPPoolStart: "192.168.30.10", DHCPPoolEnd: "192.168.30.99",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileCloudNativeEgress), IsDeployed: true},
 
 		{VID: models.VLANCam, Name: "cam", DisplayName: "Cameras",
 			SubnetCIDR: "192.168.40.0/24", GatewayIP: "192.168.40.1",
+			InterfaceName: "br-vlan40",
 			DHCPPoolStart: "192.168.40.10", DHCPPoolEnd: "192.168.40.99",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileCamNoInternet), IsDeployed: true},
 
 		{VID: models.VLANIoT, Name: "iot", DisplayName: "IoT",
 			SubnetCIDR: "192.168.50.0/24", GatewayIP: "192.168.50.1",
+			InterfaceName: "br-vlan50", IDSInspected: true,
 			DHCPPoolStart: "192.168.50.10", DHCPPoolEnd: "192.168.50.99",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileIoTStrict), IsDeployed: true},
 
 		{VID: models.VLANServices, Name: "services", DisplayName: "Local services",
 			SubnetCIDR: "192.168.60.0/24", GatewayIP: "192.168.60.1",
+			InterfaceName: "br-vlan60",
 			DHCPPoolStart: "192.168.60.10", DHCPPoolEnd: "192.168.60.99",
 			ClientIsolation: false, PolicyProfileID: profileID(ProfileTrustedOpen), IsDeployed: true},
 

@@ -29,14 +29,37 @@ type FirewallRenderer struct {
 	opts FirewallOptions
 }
 
-// FirewallOptions carries the facts the NAT chains need and the database cannot supply: the
-// database models the segments behind the hub, never the uplink in front of it.
+// FirewallOptions carries the facts the rendered ruleset needs and the database cannot supply:
+// the database models the segments behind the hub, never the uplink in front of it, the path
+// the operator administers it over, or the queue the IDS listens on.
 type FirewallOptions struct {
 	// WANInterface is masqueraded on egress. Empty renders no postrouting chain at all, which on
 	// a real appliance means no segment reaches the internet.
 	WANInterface string
 	// DNSInterception redirects LAN port 53 to the hub's own resolver.
 	DNSInterception bool
+
+	// ManagementInterfaces are accepted in the input chain before any other rule. On an
+	// appliance that is router, access point and firewall at once, a ruleset that drops the
+	// management path removes both the network and the means of repairing it.
+	ManagementInterfaces []string
+	// ManagementVLANInterface and ManagementPorts admit an operator who is on the LAN rather
+	// than on the out-of-band path.
+	ManagementVLANInterface string
+	ManagementPorts         []int
+
+	// IDSQueue is the netfilter queue Suricata reads. Inspected segments are queued to it
+	// before the conntrack shortcut, so the inspector sees whole flows and not just handshakes.
+	IDSQueue int
+}
+
+// joinPorts renders a port list for an nft anonymous set.
+func joinPorts(ports []int) string {
+	parts := make([]string, 0, len(ports))
+	for _, p := range ports {
+		parts = append(parts, strconv.Itoa(p))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // NewFirewallRenderer builds a FirewallRenderer backed by db.
@@ -108,25 +131,56 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 	}
 
 	// The input chain protects the hub's own services. It drops by default and then admits only
-	// what a router/AP/IDS must answer on the LAN side: DNS and DHCP for clients, ICMP for
-	// diagnosability, and the management API. Nothing here is materialised from the database —
+	// what a router/AP/IDS must answer on the LAN side: DNS, DHCP and NTP for clients, ICMP for
+	// diagnosability, and the management path. Nothing here is materialised from the database —
 	// FirewallRule governs traffic *through* the hub, not traffic terminating on it.
+	//
+	// The management rules come FIRST, before anything that could go wrong further down. On a
+	// box that is router, access point and firewall at once, a ruleset that drops management
+	// takes away both the network and the means of repairing it — the operator would have to
+	// walk to the appliance with a serial cable. Ordering them first costs nothing and removes
+	// the worst outcome.
 	b.WriteString("\tchain input {\n")
 	b.WriteString("\t\ttype filter hook input priority 0; policy drop;\n")
+	for _, iface := range f.opts.ManagementInterfaces {
+		fmt.Fprintf(&b, "\t\tiifname %q accept comment \"management path — must precede every other rule\"\n", iface)
+	}
 	b.WriteString("\t\tct state established,related accept\n")
 	b.WriteString("\t\tct state invalid drop\n")
 	b.WriteString("\t\tiif \"lo\" accept\n")
-	if hasLANSet {
-		b.WriteString("\t\tip saddr @lan_subnets udp dport { 53, 67 } accept comment \"dns/dhcp for LAN clients\"\n")
-		b.WriteString("\t\tip saddr @lan_subnets tcp dport 53 accept comment \"dns over tcp for LAN clients\"\n")
-	} else {
-		b.WriteString("\t\tudp dport { 53, 67 } accept comment \"dns/dhcp for LAN clients\"\n")
+	for _, vlan := range vlanRows {
+		if vlan.InterfaceName == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "\t\tiifname %q udp dport { 53, 67, 123 } accept comment \"dns/dhcp/ntp for %s\"\n",
+			vlan.InterfaceName, vlan.Name)
+		fmt.Fprintf(&b, "\t\tiifname %q tcp dport 53 accept comment \"dns over tcp for %s\"\n",
+			vlan.InterfaceName, vlan.Name)
+	}
+	// Management over a trusted segment, for an operator who is on the LAN rather than on the
+	// out-of-band path.
+	if f.opts.ManagementVLANInterface != "" && len(f.opts.ManagementPorts) > 0 {
+		fmt.Fprintf(&b, "\t\tiifname %q tcp dport { %s } accept comment \"management from the trusted segment\"\n",
+			f.opts.ManagementVLANInterface, joinPorts(f.opts.ManagementPorts))
 	}
 	b.WriteString("\t\ticmp type { echo-request, destination-unreachable, time-exceeded } accept\n")
 	b.WriteString("\t}\n\n")
 
 	b.WriteString("\tchain forward {\n")
 	b.WriteString("\t\ttype filter hook forward priority 0; policy drop;\n")
+	// The IDS queue precedes the conntrack shortcut for inspected segments: an established
+	// flow is exactly what an IDS needs to keep seeing, and accepting it first would show the
+	// inspector only the handshake. `flags bypass` means traffic still flows if Suricata dies —
+	// the appliance degrades to a plain firewall rather than to a black hole.
+	for _, vlan := range vlanRows {
+		if !vlan.IDSInspected || vlan.InterfaceName == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "\t\tiifname %q queue flags bypass to %d comment \"ids inspection: %s\"\n",
+			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
+		fmt.Fprintf(&b, "\t\toifname %q queue flags bypass to %d comment \"ids inspection: %s\"\n",
+			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
+	}
 	b.WriteString("\t\tct state established,related accept\n")
 	for _, rule := range rules {
 		line := renderForwardRule(rule, vlans, deviceAddr, hasLANSet)
@@ -298,6 +352,9 @@ func zoneExpr(field, zone string, vlans map[uint]models.VLAN, hasLANSet bool) st
 		if !ok {
 			return "" // references an undeployed or unknown VLAN; render as unrestricted rather than fail
 		}
+		if iface := vlan.InterfaceName; iface != "" {
+			return fmt.Sprintf("%s %q", ifaceKeyword(field), iface)
+		}
 		return fmt.Sprintf("ip %s %s", field, vlan.SubnetCIDR)
 	default:
 		return ""
@@ -314,6 +371,12 @@ func scopeExpr(field string, rule models.FirewallRule, vlans map[uint]models.VLA
 		vlan, ok := vlans[*rule.VLANID]
 		if !ok {
 			return ""
+		}
+		// Interface beats subnet wherever the segment has one. A device can configure an
+		// address belonging to another segment; it cannot arrive on another interface, so the
+		// iifname/oifname match is the one an attacker on the LAN cannot forge.
+		if iface := vlan.InterfaceName; iface != "" {
+			return fmt.Sprintf("%s %q", ifaceKeyword(field), iface)
 		}
 		return fmt.Sprintf("ip %s %s", field, vlan.SubnetCIDR)
 	case models.ScopeDevice:
@@ -370,4 +433,13 @@ func (f *FirewallRenderer) Rollback(ctx context.Context, generation int) error {
 
 	// TODO(system): re-apply gen.RenderedRuleset via `nft -f` once this stops being a mock.
 	return nil
+}
+
+// ifaceKeyword maps an address field to the matching interface keyword: a source address is an
+// inbound interface, a destination address an outbound one.
+func ifaceKeyword(field string) string {
+	if field == "saddr" {
+		return "iifname"
+	}
+	return "oifname"
 }

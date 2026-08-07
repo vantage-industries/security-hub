@@ -118,10 +118,14 @@ func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
 
 	secrets := mock.NewSecretProvider(cfg.Secrets.DeviceKey)
 	deps := service.Deps{
-		DB:        db,
-		Audit:     auth.NewAppender(),
-		Hostapd:   mock.NewHostapdManager(),
-		Firewall:  mock.NewFirewallRenderer(db, mock.FirewallOptions{WANInterface: "eth0", DNSInterception: true}),
+		DB:      db,
+		Audit:   auth.NewAppender(),
+		Hostapd: mock.NewHostapdManager(),
+		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{
+			WANInterface: "eth0", DNSInterception: true,
+			ManagementInterfaces:    []string{"tailscale0"},
+			ManagementVLANInterface: "br-vlan10", ManagementPorts: []int{22, 443},
+		}),
 		DHCP:      mock.NewDHCPManager(),
 		Windows:   mock.NewInternetWindowManager(),
 		OUI:       mock.NewOUIResolver(db),

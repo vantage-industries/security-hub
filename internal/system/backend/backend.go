@@ -26,6 +26,10 @@ type Options struct {
 	// NftFamily and NftTable locate the deployed ruleset holding the internet-window sets.
 	NftFamily string
 	NftTable  string
+
+	// ManagementVLANInterface is the interface of the segment an on-LAN operator administers
+	// from, resolved from network.management_vlan.
+	ManagementVLANInterface string
 }
 
 func New(name string, opts Options) (system.Set, error) {
@@ -40,13 +44,24 @@ func New(name string, opts Options) (system.Set, error) {
 	}
 }
 
+// FirewallOptionsFrom lifts the renderer's non-database inputs out of config. It lives here so
+// the mock and linux backends cannot drift into rendering different rulesets from the same
+// configuration — the management whitelist in particular must be identical in both.
+func FirewallOptionsFrom(opts Options) mock.FirewallOptions {
+	return mock.FirewallOptions{
+		WANInterface:            opts.Network.WANInterface,
+		DNSInterception:         opts.Network.DNSInterception,
+		ManagementInterfaces:    opts.Network.ManagementInterfaces,
+		ManagementVLANInterface: opts.ManagementVLANInterface,
+		ManagementPorts:         opts.Network.ManagementPorts,
+		IDSQueue:                opts.Network.IDSQueue,
+	}
+}
+
 func MockSet(opts Options) system.Set {
 	return system.Set{
-		Hostapd: mock.NewHostapdManager(),
-		Firewall: mock.NewFirewallRenderer(opts.DB, mock.FirewallOptions{
-			WANInterface:    opts.Network.WANInterface,
-			DNSInterception: opts.Network.DNSInterception,
-		}),
+		Hostapd:   mock.NewHostapdManager(),
+		Firewall:  mock.NewFirewallRenderer(opts.DB, FirewallOptionsFrom(opts)),
 		DHCP:      mock.NewDHCPManager(),
 		Windows:   mock.NewInternetWindowManager(),
 		OUI:       mock.NewOUIResolver(opts.DB),

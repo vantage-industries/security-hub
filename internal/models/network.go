@@ -12,6 +12,16 @@ type VLAN struct {
 	DHCPPoolStart string
 	DHCPPoolEnd   string
 
+	// InterfaceName is the kernel interface carrying this segment — a bridge for a tagged
+	// VLAN, a raw radio for guest. The renderer matches on it rather than on SubnetCIDR: a
+	// device can configure an address from another segment, but it cannot arrive on another
+	// interface, so `iifname` is the match an attacker cannot forge.
+	InterfaceName string
+
+	// IDSInspected sends this segment's forward traffic through the IDS queue. Absent from the
+	// rendered ruleset, the IDS sees nothing while every filter chain still reads as correct.
+	IDSInspected bool `gorm:"column:ids_inspected;not null;default:false"`
+
 	ClientIsolation bool `gorm:"not null;default:true"`
 
 	PolicyProfileID *uint

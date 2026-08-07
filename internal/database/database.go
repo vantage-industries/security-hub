@@ -97,3 +97,19 @@ func Health(ctx context.Context, db *gorm.DB) error {
 	defer cancel()
 	return sqlDB.PingContext(ctx)
 }
+
+// VLANInterface resolves a segment's kernel interface name. It lives here rather than in the
+// repository because the only caller is startup wiring, before any service exists.
+func VLANInterface(db *gorm.DB, vid uint) (string, error) {
+	var vlan models.VLAN
+	if err := db.Limit(1).Find(&vlan, "vid = ?", vid).Error; err != nil {
+		return "", err
+	}
+	if vlan.VID == 0 {
+		return "", fmt.Errorf("vlan %d not found", vid)
+	}
+	if vlan.InterfaceName == "" {
+		return "", fmt.Errorf("vlan %d has no interface name", vid)
+	}
+	return vlan.InterfaceName, nil
+}

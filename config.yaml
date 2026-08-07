@@ -69,6 +69,19 @@ system:
 network:
   wan_interface: eth0
   dns_interception: true
+  # Accepted FIRST in the rendered input chain. This appliance is administered over Tailscale;
+  # a ruleset that drops this interface removes the network AND the means of repairing it.
+  management_interfaces:
+    - tailscale0
+  # An operator on the LAN instead of the out-of-band path. The interface is resolved from the
+  # VLAN row, not configured twice.
+  management_vlan: 10
+  management_ports:
+    - 22
+    - 443
+  # The netfilter queue Suricata reads. Segments flagged IDSInspected are queued to it; omit
+  # those rules and the IDS sees nothing while the ruleset still reads as correct.
+  ids_queue: 0
 
 secrets:
   # Root secret for the mock SecretProvider. Every device-local key (TOTP encryption, CSRF
