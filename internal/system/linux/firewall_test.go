@@ -16,6 +16,7 @@ type stubRenderer struct{ ruleset string }
 func (s stubRenderer) Render(context.Context) (string, error) { return s.ruleset, nil }
 func (stubRenderer) Apply(context.Context, int, string) error { return nil }
 func (stubRenderer) Confirm(context.Context, int)             {}
+func (stubRenderer) Installed(context.Context) (bool, error)  { return true, nil }
 func (stubRenderer) Rollback(context.Context, int) error      { return nil }
 
 var _ system.FirewallRenderer = stubRenderer{}

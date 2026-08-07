@@ -460,6 +460,9 @@ func (f *FirewallRenderer) Confirm(ctx context.Context, generation int) {
 	slog.InfoContext(ctx, "mock firewall: generation confirmed", "generation", generation)
 }
 
+// Installed always reports true: the mock puts nothing in a kernel, so nothing can remove it.
+func (f *FirewallRenderer) Installed(ctx context.Context) (bool, error) { return true, nil }
+
 // Rollback confirms generation exists and is replayable. It never re-applies anything to a real
 // ruleset; the real implementation would replay RenderedRuleset via `nft -f`.
 func (f *FirewallRenderer) Rollback(ctx context.Context, generation int) error {

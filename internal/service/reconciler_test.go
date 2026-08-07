@@ -448,6 +448,62 @@ func TestWindowsSurviveAnApply(t *testing.T) {
 	}
 }
 
+// flushableFirewall models a kernel whose ruleset something else can remove — the deployed
+// vendor script opens with `flush ruleset`, so this is not hypothetical.
+type flushableFirewall struct {
+	system.FirewallRenderer
+	present atomic.Bool
+	applies atomic.Int32
+}
+
+func (f *flushableFirewall) Installed(context.Context) (bool, error) { return f.present.Load(), nil }
+
+func (f *flushableFirewall) Apply(ctx context.Context, generation int, ruleset string) error {
+	if err := f.FirewallRenderer.Apply(ctx, generation, ruleset); err != nil {
+		return err
+	}
+	f.applies.Add(1)
+	f.present.Store(true)
+	return nil
+}
+
+// TestReconcilerReinstallsAFlushedRuleset pins the self-healing property the generation counter
+// cannot provide on its own: it records what this process did, not what is in the kernel now.
+// Something else flushing the ruleset leaves the counter reading "applied" while the appliance
+// is unprotected — which is precisely what happened on the hardware.
+func TestReconcilerReinstallsAFlushedRuleset(t *testing.T) {
+	db := newServiceDB(t)
+	seedTopology(t, db)
+	deps := newDeps(t, db)
+	spy := &flushableFirewall{FirewallRenderer: deps.Firewall}
+	deps.Firewall = spy
+	rec := startReconciler(t, deps)
+
+	gen := bumpDesired(t, db)
+	rec.Kick()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if outcome := rec.AwaitApplied(ctx, gen); outcome.Status != service.SyncApplied {
+		t.Fatalf("setup convergence failed: %+v", outcome)
+	}
+	before := spy.applies.Load()
+
+	// Something else wipes it. No new intent follows — desired still equals applied.
+	spy.present.Store(false)
+
+	deadline := time.Now().Add(testTimeout)
+	for !spy.present.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("the reconciler never noticed its ruleset had been removed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if spy.applies.Load() <= before {
+		t.Error("the ruleset was reported present again without being reapplied")
+	}
+}
+
 func TestReconcilerStopsCleanly(t *testing.T) {
 	db := newServiceDB(t)
 	seedTopology(t, db)

@@ -64,6 +64,11 @@ type FirewallRenderer interface {
 	// confirms only after it has durably recorded the generation, which it can only do if the
 	// appliance is still reachable. An implementation with no such switch may do nothing.
 	Confirm(ctx context.Context, generation int)
+	// Installed reports whether the ruleset this renderer applied is still present in the
+	// kernel. Anything else on the appliance can flush it — a vendor boot script, an operator
+	// with nft — and the reconciler would otherwise never notice, because its own generation
+	// counter still says the work is done. An implementation with nothing to check says true.
+	Installed(ctx context.Context) (bool, error)
 	Rollback(ctx context.Context, generation int) error
 }
 

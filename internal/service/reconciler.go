@@ -207,7 +207,23 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		slog.ErrorContext(ctx, "reconciler: converge dhcp reservations", "error", reservationErr)
 	}
 
-	if state.RollbackHold || state.DesiredGeneration <= state.AppliedGeneration {
+	// Has something outside the API removed our ruleset? The generation counter cannot tell:
+	// it records what this process did, not what is in the kernel now. The deployed vendor
+	// script opens with `flush ruleset`, so one manual run erases everything while the counter
+	// still reads "applied" — and the appliance would sit unprotected until a person noticed.
+	installed := true
+	if ok, err := r.deps.Firewall.Installed(ctx); err != nil {
+		slog.ErrorContext(ctx, "reconciler: could not check whether the ruleset is installed",
+			"error", err)
+	} else {
+		installed = ok
+	}
+	if !installed && state.AppliedGeneration > 0 {
+		slog.WarnContext(ctx, "reconciler: the applied ruleset is gone from the kernel; "+
+			"reinstalling", "generation", state.AppliedGeneration)
+	}
+
+	if installed && (state.RollbackHold || state.DesiredGeneration <= state.AppliedGeneration) {
 		// No new intent for the ruleset itself. A window failure alone does not arm the
 		// backoff: the next tick retries it anyway, and treating it as a generation failure
 		// would record drift against a generation that is in fact applied.
@@ -216,6 +232,10 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 	// Snapshot the target: if intent bumps mid-pass, recording applied = target leaves
 	// desired > applied and the next kick converges again — level-triggered by design.
 	target := state.DesiredGeneration
+	if target <= state.AppliedGeneration {
+		// Reinstating a ruleset that was removed underneath us, not applying new intent.
+		target = state.AppliedGeneration
+	}
 
 	firstFailureForTarget := state.LastError == "" || r.attemptedTarget() < target
 

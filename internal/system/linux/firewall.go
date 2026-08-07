@@ -233,6 +233,29 @@ func (f *Firewall) restore(generation int, previous string) {
 	f.mu.Unlock()
 }
 
+// Installed asks the kernel whether our table is still there.
+//
+// This is the appliance's defence against being disarmed by something that is not the API. The
+// deployed vendor script opens with `flush ruleset`, so a single manual run — or one boot with
+// that unit enabled — erases the rendered ruleset entirely while the generation counter goes on
+// claiming it is applied. Without this check the appliance would sit unprotected until a person
+// happened to look.
+func (f *Firewall) Installed(ctx context.Context) (bool, error) {
+	_, err := f.run.Run(ctx, runner.Command{
+		Path: nftPath, Args: []string{"list", "table", f.opts.Family, f.opts.Table},
+		// A missing table is the answer this asks for, not a fault.
+		Quiet: true,
+	})
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *runner.ExitError
+	if errors.As(err, &exitErr) {
+		return false, nil
+	}
+	return false, fmt.Errorf("check whether the ruleset is installed: %w", err)
+}
+
 // Rollback replays a recorded generation. The file on disk is the authority, not a re-render:
 // the database may have moved on since, and "put back exactly what was running" is the only
 // useful meaning of a rollback during an incident.
