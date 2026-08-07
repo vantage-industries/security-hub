@@ -11,9 +11,6 @@ import (
 	"security-hub/internal/system/runner"
 )
 
-// PreflightReporter is the real system.PreflightReporter: it probes binaries through the
-// runner's allow-list, kernel modules and capabilities through /proc, and the configured
-// integration paths through stat.
 type PreflightReporter struct {
 	run   *runner.Exec
 	paths Paths
@@ -26,8 +23,6 @@ func NewPreflightReporter(run *runner.Exec, paths Paths) *PreflightReporter {
 var _ system.PreflightReporter = (*PreflightReporter)(nil)
 
 func (p *PreflightReporter) Preflight(ctx context.Context) (system.PreflightReport, error) {
-	// Failed /proc reads degrade into named failing checks rather than an error: the report's
-	// whole purpose is to describe a misbehaving host, so it must not refuse to render on one.
 	statusText, statusErr := os.ReadFile("/proc/self/status")
 	capMask, capErr := uint64(0), statusErr
 	if statusErr == nil {

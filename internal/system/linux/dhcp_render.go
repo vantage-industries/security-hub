@@ -9,16 +9,6 @@ import (
 	"security-hub/internal/system"
 )
 
-// RenderReservations produces the contents of a dnsmasq `dhcp-hostsfile`.
-//
-// The format is one reservation per line, `<mac>,<ip>[,<hostname>]` — note that a hostsfile
-// carries bare values, unlike a config file, where the same data would be `dhcp-host=...`.
-// This distinction matters more than it looks: dnsmasq re-reads a hostsfile on SIGHUP but
-// re-reads its config only on restart, and a restart drops every active lease on the appliance.
-//
-// MACs are formatted with colons because that is the only form dnsmasq accepts; the database
-// stores them separator-free. Output is sorted so an unchanged reservation set renders
-// byte-identical, which is what lets the caller skip the write and the signal entirely.
 func RenderReservations(reservations []system.Reservation) (string, error) {
 	lines := make([]string, 0, len(reservations))
 	for _, r := range reservations {
@@ -32,8 +22,6 @@ func RenderReservations(reservations []system.Reservation) (string, error) {
 		}
 
 		line := mac + "," + r.IPAddress
-		// A hostname is optional and must not contain the separator; dnsmasq would read the
-		// remainder as another field and silently mis-assign the reservation.
 		if name := sanitiseHostname(r.Hostname); name != "" {
 			line += "," + name
 		}
@@ -50,9 +38,6 @@ func RenderReservations(reservations []system.Reservation) (string, error) {
 	return b.String(), nil
 }
 
-// sanitiseHostname strips what dnsmasq cannot accept in a hostsfile field rather than rejecting
-// the reservation: a device's display name is user-supplied and may contain anything, and
-// losing the address assignment over a stray comma would be a poor trade.
 func sanitiseHostname(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -68,7 +53,7 @@ func sanitiseHostname(name string) string {
 		}
 	}
 	out := strings.Trim(b.String(), "-")
-	if len(out) > 63 { // one DNS label
+	if len(out) > 63 {
 		out = strings.Trim(out[:63], "-")
 	}
 	return out

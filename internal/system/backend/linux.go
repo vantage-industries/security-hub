@@ -42,8 +42,6 @@ func newLinux(opts Options) (system.Set, error) {
 	})
 	set.Control = linux.NewController(run, opts.Hostname, opts.DBPath, opts.Version)
 
-	// The Step 4 read path. Each wraps the mock as fallback for its still-mocked write
-	// methods, so the seam swaps one method at a time as later steps land the writers.
 	set.Hostapd = linux.NewHostapd(run, opts.Paths.HostapdControl, opts.HostapdInterface, opts.Paths.HostapdPSKFile)
 	set.DHCP = linux.NewDHCP(opts.DB, run, opts.Paths.DnsmasqLeases, opts.Paths.DnsmasqReservations)
 	set.Suricata = linux.NewSuricata(run, opts.Paths.SuricataEve)

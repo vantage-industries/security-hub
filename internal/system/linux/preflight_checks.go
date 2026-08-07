@@ -8,28 +8,18 @@ import (
 	"security-hub/internal/system"
 )
 
-// Paths are the filesystem locations the read-only integrations depend on. They come from the
-// system.paths config section; the preflight reports whether each actually exists, so a wrong
-// default is a named finding instead of a silently empty dashboard.
 type Paths struct {
-	DnsmasqLeases  string // dnsmasq lease file, parsed by DHCPManager.ActiveLeases
-	SuricataEve    string // eve.json, tailed by SuricataReader.RecentEvents
-	HostapdControl string // hostapd control socket directory, used by hostapd_cli
-
-	// DnsmasqReservations is written, not read, so its absence is not a finding — the API
-	// creates it. Its *directory* must exist, which is what the check below reports.
+	DnsmasqLeases       string // dnsmasq lease file, parsed by DHCPManager.ActiveLeases
+	SuricataEve         string // eve.json, tailed by SuricataReader.RecentEvents
+	HostapdControl      string // hostapd control socket directory, used by hostapd_cli
 	DnsmasqReservations string
 }
 
-// optionalBinaries are allow-listed but not required for the currently implemented steps; a
-// missing one is reported with the step it gates rather than clearing Ready.
 var optionalBinaries = map[string]string{
 	"/usr/sbin/nft":      "absent on the current image; Step 8 (nft apply) is gated on the nftables package",
 	"/usr/sbin/iptables": "legacy placeholder only; retired by Step 8",
 }
 
-// BuildPreflightChecks assembles the check list from raw probe results. It is pure — no /proc,
-// no exec — so the assembly logic is testable on the development host.
 func BuildPreflightChecks(
 	allowed, missingBinaries []string,
 	modules map[string]bool,
@@ -113,9 +103,6 @@ func BuildPreflightChecks(
 	return checks
 }
 
-// reservationDir reports the directory the reservation file lives in. The file itself is
-// created by the API, so probing for it would report a finding on every appliance that has
-// never had a reservation; the directory is what must already exist.
 func reservationDir(path string) string {
 	if path == "" {
 		return ""

@@ -9,26 +9,11 @@ import (
 	"security-hub/internal/system"
 )
 
-// AKM suite selectors under the IEEE 802.11 OUI 00-0F-AC, as hostapd prints them. Only the two
-// suites the appliance actually deploys are mapped; an unrecognised selector leaves
-// NegotiatedAKM empty rather than inventing a name for a suite the product never negotiates.
 const (
 	akmSelectorPSK = "00-0f-ac-2" // WPA2-PSK
 	akmSelectorSAE = "00-0f-ac-8" // WPA3-SAE
 )
 
-// ParseAllSta parses `hostapd_cli all_sta` output into stations. The format is repeated blocks,
-// each opened by a bare MAC address on its own line and followed by key=value lines; anything
-// before the first MAC (the "Selected interface" banner) is preamble.
-//
-// hostapd reports ages, not instants — connected_time in seconds, inactive_msec in
-// milliseconds — so the caller supplies now (UTC) and the parser anchors both against it. A
-// station without inactive_msec keeps a zero LastActivity; absence of data must not read as
-// "active this instant".
-//
-// Malformed input is never fatal: a block whose header is not a MAC is dropped whole (its
-// key=value lines would otherwise attach to the wrong station), and a field that fails to parse
-// is dropped alone. Losing one figure from one station must not blank the association table.
 func ParseAllSta(output string, now time.Time) []system.Station {
 	var stations []system.Station
 	var current *system.Station
@@ -46,16 +31,11 @@ func ParseAllSta(output string, now time.Time) []system.Station {
 			continue
 		}
 
-		// A block header is a bare MAC and nothing else. NormalizeMAC tolerates spaces, so a
-		// multi-field line must be rejected before it — otherwise a stray hex-byte list (the
-		// shape of a supported_rates value) could masquerade as a station.
 		if strings.ContainsAny(line, " \t") {
 			continue
 		}
 		mac, err := models.NormalizeMAC(line)
 		if err != nil {
-			// An unparseable header orphans the lines that follow it: attaching them to the
-			// previous station would corrupt that station's figures.
 			current = nil
 			continue
 		}
@@ -65,8 +45,6 @@ func ParseAllSta(output string, now time.Time) []system.Station {
 	return stations
 }
 
-// applyStationField folds one key=value line into the station. Unknown keys are ignored —
-// all_sta prints far more (aid, capability, RSN statistics) than the Station struct carries.
 func applyStationField(st *system.Station, key, value string, now time.Time) {
 	switch key {
 	case "flags":
@@ -93,8 +71,6 @@ func applyStationField(st *system.Station, key, value string, now time.Time) {
 			st.SignalDBM = dbm
 		}
 	case "keyid":
-		// The wpa_psk_file key id — the per-device identity anchor. This is what lets the
-		// association table join against Device.PSKID instead of a randomisable MAC.
 		st.PSKID = value
 	case "vlan_id":
 		if vid, err := strconv.ParseUint(value, 10, 32); err == nil {

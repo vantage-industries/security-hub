@@ -6,9 +6,6 @@ import (
 	"path/filepath"
 )
 
-// writeFileAtomic writes via a same-directory temporary file and a rename, so a reader either
-// sees the whole previous file or the whole new one. Same-directory matters: rename is only
-// atomic within a filesystem.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
@@ -16,14 +13,12 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("create temporary file in %s: %w", dir, err)
 	}
 	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }() // no-op once the rename has succeeded
+	defer func() { _ = os.Remove(tmpName) }()
 
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("write %s: %w", tmpName, err)
 	}
-	// Fsync before rename: without it a power cut can leave the rename durable and the contents
-	// not, which on this appliance means an empty reservation file surviving a reboot.
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("sync %s: %w", tmpName, err)

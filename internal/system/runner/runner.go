@@ -28,11 +28,7 @@ type Command struct {
 	Stdin     []byte
 	Timeout   time.Duration
 	Sensitive bool
-	// Quiet marks a command whose non-zero exit is an expected answer rather than a fault —
-	// probing for an nft set that does not exist yet, for instance. Without it the reconciler
-	// would log a warning for each such probe on every pass, and real failures would be lost in
-	// the noise.
-	Quiet bool
+	Quiet     bool
 }
 
 type Result struct {
@@ -90,12 +86,6 @@ func (e *Exec) Allowed() []string {
 	return out
 }
 
-// Missing reports allow-listed paths this host cannot actually run.
-//
-// Existence is not enough: a file that is present but not executable, or a directory sitting
-// where a binary should be, passes a bare os.Stat and then fails at exec time — which reports
-// the capability as available right up until the moment it is used. Stat follows symlinks, so a
-// binary reached through one is judged by its target.
 func (e *Exec) Missing() []string {
 	var missing []string
 	for p := range e.allowed {
