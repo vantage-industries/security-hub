@@ -44,6 +44,11 @@ system:
   # radio, so hostapd offers two control sockets; without this, hostapd_cli would query
   # whichever it found first and could report guest associations as identified devices.
   hostapd_interface: wlan1
+  # The deployed ruleset that declares the per-segment internet-window sets
+  # (quarantine_window, cam_window, iot_window). Timed grants are written into those existing
+  # sets — a set no rule matches on would let a window appear to work while changing nothing.
+  nft_family: ip
+  nft_table: vantageos
   # Filesystem locations the linux backend reads. A wrong path is reported by name in the
   # preflight block of GET /system/status, never silently ignored.
   paths:

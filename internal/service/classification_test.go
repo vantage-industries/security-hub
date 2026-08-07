@@ -50,7 +50,7 @@ func newDeps(t *testing.T, db *gorm.DB) service.Deps {
 		Hostapd:  mock.NewHostapdManager(),
 		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{WANInterface: "eth0", DNSInterception: true}),
 		DHCP:     mock.NewDHCPManager(),
-		Ipset:    mock.NewIpsetManager(),
+		Windows:  mock.NewInternetWindowManager(),
 		OUI:      mock.NewOUIResolver(db),
 	}
 }

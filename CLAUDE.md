@@ -74,7 +74,7 @@ and access layer are final. Only the operating-system integration layer is stubb
 
 | In scope | Out of scope |
 |---|---|
-| GORM models + AutoMigrate | Real `nft`, `hostapd`, `ipset` invocations |
+| GORM models + AutoMigrate | Real `nft` and `hostapd` write invocations |
 | Full REST surface | Suricata EVE JSON parsing |
 | **Complete IAAA implementation (§6) — real, not stubbed** | Real IEEE OUI file ingestion |
 | DTOs + validation | External identity providers (LDAP, OIDC, SAML) |
@@ -163,7 +163,7 @@ securityhub-api/
 │   │   ├── hostapd.go
 │   │   ├── dhcp.go
 │   │   ├── suricata.go
-│   │   ├── ipset.go
+│   │   ├── window.go
 │   │   ├── oui.go
 │   │   └── mock/        # implementations returning synthetic data
 │   └── seed/            # bootstrap data
@@ -401,8 +401,9 @@ type FirewallGeneration struct {
 }
 ```
 
-`ExpiresAt` ultimately maps onto an `ipset` with a native timeout: the database holds intent,
-the kernel enforces expiry.
+`ExpiresAt` maps onto a kernel set with a native timeout: the database holds intent, the kernel
+enforces expiry. (Specified as an `ipset`; the deployed appliance has no ipset and declares one
+nft timeout set per segment instead. The division of labour is unchanged — see §7.)
 
 **Invariant to enforce in the service layer** (later a `CHECK` constraint):
 `Scope="vlan"` ⇒ `VLANID != nil`; `Scope="device"` ⇒ `DeviceID != nil`.
@@ -950,10 +951,16 @@ type SuricataReader interface {
     RecentEvents(ctx context.Context, since time.Time, limit int) ([]RawEvent, error)
 }
 
-// Timed access windows (ipset with a native timeout)
-type IpsetManager interface {
-    GrantInternetWindow(ctx context.Context, ip string, ttl time.Duration) error
-    RevokeInternetWindow(ctx context.Context, ip string) error
+// Timed internet access, granted per device address within a segment.
+//
+// Originally specified as IpsetManager, on the assumption that ipset would carry the timeout.
+// The deployed appliance has no ipset binary and instead declares one timeout set per segment
+// inside its nft table, so every method is scoped to a VLAN. The database still holds the rule
+// (a FirewallRule with ExpiresAt); the kernel set holds only the countdown, because it expires
+// entries reliably across a hung process in a way a Go timer cannot.
+type InternetWindowManager interface {
+    GrantInternetWindow(ctx context.Context, vid uint, ip string, ttl time.Duration) error
+    RevokeInternetWindow(ctx context.Context, vid uint, ip string) error
     ActiveWindows(ctx context.Context) ([]Window, error)
 }
 

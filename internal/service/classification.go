@@ -32,7 +32,7 @@ type Deps struct {
 	Hostapd   system.HostapdManager
 	Firewall  system.FirewallRenderer
 	DHCP      system.DHCPManager
-	Ipset     system.IpsetManager
+	Windows   system.InternetWindowManager
 	OUI       system.OUIResolver
 	Suricata  system.SuricataReader
 	Control   system.SystemController

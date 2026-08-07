@@ -191,7 +191,22 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		slog.ErrorContext(ctx, "reconciler: load state", "error", err)
 		return false // a DB read failure will be retried by the next tick, not the backoff
 	}
+	// Timed windows converge on every pass, including passes with no new intent. Their kernel
+	// state has a life of its own — entries expire on the kernel's clock and vanish entirely
+	// across a reboot — so gating them on a generation bump would mean the reconciler could
+	// only ever repair drift it had caused itself. This is the cheap, idempotent half of the
+	// loop: two set reads and whatever add/delete the difference calls for.
+	r.applyMu.Lock()
+	windowErr := r.convergeWindows(ctx)
+	r.applyMu.Unlock()
+	if windowErr != nil {
+		slog.ErrorContext(ctx, "reconciler: converge internet windows", "error", windowErr)
+	}
+
 	if state.RollbackHold || state.DesiredGeneration <= state.AppliedGeneration {
+		// No new intent for the ruleset itself. A window failure alone does not arm the
+		// backoff: the next tick retries it anyway, and treating it as a generation failure
+		// would record drift against a generation that is in fact applied.
 		return false
 	}
 	// Snapshot the target: if intent bumps mid-pass, recording applied = target leaves
@@ -223,6 +238,12 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		r.recordFailure(ctx, target, "hostapd", err, firstFailureForTarget)
 		return true
 	}
+	// A window that could not be granted is reported against this generation, since the
+	// operator's grant is part of what this pass was asked to make true.
+	if windowErr != nil {
+		r.recordFailure(ctx, target, "windows", windowErr, firstFailureForTarget)
+		return true
+	}
 
 	if err := r.recordSuccess(ctx, target, ruleset, state.LastError != ""); err != nil {
 		slog.ErrorContext(ctx, "reconciler: record success", "generation", target, "error", err)
@@ -243,6 +264,63 @@ func (r *FirewallReconciler) convergeHostapd(ctx context.Context) error {
 	}
 	if err := r.deps.Hostapd.Reload(ctx); err != nil {
 		return fmt.Errorf("reload hostapd: %w", err)
+	}
+	return nil
+}
+
+// convergeWindows makes the kernel's timed-access sets match the database's unexpired window
+// rules. This is what makes "every rule lives in the database" literally true for a feature
+// whose countdown is held in the kernel: the set is a cache of the rules, rebuilt from them.
+//
+// It is also the reboot story. Kernel sets do not survive a restart; the rules do. On the first
+// pass after boot, every window still in its validity period is re-granted with the time it has
+// *left*, not the duration it was originally given — so a reboot costs a device nothing and
+// extends its access by nothing.
+//
+// Grants are re-asserted every pass rather than diffed. `nft add element` replaces a member, so
+// re-asserting is idempotent, and re-asserting with the remaining lifetime keeps the kernel's
+// countdown tracking the database's deadline instead of drifting away from it.
+func (r *FirewallReconciler) convergeWindows(ctx context.Context) error {
+	now := time.Now().UTC()
+
+	desired, err := repository.ActiveInternetWindows(r.deps.DB.WithContext(ctx), now)
+	if err != nil {
+		return fmt.Errorf("load active internet windows: %w", err)
+	}
+
+	actual, err := r.deps.Windows.ActiveWindows(ctx)
+	if err != nil {
+		return fmt.Errorf("read granted internet windows: %w", err)
+	}
+
+	type key struct {
+		vid uint
+		ip  string
+	}
+	wanted := make(map[key]time.Time, len(desired))
+	for _, w := range desired {
+		wanted[key{w.VLANID, w.IPAddress}] = w.ExpiresAt
+	}
+
+	// Remove what the kernel holds and the database no longer justifies — a revoked window, or
+	// one belonging to a device that has since moved segment.
+	for _, granted := range actual {
+		if _, ok := wanted[key{granted.VLANID, granted.IPAddress}]; ok {
+			continue
+		}
+		if err := r.deps.Windows.RevokeInternetWindow(ctx, granted.VLANID, granted.IPAddress); err != nil {
+			return fmt.Errorf("revoke window for %s in vlan %d: %w", granted.IPAddress, granted.VLANID, err)
+		}
+	}
+
+	for k, expiresAt := range wanted {
+		remaining := expiresAt.Sub(now)
+		if remaining <= 0 {
+			continue // expired between the query and here; the next pass drops the rule
+		}
+		if err := r.deps.Windows.GrantInternetWindow(ctx, k.vid, k.ip, remaining); err != nil {
+			return fmt.Errorf("grant window for %s in vlan %d: %w", k.ip, k.vid, err)
+		}
 	}
 	return nil
 }

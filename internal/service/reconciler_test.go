@@ -300,6 +300,97 @@ func TestRollbackHoldSuspendsConvergence(t *testing.T) {
 	}
 }
 
+// TestWindowsAreConvergedFromTheDatabase is the answer to "are all the rules still in the
+// database?" — yes, and this proves it by wiping the kernel's view and watching the reconciler
+// rebuild it from the rules alone. That is also the reboot story: kernel sets do not survive a
+// restart, the rules do.
+func TestWindowsAreConvergedFromTheDatabase(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+	deps := newDeps(t, db)
+	rec := startReconciler(t, deps)
+	svc := service.NewDeviceService(deps, rec)
+
+	// The device must be in a segment to hold a lease the window can name.
+	if _, err := classifyUnderDeadline(t, service.NewClassificationService(deps, rec),
+		service.ClassifyRequest{
+			DeviceID: device.ID, TargetVLANID: models.VLANIoT,
+			By: models.ByUser, Actor: testActor(),
+		}); err != nil {
+		t.Fatalf("classify: %v", err)
+	}
+
+	rule, err := svc.GrantInternetWindow(context.Background(), device.ID, 30, testActor())
+	if err != nil {
+		t.Fatalf("GrantInternetWindow: %v", err)
+	}
+	lease, err := repository.GetCurrentDeviceLease(db, device.ID)
+	if err != nil {
+		t.Fatalf("current lease: %v", err)
+	}
+
+	waitForWindow := func(want bool) []system.Window {
+		t.Helper()
+		deadline := time.Now().Add(testTimeout)
+		for {
+			windows, err := deps.Windows.ActiveWindows(context.Background())
+			if err != nil {
+				t.Fatalf("ActiveWindows: %v", err)
+			}
+			found := false
+			for _, w := range windows {
+				if w.IPAddress == lease.IPAddress && w.VLANID == models.VLANIoT {
+					found = true
+				}
+			}
+			if found == want {
+				return windows
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("window present=%v, want %v: %+v", found, want, windows)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// The grant reaches the kernel only through the reconciler — the service never calls it.
+	granted := waitForWindow(true)
+	for _, w := range granted {
+		if w.IPAddress == lease.IPAddress && !w.ExpiresAt.After(time.Now().UTC()) {
+			t.Errorf("granted window is already expired: %+v", w)
+		}
+	}
+
+	// Wipe the kernel's view, exactly as a reboot would. The rule is untouched, so the next
+	// pass must restore the grant with the time it has left.
+	if err := deps.Windows.RevokeInternetWindow(context.Background(), models.VLANIoT, lease.IPAddress); err != nil {
+		t.Fatalf("simulate reboot: %v", err)
+	}
+	rec.Kick()
+	restored := waitForWindow(true)
+
+	var remaining time.Duration
+	for _, w := range restored {
+		if w.IPAddress == lease.IPAddress {
+			remaining = time.Until(w.ExpiresAt)
+		}
+	}
+	// Restored with what is LEFT, not the original 30 minutes: a reboot must not extend access.
+	if remaining <= 0 || remaining > 30*time.Minute {
+		t.Errorf("restored window has %s left; a reboot must neither drop nor extend the grant", remaining)
+	}
+	if rule.ExpiresAt == nil {
+		t.Fatal("the rule carries no deadline for the kernel to count toward")
+	}
+
+	// Revoking disables the rule; the reconciler then removes what the database no longer
+	// justifies.
+	if err := svc.RevokeInternetWindow(context.Background(), device.ID, testActor()); err != nil {
+		t.Fatalf("RevokeInternetWindow: %v", err)
+	}
+	waitForWindow(false)
+}
+
 func TestReconcilerStopsCleanly(t *testing.T) {
 	db := newServiceDB(t)
 	seedTopology(t, db)

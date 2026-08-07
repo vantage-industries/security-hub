@@ -4,7 +4,7 @@ type Set struct {
 	Hostapd   HostapdManager
 	Firewall  FirewallRenderer
 	DHCP      DHCPManager
-	Ipset     IpsetManager
+	Windows   InternetWindowManager
 	OUI       OUIResolver
 	Suricata  SuricataReader
 	Control   SystemController

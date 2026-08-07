@@ -206,6 +206,34 @@ func MarkFirewallRolledBack(db *gorm.DB, gen int, at time.Time) error {
 		}).Error)
 }
 
+// InternetWindow is one timed grant as the database understands it: an address in a segment,
+// with a deadline. The kernel holds the countdown; this is what it is a countdown toward.
+type InternetWindow struct {
+	VLANID    uint
+	IPAddress string
+	ExpiresAt time.Time
+}
+
+// ActiveInternetWindows returns every unexpired timed-access rule joined to the segment its
+// device currently sits in.
+//
+// The VLAN comes from the device's current lease rather than from the rule, because a rule
+// carries the address it was written for and a device that has since been reclassified holds a
+// different one. Joining through the lease means a reclassified device's stale window converges
+// away instead of lingering in a segment it has left.
+func ActiveInternetWindows(db *gorm.DB, now time.Time) ([]InternetWindow, error) {
+	var out []InternetWindow
+	err := db.Model(&models.FirewallRule{}).
+		Select("leases.vlan_id as vlan_id, firewall_rules.dst_ip as ip_address, firewall_rules.expires_at as expires_at").
+		Joins("JOIN ip_leases leases ON leases.device_id = firewall_rules.device_id AND leases.is_current = 1").
+		Where("firewall_rules.scope = ? AND firewall_rules.enabled = ?", models.ScopeDevice, true).
+		Where("firewall_rules.expires_at IS NOT NULL AND firewall_rules.expires_at > ?", now).
+		Where("firewall_rules.dst_ip <> '' AND firewall_rules.dst_ip = leases.ip_address").
+		Order("ip_address asc").
+		Scan(&out).Error
+	return out, translate(err)
+}
+
 // PSKAssignment is one row of the desired hostapd mapping: which VLAN each live PSK steers to.
 type PSKAssignment struct {
 	PSKID  string

@@ -45,9 +45,9 @@ func newLinux(opts Options) (system.Set, error) {
 	set.Hostapd = linux.NewHostapd(set.Hostapd, run, opts.Paths.HostapdControl, opts.HostapdInterface)
 	set.DHCP = linux.NewDHCP(set.DHCP, opts.DB, opts.Paths.DnsmasqLeases)
 	set.Suricata = linux.NewSuricata(run, opts.Paths.SuricataEve)
-	set.Ipset = linux.NewIpset(set.Ipset, run)
+	set.Windows = linux.NewNftWindows(run, opts.DB, opts.NftFamily, opts.NftTable)
 
-	// TODO(system): Step 6 — Ipset writes. Step 7 — DHCP reservations, then hostapd PSK writes.
+	// TODO(system): Step 7 — DHCP reservations, then hostapd PSK writes.
 	// TODO(system): Step 8 — FirewallRenderer.Apply/Rollback, gated on nft reaching the image.
 	return set, nil
 }

@@ -31,6 +31,7 @@ type Lease struct {
 }
 
 type Window struct {
+	VLANID    uint
 	IPAddress string
 	ExpiresAt time.Time
 }
@@ -81,10 +82,17 @@ type SuricataReader interface {
 	RecentEvents(ctx context.Context, since time.Time, limit int) ([]RawEvent, error)
 }
 
-// IpsetManager manages timed access windows via an ipset with a native timeout.
-type IpsetManager interface {
-	GrantInternetWindow(ctx context.Context, ip string, ttl time.Duration) error
-	RevokeInternetWindow(ctx context.Context, ip string) error
+// InternetWindowManager manages timed internet access, granted per device address within a
+// segment. The database records the intent as a FirewallRule with ExpiresAt; this interface
+// carries only the countdown, because a kernel set expires entries reliably across a hung
+// process in a way a Go timer cannot.
+//
+// It was called IpsetManager while ipset was the assumed mechanism. The deployed appliance has
+// no ipset binary and instead declares one timeout set per segment inside its nft table, so
+// every method is scoped to a VLAN: a grant means "this address, in this segment, until then".
+type InternetWindowManager interface {
+	GrantInternetWindow(ctx context.Context, vid uint, ip string, ttl time.Duration) error
+	RevokeInternetWindow(ctx context.Context, vid uint, ip string) error
 	ActiveWindows(ctx context.Context) ([]Window, error)
 }
 

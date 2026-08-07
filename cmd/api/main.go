@@ -151,6 +151,8 @@ func run() error {
 		Version:   version,
 
 		HostapdInterface: cfg.System.HostapdInterface,
+		NftFamily:        cfg.System.NftFamily,
+		NftTable:         cfg.System.NftTable,
 	})
 	if err != nil {
 		return err
@@ -162,13 +164,13 @@ func run() error {
 	}
 
 	deps := service.Deps{
-		DB:       db,
-		Audit:    auth.NewAppender(),
-		Hostapd:  sys.Hostapd,
-		Firewall: sys.Firewall,
-		DHCP:     sys.DHCP,
-		Ipset:    sys.Ipset,
-		OUI:      sys.OUI,
+		DB:        db,
+		Audit:     auth.NewAppender(),
+		Hostapd:   sys.Hostapd,
+		Firewall:  sys.Firewall,
+		DHCP:      sys.DHCP,
+		Windows:   sys.Windows,
+		OUI:       sys.OUI,
 		Suricata:  sys.Suricata,
 		Control:   sys.Control,
 		Preflight: sys.Preflight,

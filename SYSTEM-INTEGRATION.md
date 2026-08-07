@@ -503,9 +503,39 @@ and clean shutdown. Live check: classify returned `firewall_sync.status: "applie
 `firewall_sync.status: "failed"`, show drift in the same endpoint, and converge by itself once
 hostapd is back.
 
-### Step 6 — `IpsetManager` writes *(smallest blast radius)*
-Grant/revoke the timed internet window. Additive, self-expiring, and a bug costs one device
-its internet for at most one TTL. Correct first writer.
+### Step 6 — timed internet windows *(smallest blast radius)* — **DONE**
+The first writer to the appliance. It adds and removes elements in the per-segment timeout sets
+the deployed ruleset already declares (§3.1) and never rewrites the ruleset, so a grant cannot
+disturb the firewall and the kernel owns every countdown.
+
+- **`IpsetManager` is now `InternetWindowManager`**, and every method carries a VLAN: the
+  appliance declares `quarantine_window`, `cam_window` and `iot_window`, not one global set. The
+  set name is derived as `<vlan.Name>_window`, so a renamed or added segment needs no code
+  change. A segment with no set has no window feature, reported as `ErrNoWindowSet` rather than
+  invented — a set no rule matches on would let a window appear to work while changing nothing.
+- **The database still holds every rule.** A grant is a `FirewallRule` with `Origin=user`,
+  `DstZone=internet` and `ExpiresAt`; the set holds only the countdown. The service no longer
+  calls the system layer at all — it writes the rule, bumps the generation and commits, and the
+  reconciler makes the sets match `repository.ActiveInternetWindows`.
+- **Windows are re-asserted with their *remaining* lifetime**, which is what makes a reboot
+  free: kernel sets do not survive a restart, the rules do, and the first pass after boot
+  restores each grant with the time it has left rather than the duration it was given.
+- The VLAN comes from the device's **current lease**, not the rule, so a reclassified device's
+  stale window converges away instead of lingering in a segment it has left.
+
+**A bug this uncovered:** `reconcileOnce` returned early whenever `desired == applied`, so the
+reconciler could only ever repair drift it had caused itself. Window state has a life of its own
+— entries expire on the kernel's clock, and a reboot clears them — so windows now converge on
+every pass, including passes with no new intent. Ruleset and hostapd convergence stay
+generation-gated; only the cheap, idempotent half runs unconditionally.
+
+*Verified locally:* a test grants a window, wipes the kernel's view as a reboot would, and
+asserts the reconciler restores it with the remaining time and neither drops nor extends it;
+revoking disables the rule and the set element follows. `go test -race` clean.
+*To verify on the hub:* grant a window through the API for a device in quarantine, cam or iot,
+then `nft list set ip vantageos iot_window` — the address appears with a counting-down timeout.
+Revoke it and the element disappears. Reboot with a window live and it comes back with less
+time, not more. Revert: `system.backend: mock`.
 
 ### Step 7 — `DHCPManager` reservations, then `HostapdManager` writes
 Reservations first (a bad write costs one device its address). Then `wpa_psk_file` write,
@@ -618,7 +648,7 @@ belongs, Step 9) and `vantageos-resetd.service` (a reset daemon that `SystemCont
 FactoryReset` should probably call instead of unlinking the database itself). `nginx` and
 `vantageos-certgen.service` front the appliance with TLS.
 
-**Next action:** Step 6 — timed internet windows, writing into the `quarantine_window`,
-`cam_window` and `iot_window` sets the deployed ruleset already declares (§3.1). Smallest blast
-radius, self-expiring, and it needs no change to the ruleset itself — only `nft add element`
-and `nft delete element` against sets that are already there.
+**Next action:** Step 7 — dnsmasq reservations (a bad write costs one device its address), then
+the hostapd `wpa_psk_file` writes, which are the first genuinely high-blast-radius change: a bad
+one locks every device off the WiFi. Do that half on a lab SSID with a wired management path
+available, never remotely.

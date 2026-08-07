@@ -22,6 +22,10 @@ type Options struct {
 	// HostapdInterface names the BSS carrying the per-device-PSK SSID; empty lets hostapd_cli
 	// pick, which is only unambiguous on a single-BSS appliance.
 	HostapdInterface string
+
+	// NftFamily and NftTable locate the deployed ruleset holding the internet-window sets.
+	NftFamily string
+	NftTable  string
 }
 
 func New(name string, opts Options) (system.Set, error) {
@@ -43,10 +47,10 @@ func MockSet(opts Options) system.Set {
 			WANInterface:    opts.Network.WANInterface,
 			DNSInterception: opts.Network.DNSInterception,
 		}),
-		DHCP:     mock.NewDHCPManager(),
-		Ipset:    mock.NewIpsetManager(),
-		OUI:      mock.NewOUIResolver(opts.DB),
-		Suricata: mock.NewSuricataReader(),
+		DHCP:      mock.NewDHCPManager(),
+		Windows:   mock.NewInternetWindowManager(),
+		OUI:       mock.NewOUIResolver(opts.DB),
+		Suricata:  mock.NewSuricataReader(),
 		Control:   mock.NewSystemController(opts.Hostname),
 		Secrets:   mock.NewSecretProvider(opts.DeviceKey),
 		Preflight: mock.NewPreflightReporter(),

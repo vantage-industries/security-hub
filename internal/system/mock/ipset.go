@@ -2,6 +2,7 @@ package mock
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -9,56 +10,70 @@ import (
 	"security-hub/internal/system"
 )
 
-// IpsetManager is the mock system.IpsetManager. It never shells out to `ipset`;
-// grants are tracked in an in-memory map so ActiveWindows reports exactly what was granted, with
-// expiry honoured the same way a real ipset timeout would honour it.
-type IpsetManager struct {
+// InternetWindowManager is the mock system.InternetWindowManager. It never shells out; grants
+// are tracked in an in-memory map so ActiveWindows reports exactly what was granted, with
+// expiry honoured the way a kernel set's native timeout would honour it.
+type InternetWindowManager struct {
 	mu      sync.Mutex
-	windows map[string]time.Time // ip -> expiry, mirroring an ipset entry's native timeout
+	windows map[windowKey]time.Time // (vlan, ip) -> expiry
 }
 
-// NewIpsetManager builds an IpsetManager with an empty window set.
-func NewIpsetManager() *IpsetManager {
-	return &IpsetManager{windows: make(map[string]time.Time)}
+// windowKey mirrors the deployed appliance, which declares one timeout set per segment rather
+// than a single global one — the same address in two segments is two grants.
+type windowKey struct {
+	vid uint
+	ip  string
 }
 
-var _ system.IpsetManager = (*IpsetManager)(nil)
+func NewInternetWindowManager() *InternetWindowManager {
+	return &InternetWindowManager{windows: make(map[windowKey]time.Time)}
+}
 
-// GrantInternetWindow records ip as granted until now+ttl.
-func (m *IpsetManager) GrantInternetWindow(ctx context.Context, ip string, ttl time.Duration) error {
-	// TODO(system): `ipset add internet_window <ip> timeout <seconds>` (or -exist to refresh).
+var _ system.InternetWindowManager = (*InternetWindowManager)(nil)
+
+// GrantInternetWindow records ip as granted in vid until now+ttl. Re-granting refreshes the
+// expiry rather than stacking, matching `nft add element`'s replace-on-conflict behaviour.
+func (m *InternetWindowManager) GrantInternetWindow(ctx context.Context, vid uint, ip string, ttl time.Duration) error {
+	if ttl <= 0 {
+		return fmt.Errorf("internet window ttl must be positive, got %s", ttl)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.windows[ip] = time.Now().UTC().Add(ttl)
+	m.windows[windowKey{vid, ip}] = time.Now().UTC().Add(ttl)
 	return nil
 }
 
-// RevokeInternetWindow removes ip immediately, ahead of its natural expiry.
-func (m *IpsetManager) RevokeInternetWindow(ctx context.Context, ip string) error {
-	// TODO(system): `ipset del internet_window <ip>`.
+// RevokeInternetWindow removes ip from vid immediately, ahead of its natural expiry. Revoking
+// a grant that does not exist is not an error: the caller's intent is "this address must not
+// have a window", and it already does not.
+func (m *InternetWindowManager) RevokeInternetWindow(ctx context.Context, vid uint, ip string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.windows, ip)
+	delete(m.windows, windowKey{vid, ip})
 	return nil
 }
 
-// ActiveWindows returns every grant that has not yet expired, sorted by IP address for
-// deterministic output. An entry whose expiry has passed is dropped here rather than returned
-// stale — the same thing a real ipset timeout would have already done to the kernel table.
-func (m *IpsetManager) ActiveWindows(ctx context.Context) ([]system.Window, error) {
-	// TODO(system): `ipset list internet_window` and parse each entry's remaining timeout.
+// ActiveWindows returns every grant that has not yet expired, sorted for deterministic output.
+// An entry past its expiry is dropped here rather than returned stale — the same thing a
+// kernel timeout would already have done.
+func (m *InternetWindowManager) ActiveWindows(ctx context.Context) ([]system.Window, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	now := time.Now().UTC()
 	windows := make([]system.Window, 0, len(m.windows))
-	for ip, expiresAt := range m.windows {
+	for key, expiresAt := range m.windows {
 		if !expiresAt.After(now) {
-			delete(m.windows, ip)
+			delete(m.windows, key)
 			continue
 		}
-		windows = append(windows, system.Window{IPAddress: ip, ExpiresAt: expiresAt})
+		windows = append(windows, system.Window{VLANID: key.vid, IPAddress: key.ip, ExpiresAt: expiresAt})
 	}
-	sort.Slice(windows, func(i, j int) bool { return windows[i].IPAddress < windows[j].IPAddress })
+	sort.Slice(windows, func(i, j int) bool {
+		if windows[i].VLANID != windows[j].VLANID {
+			return windows[i].VLANID < windows[j].VLANID
+		}
+		return windows[i].IPAddress < windows[j].IPAddress
+	})
 	return windows, nil
 }

@@ -282,8 +282,12 @@ func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string
 		if err := repository.CreateFirewallRule(tx, &rule); err != nil {
 			return fmt.Errorf("create window rule: %w", err)
 		}
-		if err := s.deps.Ipset.GrantInternetWindow(txCtx, lease.IPAddress, ttl); err != nil {
-			return fmt.Errorf("grant ipset window: %w", err)
+		// The kernel-side grant happens after commit, not here: an nft exec inside the
+		// transaction would hold the single database connection for its duration, and a later
+		// failure would roll the rule back while leaving the address granted in the kernel.
+		// The reconciler converges the sets from the committed rules instead.
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{
@@ -299,23 +303,25 @@ func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string
 		}.WithActor(actor))
 		return err
 	})
-	return rule, err
+	if err != nil {
+		return models.FirewallRule{}, err
+	}
+	s.rec.Kick()
+	return rule, nil
 }
 
 func (s *DeviceService) RevokeInternetWindow(ctx context.Context, deviceID string, actor auth.Actor) error {
-	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
-		lease, leaseErr := repository.GetCurrentDeviceLease(tx, deviceID)
+	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		if err := tx.Model(&models.FirewallRule{}).
 			Where("scope = ? AND device_id = ? AND origin = ? AND expires_at IS NOT NULL AND enabled = ?",
 				models.ScopeDevice, deviceID, models.OriginUser, true).
 			Update("enabled", false).Error; err != nil {
 			return fmt.Errorf("disable window rules: %w", err)
 		}
-
-		if leaseErr == nil {
-			if err := s.deps.Ipset.RevokeInternetWindow(txCtx, lease.IPAddress); err != nil {
-				return fmt.Errorf("revoke ipset window: %w", err)
-			}
+		// Disabling the rules is the whole revocation as far as truth goes; the reconciler
+		// removes the kernel elements that no longer have a rule behind them.
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		_, err := s.deps.Audit.Append(txCtx, tx, auth.Entry{
@@ -324,6 +330,11 @@ func (s *DeviceService) RevokeInternetWindow(ctx context.Context, deviceID strin
 		}.WithActor(actor))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.rec.Kick()
+	return nil
 }
 
 func (s *DeviceService) revokeDevicePSK(ctx context.Context, tx *gorm.DB, device models.Device, reason string) error {

@@ -45,6 +45,13 @@ type SystemConfig struct {
 	// safe on a single-BSS appliance.
 	HostapdInterface string `mapstructure:"hostapd_interface"`
 
+	// NftFamily and NftTable locate the deployed ruleset that declares the per-segment
+	// internet-window sets. Timed grants are written into that table's existing sets rather
+	// than a table of our own: a set no rule matches on would let a window appear to work
+	// while changing nothing.
+	NftFamily string `mapstructure:"nft_family"`
+	NftTable  string `mapstructure:"nft_table"`
+
 	// ReconcileWaitMS is how long a state-changing handler waits for the reconciler to
 	// converge before answering with a pending sync status. ReconcileIntervalSeconds is the
 	// periodic resync tick — the crash-recovery safety net behind the kick channel.
@@ -217,6 +224,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("audit.retention_days", 365)
 	v.SetDefault("system.backend", BackendMock)
 	v.SetDefault("system.hostapd_interface", "wlan1")
+	v.SetDefault("system.nft_family", "ip")
+	v.SetDefault("system.nft_table", "vantageos")
 	v.SetDefault("system.reconcile_wait_ms", 2000)
 	v.SetDefault("system.reconcile_interval_seconds", 30)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
