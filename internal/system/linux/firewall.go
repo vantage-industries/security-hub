@@ -201,8 +201,8 @@ func (f *Firewall) restore(generation int, previous string) {
 		"management path", "generation", generation)
 
 	if previous == "" {
-		// Nothing to restore to. Flushing is the safer failure: it leaves the kernel with no
-		// SecurityHub table at all rather than one nobody can reach the appliance through.
+		// Nothing was running before, so removing our own table returns the appliance to where
+		// it started.
 		if _, err := f.run.Run(ctx, runner.Command{
 			Path: nftPath, Args: []string{"delete", "table", f.opts.Family, f.opts.Table},
 		}); err != nil {
@@ -210,8 +210,18 @@ func (f *Firewall) restore(generation int, previous string) {
 		}
 		return
 	}
+
+	// Restore the WHOLE previous ruleset, not just our own table.
+	//
+	// The apply transaction may have retired a legacy table alongside installing ours, and that
+	// deletion is as much a part of what needs undoing as the installation is. Deleting only
+	// our table would leave the appliance with neither — no filter chains and no masquerade,
+	// which is strictly worse than the ruleset that failed to be confirmed. `previous` is a
+	// full `nft list ruleset` dump, so flushing and replaying it puts back exactly what was
+	// running, retired tables included.
+	restore := "flush ruleset\n" + previous
 	if _, err := f.run.Run(ctx, runner.Command{
-		Path: nftPath, Args: []string{"-f", "-"}, Stdin: []byte(previous),
+		Path: nftPath, Args: []string{"-f", "-"}, Stdin: []byte(restore),
 	}); err != nil {
 		slog.ErrorContext(ctx, "firewall: restoring the previous ruleset failed; "+
 			"the appliance may be unreachable and needs physical access", "error", err)

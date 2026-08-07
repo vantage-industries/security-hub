@@ -90,6 +90,44 @@ func TestApplyRecordsTheGenerationBeforeApplying(t *testing.T) {
 	}
 }
 
+// The restore must reinstate the WHOLE previous ruleset, not merely remove ours. An apply that
+// also retires a legacy table has deleted something the operator was relying on, and undoing
+// only half of that leaves the appliance with no filter chains and no masquerade — strictly
+// worse than the ruleset that failed to be confirmed. Observed on the appliance as an empty
+// `nft list tables` after an unconfirmed apply.
+func TestUnconfirmedApplyRestoresTheRetiredTableToo(t *testing.T) {
+	run := runner.NewScripted()
+	run.Respond(nftPath+" list ruleset", "table ip vantageos {\n\t# legacy\n}\n")
+	fw := NewFirewall(stubRenderer{}, run, FirewallOptions{
+		GenerationDir: t.TempDir(), ConfirmWindow: 40 * time.Millisecond,
+		Family: "inet", Table: "securityhub",
+		RetireFamily: "ip", RetireTable: "vantageos",
+	})
+
+	if err := fw.Apply(context.Background(), 1, "table inet securityhub {\n}\n"); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		for _, c := range nftInvocations(t, run) {
+			if !strings.Contains(string(c.Stdin), "# legacy") {
+				continue
+			}
+			// The retired table comes back, and the replay flushes first so it is a true
+			// restore rather than a merge into whatever the failed apply left behind.
+			if !strings.Contains(string(c.Stdin), "flush ruleset") {
+				t.Fatalf("restore did not flush before replaying:\n%s", c.Stdin)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the retired table was never restored: %+v", run.Calls())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // The dead-man switch is the whole reason an operator can apply a ruleset to the box they are
 // administering it through. An unconfirmed apply must put the previous ruleset back on its own.
 func TestUnconfirmedApplyRestoresThePreviousRuleset(t *testing.T) {
