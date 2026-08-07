@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -25,7 +27,7 @@ func Open(path string, gormLogger logger.Interface) (*gorm.DB, error) {
 		FullSaveAssociations: false,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("open database %q: %w", path, err)
+		return nil, fmt.Errorf("open database %q: %w%s", path, err, openHint(path))
 	}
 
 	sqlDB, err := db.DB()
@@ -112,4 +114,42 @@ func VLANInterface(db *gorm.DB, vid uint) (string, error) {
 		return "", fmt.Errorf("vlan %d has no interface name", vid)
 	}
 	return vlan.InterfaceName, nil
+}
+
+// openHint explains a failed open in terms an operator can act on.
+//
+// SQLite reports a directory it cannot write as SQLITE_CANTOPEN, which the pure-Go driver
+// surfaces as "out of memory (14)" — a message that sends people looking at RAM. The usual
+// cause on this appliance is neither memory nor SQLite: a relative path resolved against a
+// working directory the service is not allowed to write, which is exactly what a hardened
+// systemd unit with ProtectSystem=strict produces.
+func openHint(path string) string {
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			cwd = "the working directory"
+		}
+		return fmt.Sprintf(" (database.path %q is relative, so it resolves under %s — "+
+			"set an absolute path the service may write, e.g. /var/lib/securityhub/securityhub.db)",
+			path, cwd)
+	}
+
+	dir := filepath.Dir(path)
+	info, err := os.Stat(dir)
+	switch {
+	case err != nil:
+		return fmt.Sprintf(" (the directory %s does not exist or is unreadable)", dir)
+	case !info.IsDir():
+		return fmt.Sprintf(" (%s is not a directory)", dir)
+	}
+	// Probe rather than inspect the mode: ownership, ACLs and a read-only mount all produce the
+	// same failure, and only an attempted write distinguishes "may I" from "does it look like I
+	// may".
+	probe, err := os.CreateTemp(dir, ".securityhub-write-probe-*")
+	if err != nil {
+		return fmt.Sprintf(" (%s is not writable by this process: %v)", dir, err)
+	}
+	_ = probe.Close()
+	_ = os.Remove(probe.Name())
+	return ""
 }

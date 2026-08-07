@@ -3,7 +3,9 @@ package database_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -305,5 +307,36 @@ func newSession(userID, tokenHash string) models.Session {
 		LastActiveAt:      now,
 		IdleExpiresAt:     now.Add(30 * time.Minute),
 		AbsoluteExpiresAt: now.Add(12 * time.Hour),
+	}
+}
+
+// The appliance reported `unable to open database file: out of memory (14)` and the cause was
+// neither memory nor SQLite: a relative path resolved against a working directory the hardened
+// service was not allowed to write. The message has to say that, or the next person reads it as
+// a RAM problem.
+func TestOpenExplainsARelativePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Skipf("cannot make the directory read-only here: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	_, err := database.Open("securityhub.db", logger.Discard)
+	if err == nil {
+		t.Skip("this filesystem allowed the write anyway")
+	}
+	if !strings.Contains(err.Error(), "is relative") {
+		t.Errorf("error does not explain the relative path: %v", err)
+	}
+}
+
+func TestOpenExplainsAMissingDirectory(t *testing.T) {
+	_, err := database.Open(filepath.Join(t.TempDir(), "nope", "securityhub.db"), logger.Discard)
+	if err == nil {
+		t.Fatal("expected an error for a missing parent directory")
+	}
+	if !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("error does not name the missing directory: %v", err)
 	}
 }
