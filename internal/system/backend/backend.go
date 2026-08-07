@@ -2,6 +2,7 @@ package backend
 
 import (
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -30,6 +31,11 @@ type Options struct {
 	// ManagementVLANInterface is the interface of the segment an on-LAN operator administers
 	// from, resolved from network.management_vlan.
 	ManagementVLANInterface string
+
+	// FirewallGenerationDir and FirewallConfirmWindow configure the nft applier's on-disk
+	// generation store and its dead-man switch.
+	FirewallGenerationDir string
+	FirewallConfirmWindow time.Duration
 }
 
 func New(name string, opts Options) (system.Set, error) {

@@ -191,7 +191,7 @@ func TestBuildPreflightChecksReadyPath(t *testing.T) {
 	if got := byName["cap:net_raw"]; got.ok {
 		t.Error("cap:net_raw should fail with this mask")
 	}
-	if got := byName["path:" + paths.SuricataEve]; !got.ok {
+	if got := byName["path:"+paths.SuricataEve]; !got.ok {
 		t.Error("existing suricata path should pass")
 	}
 

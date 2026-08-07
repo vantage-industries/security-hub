@@ -49,6 +49,14 @@ system:
   # sets — a set no rule matches on would let a window appear to work while changing nothing.
   nft_family: ip
   nft_table: vantageos
+  # Every applied ruleset is kept here, so a rollback replays exactly what was running rather
+  # than re-deriving it from a database that may have moved on.
+  firewall_generation_dir: /var/lib/securityhub/generations
+  # The dead-man switch. An applied ruleset is automatically restored to its predecessor unless
+  # the reconciler confirms it within this window — and it can only confirm if the appliance is
+  # still reachable. An operator who locks themselves out stops confirming by construction.
+  # 0 disables it, which is only sane where nothing can be stranded.
+  firewall_confirm_seconds: 60
   # Filesystem locations the linux backend reads. A wrong path is reported by name in the
   # preflight block of GET /system/status, never silently ignored.
   paths:

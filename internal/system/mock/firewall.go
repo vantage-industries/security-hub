@@ -419,6 +419,12 @@ func (f *FirewallRenderer) Apply(ctx context.Context, generation int, ruleset st
 	return nil
 }
 
+// Confirm is a no-op: the mock arms no dead-man switch, because it never puts a ruleset
+// anywhere that could strand anyone.
+func (f *FirewallRenderer) Confirm(ctx context.Context, generation int) {
+	slog.InfoContext(ctx, "mock firewall: generation confirmed", "generation", generation)
+}
+
 // Rollback confirms generation exists and is replayable. It never re-applies anything to a real
 // ruleset; the real implementation would replay RenderedRuleset via `nft -f`.
 func (f *FirewallRenderer) Rollback(ctx context.Context, generation int) error {

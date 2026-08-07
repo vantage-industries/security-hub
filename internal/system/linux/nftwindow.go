@@ -17,8 +17,6 @@ import (
 	"security-hub/internal/system/runner"
 )
 
-const nftPath = "/usr/sbin/nft"
-
 // ErrNoWindowSet is returned when a segment has no window set in the deployed ruleset. Only
 // segments whose policy denies internet by default declare one — quarantine, cam and iot. A
 // grant against trusted or guest is a caller error, not something to invent a set for: adding
@@ -31,9 +29,9 @@ var ErrNoWindowSet = errors.New("segment has no internet-window set in the rules
 // rewrites the ruleset, so a grant cannot disturb the firewall and the kernel owns every
 // countdown.
 type NftWindows struct {
-	run   runner.Runner
-	db    *gorm.DB
-	table string // nft table holding the window sets, system.nft_table
+	run    runner.Runner
+	db     *gorm.DB
+	table  string // nft table holding the window sets, system.nft_table
 	family string
 }
 

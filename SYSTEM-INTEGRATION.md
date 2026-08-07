@@ -537,11 +537,40 @@ then `nft list set ip vantageos iot_window` — the address appears with a count
 Revoke it and the element disappears. Reboot with a window live and it comes back with less
 time, not more. Revert: `system.backend: mock`.
 
-### Step 7 — `DHCPManager` reservations, then `HostapdManager` writes
-Reservations first (a bad write costs one device its address). Then `wpa_psk_file` write,
-revoke, `AssignVLAN` and reload — **high blast radius: a bad write can lock every device off
-the WiFi.** Do this on a lab SSID with a wired management path available, never remotely.
-Requires §2.3 confirmed first.
+### Step 7 — DHCP reservations, then hostapd writes — **DONE**
+
+**7a — dnsmasq reservations.** `SetReservation`/`RemoveReservation` became `SyncReservations`,
+declaring the whole set: the hostsfile is a rendered artifact like everything else here, so it
+self-heals against a reflash or a hand edit. The write is atomic (temp file, fsync, rename) —
+dnsmasq may read at any moment, and a partial write silently drops every reservation below the
+truncation point. An unchanged set is neither written nor signalled.
+
+**7b — hostapd `wpa_psk_file`.** `RevokePSK`/`AssignVLAN`/`Reload` became `SyncAssignments`.
+Revocation is the absence of an entry rather than an edit, so the file cannot accumulate
+credentials for devices that no longer exist.
+
+The passphrase constraint shapes this. The database holds identifiers and segments but *never*
+secrets, so **the file is the only place a device's passphrase exists** — convergence reads them
+back rather than re-deriving them, because a re-render from the database alone would silently
+lock every device off the network. `GeneratePSK` therefore writes nothing: it mints, hands the
+secret to the caller once, and holds it in memory until the next `SyncAssignments` places it,
+which keeps the file write and the daemon reload out of the caller's transaction. A crash in
+between loses the secret and the device needs another rotation — the fail-safe direction.
+
+Rendering rejects rather than escapes: a newline in a passphrase would inject an entry granting
+a segment nobody assigned, and a space in a keyid would make hostapd read the remainder as the
+MAC. The file is written `0600`.
+
+**One operator step precedes each half**, because both daemons re-read data files on demand but
+config only on restart:
+- `dhcp-hostsfile=/etc/dnsmasq.d/securityhub-reservations` in the dnsmasq config, once.
+- `wpa_psk_file=/etc/hostapd/securityhub-wpa-psk` in the wlan1 hostapd config, once.
+
+*To verify on the hub:* set a static IP through the API, then `cat` the reservations file and
+confirm dnsmasq honoured it without dropping leases. Rotate a device's PSK and confirm the entry
+appears in the psk file with the right `vlanid`, then that the device associates into that
+segment. **Do the hostapd half on a lab SSID with a wired path available** — a bad write locks
+every device off the WiFi.
 
 ### Step 7b — NAT in the renderer — **DONE**
 `Render` now emits both nat chains, driven by a new `network` config section
@@ -576,16 +605,41 @@ chain postrouting {
    of the table. The whole ruleset is v4-only today; on a v6-enabled uplink that is a bypass of
    every chain, not just NAT. Worth its own step before production.
 
-### Step 8 — `FirewallRenderer.Apply` / `Rollback` *(highest blast radius, deliberately last)*
-`Render` already works, so this is purely atomic application:
-- `nft -f` a fully generated ruleset (atomic by construction), never incremental edits.
-- **Dead-man switch:** apply, then require an explicit confirm within N seconds; absent
-  confirmation, automatically restore the previous generation. On a box that is router, AP and
-  IDS in one, a bad ruleset locks you out of the hub itself — including SSH and the API that
-  would fix it. This watchdog is not optional.
-- Keep every generation on disk so `Rollback(generation)` is a file replay.
-- **Retire the placeholder in the same change** — flush the legacy x_tables ruleset and disable
-  the unit that installs it, per §3. Leaving both backends live is the one outcome to avoid.
+### Step 8 — `Apply` / `Rollback` *(highest blast radius, deliberately last)* — **CODE DONE, NOT YET CUT OVER**
+
+**8a — the renderer now matches the deployed semantics** (§3.1). Three corrections, each of
+which would have been a silent failure:
+- **Management is admitted first.** The appliance is administered over `tailscale0` and the old
+  input chain had no rule for it, so the first apply would have removed the network and the
+  means of repairing it in the same instant. A test asserts the rule exists *and* that nothing
+  drops above it.
+- **Segments match by interface, not subnet.** `VLAN.InterfaceName` (`br-vlan<vid>`, or `wlan0`
+  for guest). A device can configure another segment's address; it cannot arrive on another
+  interface.
+- **Inspected segments are queued to the IDS**, before the conntrack shortcut, with
+  `flags bypass`. `VLAN.IDSInspected` drives it. Omitting these turns Suricata off while every
+  chain still reads as correct.
+
+**8b — the applier.** `nft -f` over stdin (a ruleset exceeds any argv limit, and
+`/proc/<pid>/cmdline` is world-readable), atomic by construction. Every generation is written to
+disk *before* it is applied, so a crash between the two leaves an unapplied file rather than a
+live ruleset with no recorded way back, and `Rollback` replays the file rather than re-deriving
+from a database that may have moved on.
+
+**The dead-man switch** is the reason this is survivable at all. `Apply` arms a timer;
+`Confirm` — called by the reconciler only *after* it has durably recorded the generation, which
+it can only do if the appliance is still reachable — cancels it. An operator who locks
+themselves out stops confirming by construction. A rollback disarms rather than re-arms: the
+switch guards against exactly what the operator is then doing deliberately.
+
+**Still to do before cutover, and it needs a person at the appliance:**
+1. Retire the placeholder: flush the legacy x_tables ruleset and disable
+   `vantageos-router.service`, in the same change that starts applying the rendered one. Two
+   backends live at the same hooks is the one outcome to avoid (§3).
+2. The rendered table is `inet securityhub` while the deployed one is `ip vantageos` — the
+   window sets live in the latter, so cutover has to reconcile the two names or move the sets.
+3. Verify with `nft -c -f <generation file>` on the hub *before* any apply: it syntax-checks
+   without installing.
 
 #### Alternative considered: `github.com/google/nftables` instead of `nft -f`
 
@@ -648,7 +702,14 @@ belongs, Step 9) and `vantageos-resetd.service` (a reset daemon that `SystemCont
 FactoryReset` should probably call instead of unlinking the database itself). `nginx` and
 `vantageos-certgen.service` front the appliance with TLS.
 
-**Next action:** Step 7 — dnsmasq reservations (a bad write costs one device its address), then
-the hostapd `wpa_psk_file` writes, which are the first genuinely high-blast-radius change: a bad
-one locks every device off the WiFi. Do that half on a lab SSID with a wired management path
-available, never remotely.
+**Next action: cutover, which needs a person at the appliance.** Every writer is implemented and
+tested; none has yet been pointed at the hub. In order of blast radius:
+
+1. Add the two config directives (§ Step 7) and restart dnsmasq and hostapd once each.
+2. Switch `system.backend: linux` and exercise the read paths plus a timed window — all
+   reversible, none of it touches the ruleset.
+3. Reservations, then a PSK rotation on a lab SSID with a wired path available.
+4. Only then Step 8's cutover: `nft -c -f` the rendered generation first, retire
+   `vantageos-router.service` in the same change, and keep a serial console within reach. The
+   dead-man switch is there precisely because this step can strand the operator, but it is a
+   safety net rather than a substitute for physical access.

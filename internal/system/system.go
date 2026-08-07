@@ -58,6 +58,12 @@ type FirewallRenderer interface {
 	// implementation is a subprocess exec, and holding the single SQLite connection across it
 	// would wedge the appliance.
 	Apply(ctx context.Context, generation int, ruleset string) error
+	// Confirm makes the last Apply permanent. Between Apply and Confirm the implementation may
+	// hold a dead-man switch that restores the previous ruleset automatically — the protection
+	// against a ruleset that severs the very path an operator would use to undo it. The caller
+	// confirms only after it has durably recorded the generation, which it can only do if the
+	// appliance is still reachable. An implementation with no such switch may do nothing.
+	Confirm(ctx context.Context, generation int)
 	Rollback(ctx context.Context, generation int) error
 }
 

@@ -49,7 +49,7 @@ func newLinux(opts Options) (system.Set, error) {
 	set.Suricata = linux.NewSuricata(run, opts.Paths.SuricataEve)
 	set.Windows = linux.NewNftWindows(run, opts.DB, opts.NftFamily, opts.NftTable)
 
-	// TODO(system): Step 7 — hostapd PSK writes.
-	// TODO(system): Step 8 — FirewallRenderer.Apply/Rollback, gated on nft reaching the image.
+	set.Firewall = linux.NewFirewall(set.Firewall, run, opts.FirewallGenerationDir, opts.FirewallConfirmWindow)
+
 	return set, nil
 }

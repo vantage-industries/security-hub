@@ -82,7 +82,7 @@ func TestResolveLeaseVLANs(t *testing.T) {
 		{MAC: "aabbccddeeff", IPAddress: "192.168.10.42"},
 		{MAC: "5ce931123456", IPAddress: "192.168.40.7"},
 		{MAC: "001122334455", IPAddress: "192.168.1.50"}, // outside every deployed subnet
-		{MAC: "665544332211", IPAddress: "192.168.99.5"},    // in a subnet, but not a deployed one
+		{MAC: "665544332211", IPAddress: "192.168.99.5"}, // in a subnet, but not a deployed one
 	}
 
 	resolved := ResolveLeaseVLANs(leases, vlans)

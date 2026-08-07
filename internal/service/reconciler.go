@@ -257,6 +257,10 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		slog.ErrorContext(ctx, "reconciler: record success", "generation", target, "error", err)
 		return true
 	}
+	// Confirming only after the generation is durably recorded is what makes the dead-man
+	// switch meaningful: reaching this line proves the database is still writable and the
+	// process still running, which a ruleset that severed the appliance would have prevented.
+	r.deps.Firewall.Confirm(ctx, target)
 	return false
 }
 

@@ -164,6 +164,8 @@ func run() error {
 		NftTable:         cfg.System.NftTable,
 
 		ManagementVLANInterface: managementIface,
+		FirewallGenerationDir:   cfg.System.FirewallGenerationDir,
+		FirewallConfirmWindow:   cfg.System.FirewallConfirmWindow(),
 	})
 	if err != nil {
 		return err

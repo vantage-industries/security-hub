@@ -52,11 +52,24 @@ type SystemConfig struct {
 	NftFamily string `mapstructure:"nft_family"`
 	NftTable  string `mapstructure:"nft_table"`
 
+	// FirewallGenerationDir keeps every applied ruleset on disk, so a rollback replays exactly
+	// what was running rather than re-deriving it from a database that may have moved on.
+	FirewallGenerationDir string `mapstructure:"firewall_generation_dir"`
+	// FirewallConfirmSeconds arms the dead-man switch: an applied ruleset is restored to its
+	// predecessor unless the reconciler confirms it within this window. An operator who locks
+	// themselves out stops confirming by construction, because they cannot reach the API. Zero
+	// disables the switch, which is only sane where nothing can be stranded.
+	FirewallConfirmSeconds int `mapstructure:"firewall_confirm_seconds"`
+
 	// ReconcileWaitMS is how long a state-changing handler waits for the reconciler to
 	// converge before answering with a pending sync status. ReconcileIntervalSeconds is the
 	// periodic resync tick — the crash-recovery safety net behind the kick channel.
 	ReconcileWaitMS          int `mapstructure:"reconcile_wait_ms"`
 	ReconcileIntervalSeconds int `mapstructure:"reconcile_interval_seconds"`
+}
+
+func (c SystemConfig) FirewallConfirmWindow() time.Duration {
+	return time.Duration(c.FirewallConfirmSeconds) * time.Second
 }
 
 func (c SystemConfig) ReconcileWait() time.Duration {
@@ -247,6 +260,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("system.hostapd_interface", "wlan1")
 	v.SetDefault("system.nft_family", "ip")
 	v.SetDefault("system.nft_table", "vantageos")
+	v.SetDefault("system.firewall_generation_dir", "/var/lib/securityhub/generations")
+	v.SetDefault("system.firewall_confirm_seconds", 60)
 	v.SetDefault("system.reconcile_wait_ms", 2000)
 	v.SetDefault("system.reconcile_interval_seconds", 30)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
@@ -322,6 +337,9 @@ func (c *Config) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("system.backend must be %q or %q, got %q",
 			BackendMock, BackendLinux, c.System.Backend))
+	}
+	if c.System.FirewallConfirmSeconds < 0 {
+		errs = append(errs, errors.New("system.firewall_confirm_seconds must not be negative"))
 	}
 	if c.System.ReconcileWaitMS < 0 {
 		errs = append(errs, errors.New("system.reconcile_wait_ms must not be negative"))
