@@ -18,7 +18,6 @@ WorkingDirectory=/etc/securityhub
 ExecStart=/usr/bin/security_hub
 Restart=on-failure
 RestartSec=5s
-
 # Not root. CAP_NET_ADMIN applies the ruleset and the window sets; CAP_SYS_BOOT
 # is what POST /system/reboot and the factory reset need. Nothing else is
 # granted, and NoNewPrivileges stops the exec'd nft/hostapd_cli/systemctl

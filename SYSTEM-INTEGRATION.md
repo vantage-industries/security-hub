@@ -692,10 +692,33 @@ console or physical access available.
 *Revert at any point:* `system.backend: mock`, restart, `systemctl enable --now
 vantageos-router.service`.
 
-### Step 9 — packaging and hardening
-Unit file with `AmbientCapabilities`, `NoNewPrivileges`, `ProtectSystem`, restart policy;
-journald logging; database on the writable partition; the Yocto recipe (`go.bb` with vendored
-modules, `CGO_ENABLED=0`); read-only-rootfs handling; audit-log retention job.
+### Step 9 — packaging and hardening — **PARTIAL**
+
+[vantageos-api.service](deploy/vantageos-api.service) ships with ambient `CAP_NET_ADMIN` and
+`CAP_SYS_BOOT`, `NoNewPrivileges`, `ProtectSystem=strict`, a restart policy, journald logging and
+`Conflicts=vantageos-router.service`. `WorkingDirectory=/etc/securityhub` is load-bearing: the
+config is read relative to the working directory, and a service started from elsewhere falls back
+to defaults — which on this appliance meant no legacy-table retirement and no LAN management rule.
+
+`database.path` must be **absolute** and inside `/var/lib/securityhub`. A relative path resolves
+under the read-only `WorkingDirectory` and SQLite reports that as `out of memory (14)`, which
+sends people looking at RAM; `database.Open` now says what it actually means.
+
+Remaining:
+- Re-enable `User=`/`Group=securityhub` — commented out during the cutover to remove a variable,
+  and never put back.
+- The Yocto recipe (`go.bb`, vendored modules, `CGO_ENABLED=0`).
+- The audit-log retention job, which should prune `firewall_generations` alongside: the database
+  partition had 138 MB free of 497 MB, and every generation stores a full rendered ruleset.
+
+### Still never tested: a device
+
+No station has associated since the cutover. The forward chain is `policy drop` where the
+appliance's previous ruleset was `policy accept`, so **the first real client is the first genuine
+test** of whether the seeded profiles enumerate everything a device needs. Three things the
+retired ruleset did that the renderer has no equivalent for: the `cloud_allow` destination
+allow-list with its `CLOUD-EGRESS-ANOMALY` log rule, the `admin_ip` knob narrowing panel/SSH to
+one host, and the guest bandwidth cap (which needs `tc`, absent from the image).
 
 ---
 
@@ -723,9 +746,9 @@ FactoryReset` should probably call instead of unlinking the database itself). `n
 
 **Steps 1–8 are implemented and tested. Nothing is pointed at the hub yet.**
 
-**Next action: the cutover, which needs a person at the appliance.** Follow Step 8's procedure
-in order — prerequisites, dry-run, disable the placeholder unit, apply, verify, reboot. It is
-laid out there with the exact commands and the revert.
+**Next action:** connect one device to `VantageOS-Setup` and walk it through quarantine →
+approve → internet window → lapse. That exercises hostapd, dnsmasq, the renderer and the window
+sets against real traffic for the first time.
 
 After that, Step 9 (packaging) is what remains, and it is the only step with no device risk
 left in it.
