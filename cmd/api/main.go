@@ -27,10 +27,10 @@ import (
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.3.0-mockup"
+const version = "0.4.0-mockup"
 
 //	@title SecurityHub API
-//	@version 0.3.0-mockup
+//	@version 0.4.0-mockup
 //	@description Central security node for IoT networks: router, access point and IDS/IPS in one appliance.
 //	@description Devices are identified by a per-device PSK rather than a MAC address, land in the
 //	@description quarantine VLAN first, and are then classified into a target segment. The database is the
@@ -141,31 +141,22 @@ func run() error {
 		return err
 	}
 
-	// Reference data first, before anything reads it.
-	//
-	// The seed populates an empty database and the two repairs fix an existing one; between
-	// them, every VLAN row is correct by the time the next line looks one up. Ordering these
-	// after the backend was built is what silently dropped the LAN management rule on a fresh
-	// appliance: the interface lookup below found no VLAN 10 yet, so the renderer was
-	// constructed believing the segment had no interface.
 	if err := seed.Run(context.Background(), db); err != nil {
 		return err
 	}
 	if err := seed.MaterializeSeedRules(context.Background(), db); err != nil {
 		return err
 	}
-	// Databases written before VLAN carried an interface name need it filled in before anything
-	// reads it — the renderer would otherwise fall back to spoofable subnet matching and drop
-	// the IDS queue rules, both silently.
 	if err := seed.BackfillVLANTopology(context.Background(), db); err != nil {
 		return err
 	}
 	if err := seed.MigrateLegacyAddressing(context.Background(), db); err != nil {
 		return err
 	}
+	if err := seed.MigrateOnboardingSSID(context.Background(), db); err != nil {
+		return err
+	}
 
-	// The management segment's interface is resolved from the database, not configured twice:
-	// network.management_vlan names the segment, and the VLAN row already knows its interface.
 	managementIface, err := database.VLANInterface(db, cfg.Network.ManagementVLAN)
 	if err != nil {
 		slog.Warn("could not resolve the management VLAN's interface; "+
@@ -222,6 +213,9 @@ func run() error {
 		Wait:     cfg.System.ReconcileWait(),
 		Interval: cfg.System.ReconcileInterval(),
 	})
+	obs := service.NewDeviceObserver(deps, service.ObserverConfig{
+		Interval: cfg.System.ObserveInterval(),
+	})
 
 	classification := service.NewClassificationService(deps, rec)
 	authSvc := service.NewAuthService(deps, sessions, totp, cfg.Auth)
@@ -240,7 +234,8 @@ func run() error {
 		DNS:            service.NewDNSService(deps),
 		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
-		System:         service.NewSystemService(deps, cfg.Database.Path, version),
+		System: service.NewSystemService(deps, cfg.Database.Path, version).
+			WithObserver(obs),
 	}
 
 	token, err := setupSvc.EnsureSetupToken(context.Background())
@@ -254,16 +249,20 @@ func run() error {
 		return err
 	}
 
-	return serve(srv, cfg, rec)
+	return serve(srv, cfg, rec, obs)
 }
 
-func serve(srv *server.Server, cfg *config.Config, rec *service.FirewallReconciler) error {
+func serve(srv *server.Server, cfg *config.Config,
+	rec *service.FirewallReconciler, obs *service.DeviceObserver,
+) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Started after the seed so first boot converges the seeded ruleset once, and stopped
-	// after the HTTP server so no new intent can arrive while it drains.
 	if err := rec.Start(ctx); err != nil {
+		return err
+	}
+
+	if err := obs.Start(ctx); err != nil {
 		return err
 	}
 
@@ -289,10 +288,13 @@ func serve(srv *server.Server, cfg *config.Config, rec *service.FirewallReconcil
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return err
 	}
-	// A pass cut off here is harmless: it leaves desired > applied, which the next boot's
-	// first kick converges — that self-healing is the point of the design.
 	if err := rec.Stop(shutdownCtx); err != nil {
 		slog.Warn("reconciler did not stop cleanly", "error", err)
+	}
+	// An interrupted observation pass loses nothing: it records facts that are still true, and
+	// the next boot's first pass reads them again.
+	if err := obs.Stop(shutdownCtx); err != nil {
+		slog.Warn("observer did not stop cleanly", "error", err)
 	}
 	slog.Info("graceful shutdown complete")
 	return nil

@@ -98,66 +98,6 @@ func (s *DeviceService) Delete(ctx context.Context, id string, actor auth.Actor)
 	})
 }
 
-func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor auth.Actor) (string, error) {
-	var secret string
-
-	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
-		device, err := repository.GetDevice(tx, deviceID)
-		if err != nil {
-			return translateNotFound(err, ErrDeviceNotFound)
-		}
-
-		previous := device.PSKID
-		if previous != nil {
-			if err := s.revokeDevicePSK(txCtx, tx, device, "rotated"); err != nil {
-				return err
-			}
-		}
-
-		psk, pskID, err := s.deps.Hostapd.GeneratePSK(txCtx, deviceID)
-		if err != nil {
-			return fmt.Errorf("generate psk: %w", err)
-		}
-
-		record := models.DevicePSK{
-			DeviceID: deviceID, PSKID: pskID,
-			Status: models.PSKActive, CreatedAt: nowUTC(),
-		}
-		if err := repository.CreateDevicePSK(tx, &record); err != nil {
-			return fmt.Errorf("record psk: %w", err)
-		}
-		if err := repository.SetDevicePSKID(tx, deviceID, &pskID); err != nil {
-			return fmt.Errorf("point device at new psk: %w", err)
-		}
-
-		// The AP-side mapping for the new PSK is intent: the reconciler declares the whole
-		// PSK->VLAN table from the database after commit, so no hostapd call runs inside the
-		// transaction.
-		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
-			return fmt.Errorf("bump desired firewall generation: %w", err)
-		}
-
-		secret = psk
-		details, err := auth.CanonicalJSON(map[string]any{
-			"previous_psk_id": derefOrEmpty(previous),
-			"new_psk_id":      pskID,
-		})
-		if err != nil {
-			return err
-		}
-		_, err = s.deps.Audit.Append(txCtx, tx, auth.Entry{
-			Action: "device.psk_rotate", ResourceType: "device", ResourceID: deviceID,
-			Result: models.AuditSuccess, Details: details,
-		}.WithActor(actor))
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	s.rec.Kick()
-	return secret, nil
-}
-
 func (s *DeviceService) RevokePSK(ctx context.Context, deviceID string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, deviceID)

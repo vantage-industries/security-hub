@@ -12,6 +12,7 @@ import (
 	"security-hub/internal/config"
 	"security-hub/internal/dto"
 	"security-hub/internal/middleware"
+	"security-hub/internal/models"
 	"security-hub/internal/service"
 )
 
@@ -114,6 +115,13 @@ func translate(err error) error {
 		return apierr.Conflict("no_active_psk", "The device has no active PSK.")
 	case errors.Is(err, service.ErrIPInUse):
 		return apierr.Conflict("ip_in_use", "That address is already leased to another device.")
+	case errors.Is(err, service.ErrMACInUse):
+		return apierr.Conflict("mac_in_use",
+			"Another device already holds that MAC address. Rotate that device's PSK instead of "+
+				"enrolling it twice.")
+	case errors.Is(err, service.ErrQuarantineClosed):
+		return apierr.Conflict(codeVLANNotDeployed,
+			"The quarantine segment is not deployed, so no device can be enrolled into it.")
 	case errors.Is(err, service.ErrProfileRuleEdit):
 		return apierr.Conflict("profile_rule_immutable",
 			"Profile-derived rules are managed by their policy profile; edit the profile instead.")
@@ -131,6 +139,8 @@ func translate(err error) error {
 		return apierr.BadRequest("invalid_wifi_settings", err.Error())
 	case errors.Is(err, service.ErrIPOutsideSubnet):
 		return apierr.BadRequest("ip_outside_subnet", err.Error())
+	case errors.Is(err, models.ErrInvalidMAC), errors.Is(err, service.ErrMACNotUnicast):
+		return apierr.BadRequest("invalid_mac", "That is not a valid station MAC address.")
 	case errors.Is(err, service.ErrClassMismatch):
 		return apierr.BadRequest("classification_mismatch", err.Error())
 	case errors.Is(err, service.ErrInvalidSetupToken):

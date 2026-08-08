@@ -183,7 +183,7 @@ func seedVLANs(tx *gorm.DB, profiles map[string]uint) error {
 
 func seedWiFiSettings(tx *gorm.DB) error {
 	settings := models.WiFiSettings{
-		ID: models.WiFiSettingsID, SSID: "SecurityHub",
+		ID: models.WiFiSettingsID, SSID: onboardingSSID,
 		SecurityMode: "wpa2_wpa3_mixed",
 		PMFEnabled:   true, PMFRequired: false,
 		MinPSKEntropy: 20, Channel: 6, Band: "dual",

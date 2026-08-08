@@ -254,6 +254,25 @@ definitions:
     - role
     - username
     type: object
+  CredentialResponse:
+    properties:
+      credential_sync:
+        $ref: '#/definitions/FirewallSync'
+      device:
+        $ref: '#/definitions/Device'
+      firewall_generation:
+        type: integer
+      psk:
+        type: string
+      psk_id:
+        type: string
+      ssid:
+        type: string
+      warning:
+        type: string
+      wifi_qr_payload:
+        type: string
+    type: object
   DNSDomain:
     properties:
       device_id:
@@ -303,6 +322,12 @@ definitions:
     type: object
   Device:
     properties:
+      awaiting_first_connection:
+        description: |-
+          AwaitingFirstConnection separates the two states that share the onboarding queue: a device
+          whose passphrase nobody has typed in yet, and one that has connected and is waiting for a
+          decision. Both sit in quarantine with no classification, and only this tells them apart.
+        type: boolean
       classification:
         type: string
       classified_at:
@@ -373,6 +398,19 @@ definitions:
         type: string
       vlan_id:
         type: integer
+    type: object
+  EnrollDeviceRequest:
+    properties:
+      display_name:
+        maxLength: 128
+        type: string
+      mac:
+        type: string
+      notes:
+        maxLength: 2048
+        type: string
+    required:
+    - display_name
     type: object
   ErrorResponse:
     properties:
@@ -769,6 +807,31 @@ definitions:
       vendor:
         type: string
     type: object
+  Observation:
+    properties:
+      at:
+        type: string
+      error:
+        type: string
+      leases:
+        type: integer
+      leases_recorded:
+        type: integer
+      macs_learned:
+        type: integer
+      running:
+        type: boolean
+      sessions_closed:
+        type: integer
+      sessions_opened:
+        type: integer
+      stations:
+        type: integer
+      unknown_leases:
+        type: integer
+      unknown_stations:
+        type: integer
+    type: object
   PasswordPolicy:
     properties:
       common_passwords_count:
@@ -942,13 +1005,6 @@ definitions:
     required:
     - generation
     type: object
-  RotatePSKResponse:
-    properties:
-      psk:
-        type: string
-      warning:
-        type: string
-    type: object
   ServiceHealth:
     properties:
       enabled:
@@ -1043,6 +1099,8 @@ definitions:
         $ref: '#/definitions/FirewallStatus'
       host:
         $ref: '#/definitions/HostInfo'
+      observation:
+        $ref: '#/definitions/Observation'
       preflight:
         $ref: '#/definitions/Preflight'
       services:
@@ -2491,11 +2549,13 @@ paths:
       description: |-
         Requires `device:psk:rotate`. Device identity is anchored to a per-device PSK rather than to a MAC
         address, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a
-        device's credential is replaced, and the previous one is marked revoked.
+        device's credential is replaced, and the previous one is marked revoked. The device keeps its segment,
+        its history and its rules; only the passphrase changes.
 
-        **This is the only response in the API that contains a live credential.** The key is shown exactly
-        once: nothing persists it and it never reaches a log or the audit trail, so it cannot be retrieved
-        again. If it is lost, rotate again.
+        **This response contains a live credential.** The key is shown exactly once: nothing persists it and
+        it never reaches a log or the audit trail, so it cannot be retrieved again. If it is lost, rotate
+        again. `credential_sync` reports whether the access point has learned it — until it has, the device
+        cannot associate with the new key.
       parameters:
       - description: Device UUID
         in: path
@@ -2508,7 +2568,7 @@ paths:
         "200":
           description: The new key, shown once
           schema:
-            $ref: '#/definitions/RotatePSKResponse'
+            $ref: '#/definitions/CredentialResponse'
         "401":
           description: unauthenticated
           schema:
@@ -2652,6 +2712,64 @@ paths:
       - CookieAuth: []
       - CSRFToken: []
       summary: Reserve a fixed address for a device
+      tags:
+      - devices
+  /devices/enroll:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `device:enroll`. **This is how a device joins the appliance.** Because identity is anchored
+        to a per-device PSK, and hostapd refuses to associate a station whose passphrase is not already in
+        `wpa_psk_file`, a device cannot appear on the network and be discovered afterwards — the credential is
+        minted first and the device then arrives holding it.
+
+        The device is created in the **quarantine** segment with no classification, so it appears immediately
+        under GET /onboarding/pending with `awaiting_first_connection: true`. Once it associates, the observer
+        records its MAC, session and lease, `last_seen` starts moving, and the operator places it with
+        POST /onboarding/{id}/approve. The target segment is deliberately **not** an input here.
+
+        `mac` is optional and is only a convenience — it resolves the vendor from the OUI table up front and
+        is rejected if another device already holds it. It is never the device's identity.
+
+        **The response contains a live credential**, shown exactly once and stored nowhere: it reaches no log
+        and no audit entry, only the `wpa_psk_file` the access point reads. Check `credential_sync` — anything
+        other than `applied` means hostapd has not learned the key yet and the device cannot associate with
+        it yet.
+      parameters:
+      - description: Label, and optionally the MAC printed on the device
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/EnrollDeviceRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: The device, and its key shown once
+          schema:
+            $ref: '#/definitions/CredentialResponse'
+        "400":
+          description: validation_failed or invalid_mac
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: mac_in_use or vlan_not_deployed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Enrol a new device and issue its credential
       tags:
       - devices
   /dns/domains:
@@ -3806,10 +3924,14 @@ paths:
     get:
       description: |-
         Requires `system:read`. Aggregates the database, the detection and radio services, the headline
-        counts and the last applied firewall generation.
+        counts, the last applied firewall generation and the last device-observation pass.
 
         A degraded subsystem is reported as a field rather than raised as an error: a status endpoint that
         fails when something is wrong is useless exactly when it is needed.
+
+        `observation` is the loop behind every device's `last_seen` and `ip_address`. If `running` is false
+        or `error` is set, the API's picture of which devices are connected is stale — the appliance keeps
+        routing and filtering regardless.
       produces:
       - application/json
       responses:

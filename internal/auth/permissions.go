@@ -11,6 +11,7 @@ type Permission string
 
 const (
 	PermDeviceRead      Permission = "device:read"
+	PermDeviceEnroll    Permission = "device:enroll"
 	PermDeviceUpdate    Permission = "device:update"
 	PermDeviceClassify  Permission = "device:classify"
 	PermDeviceDelete    Permission = "device:delete"
@@ -83,6 +84,7 @@ var operatorPermissions = []Permission{
 
 var adminPermissions = []Permission{
 	PermDeviceDelete,
+	PermDeviceEnroll,
 	PermDevicePSKRotate,
 	PermDevicePSKRevoke,
 	PermDeviceStaticIP,

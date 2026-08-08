@@ -19,8 +19,10 @@ func valid() *Config {
 			PasswordMinLength:    12,
 			PasswordMaxLength:    256,
 		},
-		Audit:   AuditConfig{RetentionDays: 365},
-		System:  SystemConfig{ReconcileWaitMS: 2000, ReconcileIntervalSeconds: 30},
+		Audit: AuditConfig{RetentionDays: 365},
+		System: SystemConfig{
+			ReconcileWaitMS: 2000, ReconcileIntervalSeconds: 30, ObserveIntervalSeconds: 15,
+		},
 		Secrets: SecretsConfig{DeviceKey: "a-real-unique-key"},
 	}
 }

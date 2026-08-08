@@ -247,3 +247,65 @@ func TestSeededDatabaseResolvesTheManagementInterface(t *testing.T) {
 		t.Errorf("interface = %q, want br-vlan10", iface)
 	}
 }
+
+// TestMigrateOnboardingSSID covers the field-upgrade case for the SSID. The value stopped being
+// merely descriptive when POST /devices/enroll started handing it to an installer alongside the
+// passphrase: a stale name produces a QR code that scans into a network the appliance does not
+// broadcast, which looks exactly like a broken credential.
+//
+// It also pins the trap that produced this test. GORM's namer turns the field `SSID` into the
+// column `ss_id`, so a migration written against `ssid` fails at runtime — on a real appliance,
+// during startup, before the API is reachable.
+func TestMigrateOnboardingSSID(t *testing.T) {
+	db := seededDB(t)
+
+	var settings models.WiFiSettings
+	if err := db.First(&settings, models.WiFiSettingsID).Error; err != nil {
+		t.Fatalf("load seeded wifi settings: %v", err)
+	}
+	if settings.SSID != "VantageOS-Setup" {
+		t.Errorf("the seed writes SSID %q; it must be the network the appliance broadcasts",
+			settings.SSID)
+	}
+
+	// Wind it back to the placeholder a database written before the radios were probed carries.
+	if err := db.Model(&settings).Update("SSID", "SecurityHub").Error; err != nil {
+		t.Fatalf("wind back ssid: %v", err)
+	}
+
+	if err := seed.MigrateOnboardingSSID(context.Background(), db); err != nil {
+		t.Fatalf("MigrateOnboardingSSID: %v", err)
+	}
+
+	if err := db.First(&settings, models.WiFiSettingsID).Error; err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if settings.SSID != "VantageOS-Setup" {
+		t.Errorf("SSID = %q after the migration, want VantageOS-Setup", settings.SSID)
+	}
+}
+
+// An operator who chose their own SSID keeps it: an exact match with the superseded default is
+// evidence of staleness, anything else is evidence of intent.
+func TestMigrateOnboardingSSIDLeavesADeliberateNameAlone(t *testing.T) {
+	db := seededDB(t)
+
+	var settings models.WiFiSettings
+	if err := db.First(&settings, models.WiFiSettingsID).Error; err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := db.Model(&settings).Update("SSID", "Kowalski-Home").Error; err != nil {
+		t.Fatalf("set a deliberate ssid: %v", err)
+	}
+
+	if err := seed.MigrateOnboardingSSID(context.Background(), db); err != nil {
+		t.Fatalf("MigrateOnboardingSSID: %v", err)
+	}
+
+	if err := db.First(&settings, models.WiFiSettingsID).Error; err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if settings.SSID != "Kowalski-Home" {
+		t.Errorf("SSID = %q; the migration overwrote an operator's own name", settings.SSID)
+	}
+}

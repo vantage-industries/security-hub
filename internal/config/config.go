@@ -36,43 +36,24 @@ type Config struct {
 }
 
 type SystemConfig struct {
-	Backend string            `mapstructure:"backend"`
-	Paths   SystemPathsConfig `mapstructure:"paths"`
+	Backend          string            `mapstructure:"backend"`
+	Paths            SystemPathsConfig `mapstructure:"paths"`
+	HostapdInterface string            `mapstructure:"hostapd_interface"`
+	NftFamily        string            `mapstructure:"nft_family"`
+	NftTable         string            `mapstructure:"nft_table"`
+	RetireNftFamily  string            `mapstructure:"retire_nft_family"`
+	RetireNftTable   string            `mapstructure:"retire_nft_table"`
 
-	// HostapdInterface names the BSS carrying the per-device-PSK SSID. An appliance running a
-	// second radio for the guest SSID exposes two control sockets, and hostapd_cli without -i
-	// queries whichever it finds first. Empty means "let hostapd_cli choose", which is only
-	// safe on a single-BSS appliance.
-	HostapdInterface string `mapstructure:"hostapd_interface"`
+	FirewallGenerationDir  string `mapstructure:"firewall_generation_dir"`
+	FirewallConfirmSeconds int    `mapstructure:"firewall_confirm_seconds"`
 
-	// NftFamily and NftTable name the table this API owns: the one the renderer defines, the
-	// applier replaces, and the per-segment internet-window sets live in. Sets must share a
-	// table with the rules that reference them, so these cannot diverge from the renderer.
-	NftFamily string `mapstructure:"nft_family"`
-	NftTable  string `mapstructure:"nft_table"`
-
-	// RetireNftTable is the legacy table deleted in the same nft transaction as the first
-	// applied ruleset. On this appliance that is `ip vantageos`, installed by
-	// vantageos-router.service — two rulesets at the same netfilter hooks are evaluated with no
-	// ordering a person can reason about, so the placeholder goes in the same breath as its
-	// replacement rather than as a separate step someone can forget. Empty retires nothing.
-	RetireNftFamily string `mapstructure:"retire_nft_family"`
-	RetireNftTable  string `mapstructure:"retire_nft_table"`
-
-	// FirewallGenerationDir keeps every applied ruleset on disk, so a rollback replays exactly
-	// what was running rather than re-deriving it from a database that may have moved on.
-	FirewallGenerationDir string `mapstructure:"firewall_generation_dir"`
-	// FirewallConfirmSeconds arms the dead-man switch: an applied ruleset is restored to its
-	// predecessor unless the reconciler confirms it within this window. An operator who locks
-	// themselves out stops confirming by construction, because they cannot reach the API. Zero
-	// disables the switch, which is only sane where nothing can be stranded.
-	FirewallConfirmSeconds int `mapstructure:"firewall_confirm_seconds"`
-
-	// ReconcileWaitMS is how long a state-changing handler waits for the reconciler to
-	// converge before answering with a pending sync status. ReconcileIntervalSeconds is the
-	// periodic resync tick — the crash-recovery safety net behind the kick channel.
 	ReconcileWaitMS          int `mapstructure:"reconcile_wait_ms"`
 	ReconcileIntervalSeconds int `mapstructure:"reconcile_interval_seconds"`
+	ObserveIntervalSeconds   int `mapstructure:"observe_interval_seconds"`
+}
+
+func (c SystemConfig) ObserveInterval() time.Duration {
+	return time.Duration(c.ObserveIntervalSeconds) * time.Second
 }
 
 func (c SystemConfig) FirewallConfirmWindow() time.Duration {
@@ -87,38 +68,21 @@ func (c SystemConfig) ReconcileInterval() time.Duration {
 	return time.Duration(c.ReconcileIntervalSeconds) * time.Second
 }
 
-// SystemPathsConfig locates the files the linux backend reads. Wrong values are not fatal:
-// the preflight probe reports each missing path by name through GET /system/status.
 type SystemPathsConfig struct {
-	DnsmasqLeases string `mapstructure:"dnsmasq_leases"`
-	SuricataEve   string `mapstructure:"suricata_eve"`
-	// DnsmasqReservations is the dhcp-hostsfile this API owns exclusively. dnsmasq re-reads it
-	// on SIGHUP but re-reads its config only on restart, so the `dhcp-hostsfile=` directive
-	// naming this path must be added to the config once, by hand, before reservations take
-	// effect. Everything after that is a file write and a signal, with no lease dropped.
+	DnsmasqLeases       string `mapstructure:"dnsmasq_leases"`
+	SuricataEve         string `mapstructure:"suricata_eve"`
 	DnsmasqReservations string `mapstructure:"dnsmasq_reservations"`
 	HostapdControl      string `mapstructure:"hostapd_control"`
-	// HostapdPSKFile is the wpa_psk_file this API renders. It is the sole store for device
-	// passphrases — the database holds identifiers and segments, never secrets — so it is
-	// written 0600 and never re-derived, only read back and re-rendered.
-	HostapdPSKFile string `mapstructure:"hostapd_psk_file"`
+	HostapdPSKFile      string `mapstructure:"hostapd_psk_file"`
 }
 
 type NetworkConfig struct {
-	WANInterface    string `mapstructure:"wan_interface"`
-	DNSInterception bool   `mapstructure:"dns_interception"`
-
-	// ManagementInterfaces are accepted first in the rendered input chain. This appliance is
-	// administered over Tailscale, and a ruleset that drops that interface takes away both the
-	// network and the means of repairing it — the operator would need a serial cable.
+	WANInterface         string   `mapstructure:"wan_interface"`
+	DNSInterception      bool     `mapstructure:"dns_interception"`
 	ManagementInterfaces []string `mapstructure:"management_interfaces"`
-	// ManagementVLAN admits an operator who is on the LAN instead, over these TCP ports.
-	ManagementVLAN  uint  `mapstructure:"management_vlan"`
-	ManagementPorts []int `mapstructure:"management_ports"`
-
-	// IDSQueue is the netfilter queue Suricata reads. Segments flagged IDSInspected are queued
-	// to it; omit those rules and the IDS sees nothing while the ruleset still reads correctly.
-	IDSQueue int `mapstructure:"ids_queue"`
+	ManagementVLAN       uint     `mapstructure:"management_vlan"`
+	ManagementPorts      []int    `mapstructure:"management_ports"`
+	IDSQueue             int      `mapstructure:"ids_queue"`
 }
 
 var ifaceName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,15}$`)
@@ -273,6 +237,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("system.firewall_confirm_seconds", 60)
 	v.SetDefault("system.reconcile_wait_ms", 2000)
 	v.SetDefault("system.reconcile_interval_seconds", 30)
+	v.SetDefault("system.observe_interval_seconds", 15)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
 	v.SetDefault("system.paths.dnsmasq_reservations", "/etc/dnsmasq.d/securityhub-reservations")
 	v.SetDefault("system.paths.suricata_eve", "/var/log/suricata/eve.json")
@@ -355,6 +320,9 @@ func (c *Config) Validate() error {
 	}
 	if c.System.ReconcileIntervalSeconds < 1 {
 		errs = append(errs, errors.New("system.reconcile_interval_seconds must be at least 1"))
+	}
+	if c.System.ObserveIntervalSeconds < 1 {
+		errs = append(errs, errors.New("system.observe_interval_seconds must be at least 1"))
 	}
 
 	if c.System.HostapdInterface != "" && !ifaceName.MatchString(c.System.HostapdInterface) {

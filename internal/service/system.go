@@ -20,10 +20,17 @@ type SystemService struct {
 	dbPath  string
 	version string
 	started time.Time
+
+	observer *DeviceObserver
 }
 
 func NewSystemService(deps Deps, dbPath, version string) *SystemService {
 	return &SystemService{deps: deps, dbPath: dbPath, version: version, started: nowUTC()}
+}
+
+func (s *SystemService) WithObserver(obs *DeviceObserver) *SystemService {
+	s.observer = obs
+	return s
 }
 
 type Status struct {
@@ -33,8 +40,15 @@ type Status struct {
 	Services      ServicesStatus
 	Counts        Counts
 	Firewall      FirewallStatus
+	Observation   ObservationStatus
 	Preflight     system.PreflightReport
 	Host          system.HostInfo
+}
+
+type ObservationStatus struct {
+	Running bool
+	Last    Observation
+	Error   string
 }
 
 type DatabaseStatus struct {
@@ -102,6 +116,13 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 		status.Firewall.LastGeneration = gen.Generation
 		applied := gen.AppliedAt
 		status.Firewall.AppliedAt = &applied
+	}
+
+	if s.observer != nil {
+		last, obsErr := s.observer.Last()
+		status.Observation = ObservationStatus{
+			Running: !last.At.IsZero(), Last: last, Error: obsErr,
+		}
 	}
 
 	if info, err := s.deps.Control.Info(ctx); err == nil {

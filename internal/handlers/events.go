@@ -665,10 +665,14 @@ func (h *EventsHandler) VerifyAudit(c echo.Context) error {
 
 // @Summary		Report appliance status
 // @Description	Requires `system:read`. Aggregates the database, the detection and radio services, the headline
-// @Description	counts and the last applied firewall generation.
+// @Description	counts, the last applied firewall generation and the last device-observation pass.
 // @Description
 // @Description	A degraded subsystem is reported as a field rather than raised as an error: a status endpoint that
 // @Description	fails when something is wrong is useless exactly when it is needed.
+// @Description
+// @Description	`observation` is the loop behind every device's `last_seen` and `ip_address`. If `running` is false
+// @Description	or `error` is set, the API's picture of which devices are connected is stale — the appliance keeps
+// @Description	routing and filtering regardless.
 // @Tags			system
 // @Produce		json
 // @Success		200	{object}	dto.SystemStatus

@@ -30,15 +30,21 @@ func deviceFixture(t *testing.T) (*gorm.DB, *service.DeviceService, models.Devic
 func TestRotatePSKNeverPersistsTheSecret(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 
-	secret, err := svc.RotatePSK(context.Background(), device.ID, testActor())
+	cred, err := svc.RotatePSK(context.Background(), device.ID, testActor())
 	if err != nil {
 		t.Fatalf("RotatePSK: %v", err)
 	}
+	secret := cred.PSK
 	if secret == "" {
 		t.Fatal("RotatePSK returned an empty secret")
 	}
 
 	assertSecretAbsentFromDatabase(t, db, secret)
+	// The QR payload embeds the same secret, so it is the same category of data and must not have
+	// been stored either.
+	if cred.QRPayload != "" {
+		assertSecretAbsentFromDatabase(t, db, cred.QRPayload)
+	}
 
 	// The identifier, by contrast, must be recorded — otherwise RevokePSK has no argument.
 	reloaded, err := repository.GetDevice(db, device.ID)

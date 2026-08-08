@@ -1053,6 +1053,72 @@ const docTemplate = `{
                 }
             }
         },
+        "/devices/enroll": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `device:enroll` + "`" + `. **This is how a device joins the appliance.** Because identity is anchored\nto a per-device PSK, and hostapd refuses to associate a station whose passphrase is not already in\n` + "`" + `wpa_psk_file` + "`" + `, a device cannot appear on the network and be discovered afterwards — the credential is\nminted first and the device then arrives holding it.\n\nThe device is created in the **quarantine** segment with no classification, so it appears immediately\nunder GET /onboarding/pending with ` + "`" + `awaiting_first_connection: true` + "`" + `. Once it associates, the observer\nrecords its MAC, session and lease, ` + "`" + `last_seen` + "`" + ` starts moving, and the operator places it with\nPOST /onboarding/{id}/approve. The target segment is deliberately **not** an input here.\n\n` + "`" + `mac` + "`" + ` is optional and is only a convenience — it resolves the vendor from the OUI table up front and\nis rejected if another device already holds it. It is never the device's identity.\n\n**The response contains a live credential**, shown exactly once and stored nowhere: it reaches no log\nand no audit entry, only the ` + "`" + `wpa_psk_file` + "`" + ` the access point reads. Check ` + "`" + `credential_sync` + "`" + ` — anything\nother than ` + "`" + `applied` + "`" + ` means hostapd has not learned the key yet and the device cannot associate with\nit yet.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "devices"
+                ],
+                "summary": "Enrol a new device and issue its credential",
+                "parameters": [
+                    {
+                        "description": "Label, and optionally the MAC printed on the device",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EnrollDeviceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "The device, and its key shown once",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "validation_failed or invalid_mac",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "mac_in_use or vlan_not_deployed",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/devices/{id}": {
             "get": {
                 "security": [
@@ -1761,7 +1827,7 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires ` + "`" + `device:psk:rotate` + "`" + `. Device identity is anchored to a per-device PSK rather than to a MAC\naddress, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a\ndevice's credential is replaced, and the previous one is marked revoked.\n\n**This is the only response in the API that contains a live credential.** The key is shown exactly\nonce: nothing persists it and it never reaches a log or the audit trail, so it cannot be retrieved\nagain. If it is lost, rotate again.",
+                "description": "Requires ` + "`" + `device:psk:rotate` + "`" + `. Device identity is anchored to a per-device PSK rather than to a MAC\naddress, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a\ndevice's credential is replaced, and the previous one is marked revoked. The device keeps its segment,\nits history and its rules; only the passphrase changes.\n\n**This response contains a live credential.** The key is shown exactly once: nothing persists it and\nit never reaches a log or the audit trail, so it cannot be retrieved again. If it is lost, rotate\nagain. ` + "`" + `credential_sync` + "`" + ` reports whether the access point has learned it — until it has, the device\ncannot associate with the new key.",
                 "produces": [
                     "application/json"
                 ],
@@ -1782,7 +1848,7 @@ const docTemplate = `{
                     "200": {
                         "description": "The new key, shown once",
                         "schema": {
-                            "$ref": "#/definitions/RotatePSKResponse"
+                            "$ref": "#/definitions/CredentialResponse"
                         }
                     },
                     "401": {
@@ -3649,7 +3715,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Requires ` + "`" + `system:read` + "`" + `. Aggregates the database, the detection and radio services, the headline\ncounts and the last applied firewall generation.\n\nA degraded subsystem is reported as a field rather than raised as an error: a status endpoint that\nfails when something is wrong is useless exactly when it is needed.",
+                "description": "Requires ` + "`" + `system:read` + "`" + `. Aggregates the database, the detection and radio services, the headline\ncounts, the last applied firewall generation and the last device-observation pass.\n\nA degraded subsystem is reported as a field rather than raised as an error: a status endpoint that\nfails when something is wrong is useless exactly when it is needed.\n\n` + "`" + `observation` + "`" + ` is the loop behind every device's ` + "`" + `last_seen` + "`" + ` and ` + "`" + `ip_address` + "`" + `. If ` + "`" + `running` + "`" + ` is false\nor ` + "`" + `error` + "`" + ` is set, the API's picture of which devices are connected is stale — the appliance keeps\nrouting and filtering regardless.",
                 "produces": [
                     "application/json"
                 ],
@@ -4936,6 +5002,35 @@ const docTemplate = `{
                 }
             }
         },
+        "CredentialResponse": {
+            "type": "object",
+            "properties": {
+                "credential_sync": {
+                    "$ref": "#/definitions/FirewallSync"
+                },
+                "device": {
+                    "$ref": "#/definitions/Device"
+                },
+                "firewall_generation": {
+                    "type": "integer"
+                },
+                "psk": {
+                    "type": "string"
+                },
+                "psk_id": {
+                    "type": "string"
+                },
+                "ssid": {
+                    "type": "string"
+                },
+                "warning": {
+                    "type": "string"
+                },
+                "wifi_qr_payload": {
+                    "type": "string"
+                }
+            }
+        },
         "DNSDomain": {
             "type": "object",
             "properties": {
@@ -5011,6 +5106,10 @@ const docTemplate = `{
         "Device": {
             "type": "object",
             "properties": {
+                "awaiting_first_connection": {
+                    "description": "AwaitingFirstConnection separates the two states that share the onboarding queue: a device\nwhose passphrase nobody has typed in yet, and one that has connected and is waiting for a\ndecision. Both sit in quarantine with no classification, and only this tells them apart.",
+                    "type": "boolean"
+                },
                 "classification": {
                     "type": "string"
                 },
@@ -5116,6 +5215,25 @@ const docTemplate = `{
                 },
                 "vlan_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "EnrollDeviceRequest": {
+            "type": "object",
+            "required": [
+                "display_name"
+            ],
+            "properties": {
+                "display_name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "mac": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": "string",
+                    "maxLength": 2048
                 }
             }
         },
@@ -5721,6 +5839,44 @@ const docTemplate = `{
                 }
             }
         },
+        "Observation": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "leases": {
+                    "type": "integer"
+                },
+                "leases_recorded": {
+                    "type": "integer"
+                },
+                "macs_learned": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "sessions_closed": {
+                    "type": "integer"
+                },
+                "sessions_opened": {
+                    "type": "integer"
+                },
+                "stations": {
+                    "type": "integer"
+                },
+                "unknown_leases": {
+                    "type": "integer"
+                },
+                "unknown_stations": {
+                    "type": "integer"
+                }
+            }
+        },
         "PasswordPolicy": {
             "type": "object",
             "properties": {
@@ -5980,17 +6136,6 @@ const docTemplate = `{
                 }
             }
         },
-        "RotatePSKResponse": {
-            "type": "object",
-            "properties": {
-                "psk": {
-                    "type": "string"
-                },
-                "warning": {
-                    "type": "string"
-                }
-            }
-        },
         "ServiceHealth": {
             "type": "object",
             "properties": {
@@ -6134,6 +6279,9 @@ const docTemplate = `{
                 },
                 "host": {
                     "$ref": "#/definitions/HostInfo"
+                },
+                "observation": {
+                    "$ref": "#/definitions/Observation"
                 },
                 "preflight": {
                     "$ref": "#/definitions/Preflight"
@@ -6448,7 +6596,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "0.3.0-mockup",
+	Version:          "0.4.0-mockup",
 	Host:             "localhost:8080",
 	BasePath:         "/api/v1",
 	Schemes:          []string{"http", "https"},

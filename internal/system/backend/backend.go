@@ -53,9 +53,9 @@ func FirewallOptionsFrom(opts Options) mock.FirewallOptions {
 
 func MockSet(opts Options) system.Set {
 	return system.Set{
-		Hostapd:   mock.NewHostapdManager(),
+		Hostapd:   mock.NewHostapdManager(opts.DB),
 		Firewall:  mock.NewFirewallRenderer(opts.DB, FirewallOptionsFrom(opts)),
-		DHCP:      mock.NewDHCPManager(),
+		DHCP:      mock.NewDHCPManager(opts.DB),
 		Windows:   mock.NewInternetWindowManager(),
 		OUI:       mock.NewOUIResolver(opts.DB),
 		Suricata:  mock.NewSuricataReader(),

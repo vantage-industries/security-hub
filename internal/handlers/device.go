@@ -203,18 +203,64 @@ func (h *DeviceHandler) Sessions(c echo.Context) error {
 	return c.JSON(http.StatusOK, dto.NewListResponse(dto.NewDeviceSessions(sessions), int(total), p.Limit, p.Offset))
 }
 
+// @Summary		Enrol a new device and issue its credential
+// @Description	Requires `device:enroll`. **This is how a device joins the appliance.** Because identity is anchored
+// @Description	to a per-device PSK, and hostapd refuses to associate a station whose passphrase is not already in
+// @Description	`wpa_psk_file`, a device cannot appear on the network and be discovered afterwards — the credential is
+// @Description	minted first and the device then arrives holding it.
+// @Description
+// @Description	The device is created in the **quarantine** segment with no classification, so it appears immediately
+// @Description	under GET /onboarding/pending with `awaiting_first_connection: true`. Once it associates, the observer
+// @Description	records its MAC, session and lease, `last_seen` starts moving, and the operator places it with
+// @Description	POST /onboarding/{id}/approve. The target segment is deliberately **not** an input here.
+// @Description
+// @Description	`mac` is optional and is only a convenience — it resolves the vendor from the OUI table up front and
+// @Description	is rejected if another device already holds it. It is never the device's identity.
+// @Description
+// @Description	**The response contains a live credential**, shown exactly once and stored nowhere: it reaches no log
+// @Description	and no audit entry, only the `wpa_psk_file` the access point reads. Check `credential_sync` — anything
+// @Description	other than `applied` means hostapd has not learned the key yet and the device cannot associate with
+// @Description	it yet.
+// @Tags			devices
+// @Accept			json
+// @Produce		json
+// @Param			request	body		dto.EnrollDeviceRequest	true	"Label, and optionally the MAC printed on the device"
+// @Success		201		{object}	dto.CredentialResponse	"The device, and its key shown once"
+// @Failure		400		{object}	dto.ErrorResponse	"validation_failed or invalid_mac"
+// @Failure		401		{object}	dto.ErrorResponse	"unauthenticated"
+// @Failure		403		{object}	dto.ErrorResponse	"permission_denied or csrf_token_invalid"
+// @Failure		409		{object}	dto.ErrorResponse	"mac_in_use or vlan_not_deployed"
+// @Security		CookieAuth
+// @Security		CSRFToken
+// @Router			/devices/enroll [post]
+func (h *DeviceHandler) Enroll(c echo.Context) error {
+	var req dto.EnrollDeviceRequest
+	if err := middleware.Bind(c, &req); err != nil {
+		return err
+	}
+	cred, err := h.deps.Device.Enroll(c.Request().Context(), service.EnrollRequest{
+		DisplayName: req.DisplayName, MAC: req.MAC, Notes: req.Notes, Actor: actor(c),
+	})
+	if err != nil {
+		return translate(err)
+	}
+	return c.JSON(http.StatusCreated, dto.NewCredentialResponse(cred))
+}
+
 // @Summary		Rotate a device's PSK
 // @Description	Requires `device:psk:rotate`. Device identity is anchored to a per-device PSK rather than to a MAC
 // @Description	address, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a
-// @Description	device's credential is replaced, and the previous one is marked revoked.
+// @Description	device's credential is replaced, and the previous one is marked revoked. The device keeps its segment,
+// @Description	its history and its rules; only the passphrase changes.
 // @Description
-// @Description	**This is the only response in the API that contains a live credential.** The key is shown exactly
-// @Description	once: nothing persists it and it never reaches a log or the audit trail, so it cannot be retrieved
-// @Description	again. If it is lost, rotate again.
+// @Description	**This response contains a live credential.** The key is shown exactly once: nothing persists it and
+// @Description	it never reaches a log or the audit trail, so it cannot be retrieved again. If it is lost, rotate
+// @Description	again. `credential_sync` reports whether the access point has learned it — until it has, the device
+// @Description	cannot associate with the new key.
 // @Tags			devices
 // @Produce		json
 // @Param			id	path		string					true	"Device UUID"
-// @Success		200	{object}	dto.RotatePSKResponse	"The new key, shown once"
+// @Success		200	{object}	dto.CredentialResponse	"The new key, shown once"
 // @Failure		401	{object}	dto.ErrorResponse		"unauthenticated"
 // @Failure		403	{object}	dto.ErrorResponse		"permission_denied or csrf_token_invalid"
 // @Failure		404	{object}	dto.ErrorResponse		"device_not_found"
@@ -222,15 +268,11 @@ func (h *DeviceHandler) Sessions(c echo.Context) error {
 // @Security		CSRFToken
 // @Router			/devices/{id}/psk/rotate [post]
 func (h *DeviceHandler) RotatePSK(c echo.Context) error {
-	psk, err := h.deps.Device.RotatePSK(c.Request().Context(), c.Param("id"), actor(c))
+	cred, err := h.deps.Device.RotatePSK(c.Request().Context(), c.Param("id"), actor(c))
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.RotatePSKResponse{
-		PSK: psk,
-		Warning: "This key is shown once and is not stored. " +
-			"Configure the device now or rotate again.",
-	})
+	return c.JSON(http.StatusOK, dto.NewCredentialResponse(cred))
 }
 
 // @Summary		Revoke a device's PSK

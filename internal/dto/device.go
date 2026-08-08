@@ -6,21 +6,22 @@ import (
 )
 
 type Device struct {
-	ID              string  `json:"id"`
-	DisplayName     string  `json:"display_name"`
-	VendorName      string  `json:"vendor_name"`
-	ModelName       string  `json:"model_name"`
-	VLANID          uint    `json:"vlan_id"`
-	VLANName        string  `json:"vlan_name,omitempty"`
-	Classification  string  `json:"classification"`
-	ClassifiedBy    string  `json:"classified_by"`
-	ClassifiedAt    *string `json:"classified_at"`
-	OnboardingState string  `json:"onboarding_state"`
-	FirstSeen       string  `json:"first_seen"`
-	LastSeen        *string `json:"last_seen"`
-	IsActive        bool    `json:"is_active"`
-	Notes           string  `json:"notes"`
-	HasPSK          bool    `json:"has_psk"`
+	ID                      string  `json:"id"`
+	DisplayName             string  `json:"display_name"`
+	VendorName              string  `json:"vendor_name"`
+	ModelName               string  `json:"model_name"`
+	VLANID                  uint    `json:"vlan_id"`
+	VLANName                string  `json:"vlan_name,omitempty"`
+	Classification          string  `json:"classification"`
+	ClassifiedBy            string  `json:"classified_by"`
+	ClassifiedAt            *string `json:"classified_at"`
+	OnboardingState         string  `json:"onboarding_state"`
+	FirstSeen               string  `json:"first_seen"`
+	LastSeen                *string `json:"last_seen"`
+	IsActive                bool    `json:"is_active"`
+	Notes                   string  `json:"notes"`
+	HasPSK                  bool    `json:"has_psk"`
+	AwaitingFirstConnection bool    `json:"awaiting_first_connection"`
 
 	IPAddress   string   `json:"ip_address,omitempty"`
 	IPAddresses []string `json:"ip_addresses,omitempty"`
@@ -54,6 +55,8 @@ func NewDevice(d models.Device) Device {
 		IsActive:        d.IsActive,
 		Notes:           d.Notes,
 		HasPSK:          d.PSKID != nil,
+
+		AwaitingFirstConnection: service.EnrolledButNeverConnected(d),
 	}
 	for _, mac := range d.MACs {
 		device.MACs = append(device.MACs, NewDeviceMAC(mac))
@@ -107,8 +110,6 @@ type ClassifyResponse struct {
 	Sync         FirewallSync `json:"firewall_sync"`
 }
 
-// NewClassifyResponse is shared by classify, onboarding approval and quarantine release — the
-// three doors into the same reclassification flow.
 func NewClassifyResponse(r service.ClassifyResult) ClassifyResponse {
 	return ClassifyResponse{
 		Device: NewDevice(r.Device), PreviousVLAN: r.PreviousVLAN,
@@ -116,9 +117,42 @@ func NewClassifyResponse(r service.ClassifyResult) ClassifyResponse {
 		Generation: r.Generation, Sync: NewFirewallSync(r.Sync),
 	}
 }
-type RotatePSKResponse struct {
-	PSK     string `json:"psk"`
-	Warning string `json:"warning"`
+
+type EnrollDeviceRequest struct {
+	DisplayName string `json:"display_name" validate:"required,max=128"`
+	MAC         string `json:"mac" validate:"omitempty,mac"`
+	Notes       string `json:"notes" validate:"omitempty,max=2048"`
+}
+
+type CredentialResponse struct {
+	Device     Device       `json:"device"`
+	PSK        string       `json:"psk"`
+	PSKID      string       `json:"psk_id"`
+	SSID       string       `json:"ssid"`
+	QRPayload  string       `json:"wifi_qr_payload"`
+	Generation int          `json:"firewall_generation"`
+	Sync       FirewallSync `json:"credential_sync"`
+	Warning    string       `json:"warning"`
+}
+
+const credentialShownOnce = "This key is shown once and is not stored anywhere. " +
+	"Configure the device now, or rotate the key again."
+
+const credentialNotConvergedYet = "This key is shown once and is not stored anywhere. " +
+	"The access point has not confirmed it yet: check GET /firewall/status, and rotate again if " +
+	"convergence keeps failing — the device cannot associate until the key reaches hostapd."
+
+func NewCredentialResponse(c service.Credential) CredentialResponse {
+	warning := credentialShownOnce
+	if c.Sync.Status != service.SyncApplied {
+		warning = credentialNotConvergedYet
+	}
+	return CredentialResponse{
+		Device: NewDevice(c.Device), PSK: c.PSK, PSKID: c.PSKID,
+		SSID: c.SSID, QRPayload: c.QRPayload,
+		Generation: c.Generation, Sync: NewFirewallSync(c.Sync),
+		Warning: warning,
+	}
 }
 
 type StaticIPRequest struct {

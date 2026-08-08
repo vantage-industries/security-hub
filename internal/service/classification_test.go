@@ -47,13 +47,13 @@ func newDeps(t *testing.T, db *gorm.DB) service.Deps {
 	return service.Deps{
 		DB:      db,
 		Audit:   auth.NewAppender(),
-		Hostapd: mock.NewHostapdManager(),
+		Hostapd: mock.NewHostapdManager(db),
 		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{
 			WANInterface: "eth0", DNSInterception: true,
 			ManagementInterfaces:    []string{"tailscale0"},
 			ManagementVLANInterface: "br-vlan10", ManagementPorts: []int{22, 443},
 		}),
-		DHCP:    mock.NewDHCPManager(),
+		DHCP:    mock.NewDHCPManager(db),
 		Windows: mock.NewInternetWindowManager(),
 		OUI:     mock.NewOUIResolver(db),
 	}

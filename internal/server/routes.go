@@ -66,6 +66,7 @@ func registerDeviceRoutes(g *echo.Group, h *handlers.DeviceHandler, mw *middlewa
 	devices := g.Group("/devices")
 
 	devices.GET("", h.List, mw.RequirePermission(auth.PermDeviceRead))
+	devices.POST("/enroll", h.Enroll, mw.RequirePermission(auth.PermDeviceEnroll))
 	devices.GET("/:id", h.Get, mw.RequirePermission(auth.PermDeviceRead))
 	devices.PATCH("/:id", h.Update, mw.RequirePermission(auth.PermDeviceUpdate))
 	devices.DELETE("/:id", h.Delete, mw.RequirePermission(auth.PermDeviceDelete))

@@ -40,65 +40,31 @@ audit:
 
 system:
   backend: mock
-  # The BSS carrying the per-device-PSK SSID. The appliance also runs a guest SSID on a second
-  # radio, so hostapd offers two control sockets; without this, hostapd_cli would query
-  # whichever it found first and could report guest associations as identified devices.
   hostapd_interface: wlan1
-  # The table this API owns: rendered, applied and replaced as a unit. The per-segment
-  # internet-window sets live inside it, because nft sets must share a table with the rules
-  # that reference them.
   nft_family: inet
   nft_table: securityhub
-  # The legacy table retired in the same nft transaction as the first applied ruleset. On this
-  # appliance that is `ip vantageos`, installed by vantageos-router.service — leaving both live
-  # at the same netfilter hooks gives an evaluation order nobody can reason about. Disable that
-  # unit at the same time, or it reinstates its table on the next boot. Empty retires nothing.
   retire_nft_family: ip
   retire_nft_table: vantageos
-  # Every applied ruleset is kept here, so a rollback replays exactly what was running rather
-  # than re-deriving it from a database that may have moved on.
   firewall_generation_dir: /var/lib/securityhub/generations
-  # The dead-man switch. An applied ruleset is automatically restored to its predecessor unless
-  # the reconciler confirms it within this window — and it can only confirm if the appliance is
-  # still reachable. An operator who locks themselves out stops confirming by construction.
-  # 0 disables it, which is only sane where nothing can be stranded.
   firewall_confirm_seconds: 60
-  # Filesystem locations the linux backend reads. A wrong path is reported by name in the
-  # preflight block of GET /system/status, never silently ignored.
+  observe_interval_seconds: 15
   paths:
     dnsmasq_leases: /var/lib/misc/dnsmasq.leases
-    # The dhcp-hostsfile this API owns exclusively. dnsmasq re-reads it on SIGHUP but re-reads
-    # its config only on restart, so add `dhcp-hostsfile=<this path>` to the dnsmasq config once
-    # by hand and restart it once. Every reservation after that is a file write plus a signal,
-    # with no daemon restart and no lease dropped.
     dnsmasq_reservations: /etc/dnsmasq.d/securityhub-reservations
     suricata_eve: /var/log/suricata/eve.json
     hostapd_control: /var/run/hostapd
-    # The wpa_psk_file this API renders. It is the ONLY store for device passphrases — the
-    # database holds identifiers and segments, never secrets — so it is written 0600 and read
-    # back on every convergence rather than re-derived. Add `wpa_psk_file=<this path>` to the
-    # hostapd config for the per-device-PSK BSS.
     hostapd_psk_file: /etc/hostapd/securityhub-wpa-psk
 
 network:
   wan_interface: eth0
   dns_interception: true
-  # Accepted FIRST in the rendered input chain. This appliance is administered over Tailscale;
-  # a ruleset that drops this interface removes the network AND the means of repairing it.
   management_interfaces:
     - tailscale0
-  # An operator on the LAN instead of the out-of-band path. The interface is resolved from the
-  # VLAN row, not configured twice.
   management_vlan: 10
   management_ports:
     - 22
     - 443
-  # The netfilter queue Suricata reads. Segments flagged IDSInspected are queued to it; omit
-  # those rules and the IDS sees nothing while the ruleset still reads as correct.
   ids_queue: 0
 
 secrets:
-  # Root secret for the mock SecretProvider. Every device-local key (TOTP encryption, CSRF
-  # signing) is derived from this via HKDF with a per-purpose info string.
-  # TODO(system): derive from hardware-bound storage (CPU serial or TPM) instead of config.
   device_key: "CHANGE-ME-development-only-device-key"

@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
+	"security-hub/internal/models"
 	"security-hub/internal/system"
 )
 
@@ -19,12 +21,16 @@ import (
 // wpa_psk_file; GeneratePSK is the one method that must still be real, since the secret it
 // returns is handed to the caller exactly once and never persisted.
 type HostapdManager struct {
+	db *gorm.DB
+
 	mu          sync.Mutex
 	assignments []system.PSKAssignment
 }
 
-// NewHostapdManager builds a HostapdManager.
-func NewHostapdManager() *HostapdManager { return &HostapdManager{} }
+// NewHostapdManager builds a HostapdManager. It takes the database because ConnectedStations is no
+// longer decoration: the device observer consumes it, so the association table it reports has to
+// agree with the devices that exist. A nil db yields an empty table rather than a panic.
+func NewHostapdManager(db *gorm.DB) *HostapdManager { return &HostapdManager{db: db} }
 
 var _ system.HostapdManager = (*HostapdManager)(nil)
 
@@ -70,26 +76,58 @@ func (m *HostapdManager) Assignments() []system.PSKAssignment {
 	return out
 }
 
-// ConnectedStations returns one plausible synthetic association. The station is the seeded
-// trusted-VLAN laptop (seed key "laptop"), so a UI that cross-references stations against
-// GET /devices resolves it instead of dangling on an unknown MAC.
+// ConnectedStations reports the associations the database already describes: every device with an
+// open session that holds a PSK, presented the way `hostapd_cli all_sta` would present it — keyed
+// by `keyid`, which is the identity anchor the observer matches on.
+//
+// It is derived rather than hardcoded for one specific reason. The device observer now consumes
+// this, and an observer whose source disagrees with the database does not look like a mock: it
+// looks like every seeded device disconnecting on the first tick. Deriving the answer makes an
+// observation pass over a seeded appliance a no-op, which is exactly what a pass over an appliance
+// where nothing has changed should be.
 func (m *HostapdManager) ConnectedStations(ctx context.Context) ([]system.Station, error) {
 	// TODO(system): parse `hostapd_cli all_sta` (or the control socket directly) for the real
 	// association table.
+	if m.db == nil {
+		return []system.Station{}, nil
+	}
+
+	var rows []struct {
+		PSKID       string
+		MAC         string
+		VLANID      uint
+		ConnectedAt time.Time
+	}
+	err := m.db.WithContext(ctx).Model(&models.DeviceSession{}).
+		Select("devices.psk_id as psk_id, device_sessions.mac as mac, "+
+			"device_sessions.vlan_id as vlan_id, device_sessions.connected_at as connected_at").
+		Joins("JOIN devices ON devices.id = device_sessions.device_id AND devices.deleted_at IS NULL").
+		Where("device_sessions.disconnected_at IS NULL").
+		Where("devices.is_active = ? AND devices.psk_id IS NOT NULL", true).
+		Order("device_sessions.connected_at DESC").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("mock hostapd: derive association table: %w", err)
+	}
+
 	now := time.Now().UTC()
-	return []system.Station{
-		{
-			MAC:           "001a11445566",
-			PSKID:         "psk-laptop",
-			VLANID:        10,
-			SignalDBM:     -47,
-			ConnectedAt:   now.Add(-45 * time.Minute),
-			RxBytes:       15_482_112,
-			TxBytes:       3_221_998,
+	stations := make([]system.Station, 0, len(rows))
+	for i, row := range rows {
+		stations = append(stations, system.Station{
+			MAC:         row.MAC,
+			PSKID:       row.PSKID,
+			VLANID:      row.VLANID,
+			ConnectedAt: row.ConnectedAt,
+			// Plausible radio figures, varied per station so a UI has something to render. They
+			// are the only part of this that is invented.
+			SignalDBM:     -42 - i*3,
+			RxBytes:       uint64(1_200_000 * (i + 3)),
+			TxBytes:       uint64(310_000 * (i + 2)),
 			IsAuthorized:  true,
-			LastActivity:  now.Add(-2 * time.Second),
+			LastActivity:  now.Add(-time.Duration(2+i) * time.Second),
 			SupportedPMF:  true,
-			NegotiatedAKM: "wpa3-sae",
-		},
-	}, nil
+			NegotiatedAKM: "wpa2-psk",
+		})
+	}
+	return stations, nil
 }

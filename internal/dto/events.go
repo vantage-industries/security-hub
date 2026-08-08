@@ -87,27 +87,53 @@ type SystemStatus struct {
 	Services      ServicesStatus `json:"services"`
 	Counts        Counts         `json:"counts"`
 	Firewall      FirewallStatus `json:"firewall"`
+	Observation   Observation    `json:"observation"`
 	Preflight     Preflight      `json:"preflight"`
 	Host          HostInfo       `json:"host"`
 }
 
-// HostInfo describes the appliance hardware: real /proc and statfs figures on the linux
-// backend, plausible synthetic ones on mock.
-type HostInfo struct {
-	Version       string  `json:"version"`
-	Hostname      string  `json:"hostname"`
-	BootedAt      string  `json:"booted_at"` // RFC3339 UTC
-	UptimeSeconds int64   `json:"uptime_seconds"`
-	LoadAvg1      float64 `json:"load_avg_1"`
-	MemTotalBytes uint64  `json:"mem_total_bytes"`
-	MemFreeBytes  uint64  `json:"mem_free_bytes"` // MemAvailable where the kernel reports it
-	DiskTotalBytes uint64 `json:"disk_total_bytes"`
-	DiskFreeBytes  uint64 `json:"disk_free_bytes"`
+type Observation struct {
+	Running         bool    `json:"running"`
+	At              *string `json:"at"`
+	Error           string  `json:"error,omitempty"`
+	Stations        int     `json:"stations"`
+	Leases          int     `json:"leases"`
+	MACsLearned     int     `json:"macs_learned"`
+	SessionsOpened  int     `json:"sessions_opened"`
+	SessionsClosed  int     `json:"sessions_closed"`
+	LeasesRecorded  int     `json:"leases_recorded"`
+	UnknownStations int     `json:"unknown_stations"`
+	UnknownLeases   int     `json:"unknown_leases"`
 }
 
-// Preflight is the startup capability probe: which binaries, kernel modules, paths and
-// capabilities the selected backend found on this host. On the mock backend it reports a
-// single simulated check.
+func NewObservation(s service.ObservationStatus) Observation {
+	out := Observation{
+		Running: s.Running, Error: s.Error,
+		Stations: s.Last.Stations, Leases: s.Last.Leases,
+		MACsLearned:    s.Last.MACsLearned,
+		SessionsOpened: s.Last.SessionsOpened, SessionsClosed: s.Last.SessionsClosed,
+		LeasesRecorded:  s.Last.LeasesRecorded,
+		UnknownStations: s.Last.UnknownStations, UnknownLeases: s.Last.UnknownLeases,
+	}
+	if !s.Last.At.IsZero() {
+		at := Timestamp(s.Last.At)
+		out.At = &at
+	}
+	return out
+}
+
+type HostInfo struct {
+	Version        string  `json:"version"`
+	Hostname       string  `json:"hostname"`
+	BootedAt       string  `json:"booted_at"` // RFC3339 UTC
+	UptimeSeconds  int64   `json:"uptime_seconds"`
+	LoadAvg1       float64 `json:"load_avg_1"`
+	MemTotalBytes  uint64  `json:"mem_total_bytes"`
+	MemFreeBytes   uint64  `json:"mem_free_bytes"` // MemAvailable where the kernel reports it
+	DiskTotalBytes uint64  `json:"disk_total_bytes"`
+	DiskFreeBytes  uint64  `json:"disk_free_bytes"`
+}
+
 type Preflight struct {
 	Backend  string           `json:"backend"`
 	Ready    bool             `json:"ready"`
@@ -184,7 +210,8 @@ func NewSystemStatus(s service.Status) SystemStatus {
 			LastGeneration: s.Firewall.LastGeneration,
 			AppliedAt:      TimestampPtr(s.Firewall.AppliedAt),
 		},
-		Preflight: NewPreflight(s.Preflight),
+		Observation: NewObservation(s.Observation),
+		Preflight:   NewPreflight(s.Preflight),
 		Host: HostInfo{
 			Version:        s.Host.Version,
 			Hostname:       s.Host.Hostname,

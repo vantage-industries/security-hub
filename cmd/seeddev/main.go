@@ -1,21 +1,5 @@
 //go:build seeddev
 
-// Command seeddev creates the three non-owner demo accounts the frontend needs to exercise the
-// permission matrix.
-//
-// It is behind a build tag so it cannot end up in a production binary, and it refuses to run in two
-// further situations, each for its own reason:
-//
-// - when the environment is not development, because demo accounts with a published password are
-// exactly the shipped-default-credential problem this product exists to argue against;
-// - when the users table is empty, because the owner must come from POST /setup/bootstrap and
-// nowhere else. Seeding an owner here would be the hardcoded fallback account that is
-// forbidden, and it would make the fresh-database acceptance criterion unreproducible.
-//
-// So it creates admin, operator and viewer only, all of which must change their password at first
-// sign-in.
-//
-// Run with: go run -tags seeddev./cmd/seeddev (or `make seed-dev`)
 package main
 
 import (
@@ -88,12 +72,12 @@ func run() error {
 	users := service.NewUserService(service.Deps{
 		DB:      db,
 		Audit:   auth.NewAppender(),
-		Hostapd: mock.NewHostapdManager(),
+		Hostapd: mock.NewHostapdManager(db),
 		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{
 			WANInterface:    cfg.Network.WANInterface,
 			DNSInterception: cfg.Network.DNSInterception,
 		}),
-		DHCP:      mock.NewDHCPManager(),
+		DHCP:      mock.NewDHCPManager(db),
 		Windows:   mock.NewInternetWindowManager(),
 		OUI:       mock.NewOUIResolver(db),
 		Suricata:  mock.NewSuricataReader(),
