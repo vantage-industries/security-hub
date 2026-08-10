@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,8 +17,6 @@ import (
 	"security-hub/internal/system"
 )
 
-// countingFirewall counts Apply calls and can be told to fail the first N of them — the
-// transient-failure shape the backoff exists for.
 type countingFirewall struct {
 	system.FirewallRenderer
 	applies   atomic.Int32
@@ -40,6 +39,47 @@ type countingHostapd struct {
 func (c *countingHostapd) SyncAssignments(ctx context.Context, assignments []system.PSKAssignment) error {
 	c.assigns.Add(1)
 	return c.HostapdManager.SyncAssignments(ctx, assignments)
+}
+
+type steeringHostapd struct {
+	system.HostapdManager
+	stations    []system.Station
+	stationsErr error
+
+	mu      sync.Mutex
+	deauths []string
+}
+
+func (s *steeringHostapd) ConnectedStations(context.Context) ([]system.Station, error) {
+	if s.stationsErr != nil {
+		return nil, s.stationsErr
+	}
+	return s.stations, nil
+}
+
+func (s *steeringHostapd) Deauthenticate(_ context.Context, mac string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deauths = append(s.deauths, mac)
+	return nil
+}
+
+func (s *steeringHostapd) deauthed() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.deauths...)
+}
+
+func convergeOnce(t *testing.T, db *gorm.DB, rec *service.FirewallReconciler) {
+	t.Helper()
+	gen := bumpDesired(t, db)
+	rec.Kick()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if outcome := rec.AwaitApplied(ctx, gen); outcome.Status != service.SyncApplied {
+		t.Fatalf("outcome = %+v, want applied", outcome)
+	}
 }
 
 func bumpDesired(t *testing.T, db *gorm.DB) int {
@@ -168,6 +208,124 @@ func TestFailedTransactionTouchesNoKernelState(t *testing.T) {
 		t.Errorf("%d generations recorded for a failed transaction", generations)
 	}
 	assertNoAuditEntries(t, db)
+}
+
+// hostapd binds the dynamic VLAN at association, so reloading wpa_psk_file leaves an already
+// connected station in its old segment. Observed on the appliance: a device approved into VLAN 30
+// stayed on the quarantine bridge indefinitely while the database, the UI and every device-scoped
+// rule said 30.
+func TestReconcilerDeauthenticatesAStationLeftInTheWrongSegment(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+
+	if err := db.Model(&device).Update("vlan_id", models.VLANIoT).Error; err != nil {
+		t.Fatalf("move device: %v", err)
+	}
+
+	deps := newDeps(t, db)
+	ap := &steeringHostapd{
+		HostapdManager: deps.Hostapd,
+		stations: []system.Station{
+			{MAC: "5ce931aabbcc", PSKID: *device.PSKID, VLANID: models.VLANQuarantine},
+		},
+	}
+	deps.Hostapd = ap
+	rec := startReconciler(t, deps)
+
+	convergeOnce(t, db, rec)
+
+	got := ap.deauthed()
+	if len(got) != 1 || got[0] != "5ce931aabbcc" {
+		t.Fatalf("deauthenticated %v, want the one station whose radio VLAN is stale", got)
+	}
+}
+
+// A station already in the segment the database assigns it must never be kicked — a reconciler
+// that deauthenticates on every pass is an appliance where nothing stays connected.
+func TestReconcilerLeavesCorrectlyPlacedStationsAlone(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+
+	deps := newDeps(t, db)
+	ap := &steeringHostapd{
+		HostapdManager: deps.Hostapd,
+		stations: []system.Station{
+			{MAC: "5ce931aabbcc", PSKID: *device.PSKID, VLANID: models.VLANQuarantine},
+			{MAC: "aabbccddeeff", PSKID: "psk-unknown-to-the-database", VLANID: models.VLANIoT},
+		},
+	}
+	deps.Hostapd = ap
+	rec := startReconciler(t, deps)
+
+	for range 3 {
+		convergeOnce(t, db, rec)
+	}
+
+	if got := ap.deauthed(); len(got) != 0 {
+		t.Errorf("deauthenticated %v, want nothing", got)
+	}
+}
+
+// The cooldown is what separates "kick it once and let it come back" from a deauth every tick: a
+// station needs seconds to reassociate, and a second kick inside that window prevents the very
+// reassociation the first one asked for.
+func TestReconcilerDeauthenticatesAStationOnlyOncePerCooldown(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+
+	if err := db.Model(&device).Update("vlan_id", models.VLANIoT).Error; err != nil {
+		t.Fatalf("move device: %v", err)
+	}
+
+	deps := newDeps(t, db)
+	ap := &steeringHostapd{
+		HostapdManager: deps.Hostapd,
+		// The station stays stale, as it would while it is still reassociating.
+		stations: []system.Station{
+			{MAC: "5ce931aabbcc", PSKID: *device.PSKID, VLANID: models.VLANQuarantine},
+		},
+	}
+	deps.Hostapd = ap
+	rec := startReconciler(t, deps)
+
+	for range 4 {
+		convergeOnce(t, db, rec)
+	}
+
+	if got := ap.deauthed(); len(got) != 1 {
+		t.Errorf("deauthenticated %d times across 4 passes, want 1 inside the cooldown: %v",
+			len(got), got)
+	}
+}
+
+// A failed station read is not evidence that everybody is correctly placed, and it is not a
+// reason to fail a pass whose psk file and ruleset both converged.
+func TestReconcilerSurvivesAnUnreadableStationTable(t *testing.T) {
+	db := newServiceDB(t)
+	seedTopology(t, db)
+
+	deps := newDeps(t, db)
+	ap := &steeringHostapd{
+		HostapdManager: deps.Hostapd,
+		stationsErr:    errors.New("no control socket"),
+	}
+	deps.Hostapd = ap
+	rec := startReconciler(t, deps)
+
+	gen := bumpDesired(t, db)
+	rec.Kick()
+
+	state := awaitInSync(t, db)
+	if state.AppliedGeneration != gen {
+		t.Errorf("applied = %d, want %d — a station read failure must not fail the pass",
+			state.AppliedGeneration, gen)
+	}
+	if state.LastError != "" {
+		t.Errorf("last error = %q, want none", state.LastError)
+	}
+	if got := ap.deauthed(); len(got) != 0 {
+		t.Errorf("deauthenticated %v on an unreadable station table", got)
+	}
 }
 
 func TestReconcilerRetriesTransientFailure(t *testing.T) {

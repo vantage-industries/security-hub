@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 
+	"security-hub/internal/models"
 	"security-hub/internal/system"
 	"security-hub/internal/system/runner"
 )
@@ -30,6 +31,20 @@ func (h *Hostapd) RegisterPSK(ctx context.Context, deviceID, passphrase string) 
 	slog.InfoContext(ctx, "hostapd: psk registered, pending placement",
 		"device_id", deviceID, "psk_id", pskID)
 	return pskID, nil
+}
+
+func (h *Hostapd) Deauthenticate(ctx context.Context, mac string) error {
+	addr, err := models.NormalizeMAC(mac)
+	if err != nil {
+		return fmt.Errorf("deauthenticate %q: %w", mac, err)
+	}
+	if _, err := h.run.Run(ctx, runner.Command{
+		Path: hostapdCliPath,
+		Args: h.cliArgs("deauthenticate", models.FormatMAC(addr)),
+	}); err != nil {
+		return fmt.Errorf("deauthenticate %s: %w", models.FormatMAC(addr), err)
+	}
+	return nil
 }
 
 func (h *Hostapd) SyncAssignments(ctx context.Context, assignments []system.PSKAssignment) error {

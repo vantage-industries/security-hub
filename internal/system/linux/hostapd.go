@@ -35,12 +35,12 @@ func NewHostapd(run runner.Runner, controlDir, iface, pskFilePath string) *Hosta
 
 var _ system.HostapdManager = (*Hostapd)(nil)
 
-func (h *Hostapd) cliArgs(command string) []string {
+func (h *Hostapd) cliArgs(command string, rest ...string) []string {
 	args := []string{"-p", h.controlDir}
 	if h.iface != "" {
 		args = append(args, "-i", h.iface)
 	}
-	return append(args, command)
+	return append(append(args, command), rest...)
 }
 
 func (h *Hostapd) ConnectedStations(ctx context.Context) ([]system.Station, error) {

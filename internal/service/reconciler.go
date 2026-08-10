@@ -34,13 +34,9 @@ type SyncOutcome struct {
 }
 
 type ReconcilerConfig struct {
-	// Wait bounds AwaitApplied for handler callers; the common case converges well inside it.
-	Wait time.Duration
-	// Interval is the periodic resync tick — the safety net that heals a missed kick or a
-	// crash between commit and convergence.
+	Wait     time.Duration
 	Interval time.Duration
-	// Backoff is the retry schedule after a failed attempt; the last entry repeats.
-	Backoff []time.Duration
+	Backoff  []time.Duration
 }
 
 func (c ReconcilerConfig) withDefaults() ReconcilerConfig {
@@ -57,30 +53,15 @@ func (c ReconcilerConfig) withDefaults() ReconcilerConfig {
 	return c
 }
 
-// FirewallReconciler converges the kernel toward the database. Intent transactions bump the
-// desired generation and commit; this single goroutine notices desired != applied, renders,
-// applies, converges hostapd, and records the result. The database is the source of truth and
-// the kernel is a rendered artifact — the reconciler is that sentence as a control loop, and
-// it is also why a crash or power cut heals itself: whatever was in flight simply leaves
-// desired > applied for the next tick.
-//
-// It deliberately never uses database.FromContext and never holds a connection while blocked:
-// with SetMaxOpenConns(1), a system call inside a transaction would wedge every other write in
-// the appliance (SYSTEM-INTEGRATION §1).
 type FirewallReconciler struct {
 	deps Deps
 	cfg  ReconcilerConfig
 
-	kick chan struct{} // buffered(1): a committed intent nudges the loop; bursts coalesce
-	done chan struct{} // closed when run() exits
-
-	// applyMu serialises every kernel mutation — the loop's converge pass and the synchronous
-	// Rollback path. Single-threaded application is a property of this mutex, not of the
-	// goroutine alone.
+	kick    chan struct{} // buffered(1): a committed intent nudges the loop; bursts coalesce
+	done    chan struct{} // closed when run() exits
 	applyMu sync.Mutex
 
-	// In-memory mirror of the persisted state, for waiters. changed is closed and replaced on
-	// every transition — a broadcast that needs no per-waiter registration.
+	deauthAt  map[string]time.Time
 	mu        sync.Mutex
 	applied   int
 	attempted int // highest target whose attempt finished, success or failure
@@ -91,16 +72,15 @@ type FirewallReconciler struct {
 
 func NewFirewallReconciler(deps Deps, cfg ReconcilerConfig) *FirewallReconciler {
 	return &FirewallReconciler{
-		deps:    deps,
-		cfg:     cfg.withDefaults(),
-		kick:    make(chan struct{}, 1),
-		done:    make(chan struct{}),
-		changed: make(chan struct{}),
+		deps:     deps,
+		cfg:      cfg.withDefaults(),
+		kick:     make(chan struct{}, 1),
+		done:     make(chan struct{}),
+		changed:  make(chan struct{}),
+		deauthAt: make(map[string]time.Time),
 	}
 }
 
-// Start loads the persisted state into the mirror and spawns the loop. ctx cancellation is the
-// stop signal.
 func (r *FirewallReconciler) Start(ctx context.Context) error {
 	state, err := repository.GetFirewallState(r.deps.DB)
 	if err != nil {
@@ -114,13 +94,10 @@ func (r *FirewallReconciler) Start(ctx context.Context) error {
 
 	go r.run(ctx)
 
-	// A restart may sit on unconverged intent from before the crash; converge it now rather
-	// than waiting out the first tick.
 	r.Kick()
 	return nil
 }
 
-// Stop waits for the loop to exit (its ctx must already be cancelled) or for the deadline.
 func (r *FirewallReconciler) Stop(ctx context.Context) error {
 	r.mu.Lock()
 	started := r.started
@@ -136,8 +113,6 @@ func (r *FirewallReconciler) Stop(ctx context.Context) error {
 	}
 }
 
-// Kick nudges the loop after an intent commit. Non-blocking: a full channel means a pass is
-// already pending, and level-triggered reconciliation makes a lost duplicate harmless.
 func (r *FirewallReconciler) Kick() {
 	select {
 	case r.kick <- struct{}{}:
@@ -204,10 +179,6 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		slog.ErrorContext(ctx, "reconciler: converge dhcp reservations", "error", reservationErr)
 	}
 
-	// Has something outside the API removed our ruleset? The generation counter cannot tell:
-	// it records what this process did, not what is in the kernel now. The deployed vendor
-	// script opens with `flush ruleset`, so one manual run erases everything while the counter
-	// still reads "applied" — and the appliance would sit unprotected until a person noticed.
 	installed := true
 	if ok, err := r.deps.Firewall.Installed(ctx); err != nil {
 		slog.ErrorContext(ctx, "reconciler: could not check whether the ruleset is installed",
@@ -227,16 +198,10 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		if err != nil {
 			slog.ErrorContext(ctx, "reconciler: converge hostapd", "error", err)
 		}
-		// No new intent for the ruleset itself. A window failure alone does not arm the
-		// backoff: the next tick retries it anyway, and treating it as a generation failure
-		// would record drift against a generation that is in fact applied.
 		return false
 	}
-	// Snapshot the target: if intent bumps mid-pass, recording applied = target leaves
-	// desired > applied and the next kick converges again — level-triggered by design.
 	target := state.DesiredGeneration
 	if target <= state.AppliedGeneration {
-		// Reinstating a ruleset that was removed underneath us, not applying new intent.
 		target = state.AppliedGeneration
 	}
 
@@ -255,27 +220,18 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		r.recordFailure(ctx, target, "firewall", err, firstFailureForTarget)
 		return true
 	}
-	// Hostapd second, firewall first: a device must never be steered into a segment whose
-	// ruleset is not yet installed. The whole desired mapping is declared every pass — loop
-	// plus one reload — which is idempotent and exactly what the Step 7 linux implementation
-	// (rewrite wpa_psk_file, HUP) will do.
 	err = r.convergeHostapd(ctx)
 	r.applyMu.Unlock()
 	if err != nil {
 		r.recordFailure(ctx, target, "hostapd", err, firstFailureForTarget)
 		return true
 	}
-	// The apply replaced the table wholesale, which empties every set it declares — including
-	// the timed-access sets. Refill them immediately rather than waiting for the next pass, or
-	// every device holding a window loses its internet until the tick comes round.
 	r.applyMu.Lock()
 	if err := r.convergeWindows(ctx); err != nil {
 		windowErr = err
 	}
 	r.applyMu.Unlock()
 
-	// A window or reservation that could not be declared is reported against this generation,
-	// since the operator's grant is part of what this pass was asked to make true.
 	if windowErr != nil {
 		r.recordFailure(ctx, target, "windows", windowErr, firstFailureForTarget)
 		return true
@@ -289,9 +245,6 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 		slog.ErrorContext(ctx, "reconciler: record success", "generation", target, "error", err)
 		return true
 	}
-	// Confirming only after the generation is durably recorded is what makes the dead-man
-	// switch meaningful: reaching this line proves the database is still writable and the
-	// process still running, which a ruleset that severed the appliance would have prevented.
 	r.deps.Firewall.Confirm(ctx, target)
 	return false
 }
@@ -304,21 +257,51 @@ func (r *FirewallReconciler) convergeHostapd(ctx context.Context) error {
 	if err := r.deps.Hostapd.SyncAssignments(ctx, assignments); err != nil {
 		return fmt.Errorf("sync psk assignments: %w", err)
 	}
+
+	want := make(map[string]uint, len(assignments))
+	for _, a := range assignments {
+		want[a.PSKID] = a.VLANID
+	}
+	r.deauthMisplaced(ctx, want)
 	return nil
 }
 
-// convergeWindows makes the kernel's timed-access sets match the database's unexpired window
-// rules. This is what makes "every rule lives in the database" literally true for a feature
-// whose countdown is held in the kernel: the set is a cache of the rules, rebuilt from them.
-//
-// It is also the reboot story. Kernel sets do not survive a restart; the rules do. On the first
-// pass after boot, every window still in its validity period is re-granted with the time it has
-// *left*, not the duration it was originally given — so a reboot costs a device nothing and
-// extends its access by nothing.
-//
-// Grants are re-asserted every pass rather than diffed. `nft add element` replaces a member, so
-// re-asserting is idempotent, and re-asserting with the remaining lifetime keeps the kernel's
-// countdown tracking the database's deadline instead of drifting away from it.
+const deauthCooldown = 90 * time.Second
+
+func (r *FirewallReconciler) deauthMisplaced(ctx context.Context, want map[string]uint) {
+	stations, err := r.deps.Hostapd.ConnectedStations(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "reconciler: could not read the station table; a misplaced "+
+			"station keeps its old segment until the next pass", "error", err)
+		return
+	}
+
+	now := time.Now().UTC()
+	for mac, at := range r.deauthAt {
+		if now.Sub(at) >= deauthCooldown {
+			delete(r.deauthAt, mac)
+		}
+	}
+
+	for _, st := range stations {
+		vid, known := want[st.PSKID]
+		if !known || st.VLANID == 0 || st.VLANID == vid {
+			continue
+		}
+		if _, cooling := r.deauthAt[st.MAC]; cooling {
+			continue
+		}
+		if err := r.deps.Hostapd.Deauthenticate(ctx, st.MAC); err != nil {
+			slog.WarnContext(ctx, "reconciler: deauthenticate a misplaced station",
+				"mac", st.MAC, "error", err)
+			continue
+		}
+		r.deauthAt[st.MAC] = now
+		slog.InfoContext(ctx, "reconciler: station deauthenticated to pick up its new segment",
+			"mac", st.MAC, "psk_id", st.PSKID, "station_vlan", st.VLANID, "assigned_vlan", vid)
+	}
+}
+
 func (r *FirewallReconciler) convergeWindows(ctx context.Context) error {
 	now := time.Now().UTC()
 
@@ -341,8 +324,6 @@ func (r *FirewallReconciler) convergeWindows(ctx context.Context) error {
 		wanted[key{w.VLANID, w.IPAddress}] = w.ExpiresAt
 	}
 
-	// Remove what the kernel holds and the database no longer justifies — a revoked window, or
-	// one belonging to a device that has since moved segment.
 	for _, granted := range actual {
 		if _, ok := wanted[key{granted.VLANID, granted.IPAddress}]; ok {
 			continue
@@ -364,10 +345,6 @@ func (r *FirewallReconciler) convergeWindows(ctx context.Context) error {
 	return nil
 }
 
-// convergeReservations declares dnsmasq's whole reservation set from the static leases in the
-// database. Like the window sets, it is idempotent and cheap, and the implementation skips the
-// write and the signal when nothing changed — so running it every pass costs a query and a
-// string comparison, and buys self-healing against a file lost to a reflash or edited by hand.
 func (r *FirewallReconciler) convergeReservations(ctx context.Context) error {
 	reservations, err := repository.StaticReservations(r.deps.DB.WithContext(ctx))
 	if err != nil {
@@ -379,9 +356,6 @@ func (r *FirewallReconciler) convergeReservations(ctx context.Context) error {
 	return nil
 }
 
-// recordSuccess persists the generation row and the applied mark in one short transaction,
-// then wakes the waiters. OnConflict DoNothing makes a crash between apply and record
-// replayable: the second pass simply reuses the row.
 func (r *FirewallReconciler) recordSuccess(ctx context.Context, target int, ruleset string, recovered bool) error {
 	now := time.Now().UTC()
 

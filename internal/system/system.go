@@ -57,7 +57,6 @@ type FirewallRenderer interface {
 	Rollback(ctx context.Context, generation int) error
 }
 
-// PSKAssignment is one entry of the desired wpa_psk_file: which segment a PSK steers into.
 type PSKAssignment struct {
 	PSKID  string
 	VLANID uint
@@ -67,6 +66,7 @@ type HostapdManager interface {
 	RegisterPSK(ctx context.Context, deviceID, passphrase string) (pskID string, err error)
 	SyncAssignments(ctx context.Context, assignments []PSKAssignment) error
 	ConnectedStations(ctx context.Context) ([]Station, error)
+	Deauthenticate(ctx context.Context, mac string) error
 }
 
 type Reservation struct {

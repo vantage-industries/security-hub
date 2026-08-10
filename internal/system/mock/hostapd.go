@@ -19,6 +19,7 @@ type HostapdManager struct {
 
 	mu          sync.Mutex
 	assignments []system.PSKAssignment
+	deauthed    []string
 }
 
 func NewHostapdManager(db *gorm.DB) *HostapdManager { return &HostapdManager{db: db} }
@@ -51,7 +52,22 @@ func (m *HostapdManager) SyncAssignments(ctx context.Context, assignments []syst
 	return nil
 }
 
-// Assignments exposes the current mapping. Not part of the interface; tests use it.
+func (m *HostapdManager) Deauthenticate(ctx context.Context, mac string) error {
+	// TODO(system): hostapd_cli deauthenticate <mac>.
+	m.mu.Lock()
+	m.deauthed = append(m.deauthed, mac)
+	m.mu.Unlock()
+
+	slog.InfoContext(ctx, "mock hostapd: station deauthenticated", "mac", mac)
+	return nil
+}
+
+func (m *HostapdManager) Deauthenticated() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.deauthed...)
+}
+
 func (m *HostapdManager) Assignments() []system.PSKAssignment {
 	m.mu.Lock()
 	defer m.mu.Unlock()
