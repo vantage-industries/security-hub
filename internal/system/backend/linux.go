@@ -12,12 +12,12 @@ import (
 
 var Binaries = []string{
 	"/usr/sbin/hostapd_cli", // station table, PSK reload
-	"/usr/sbin/ipset",       // timed internet windows
+	"/usr/sbin/ipset",       // absent on this image; windows use nft sets — SYSTEM-INTEGRATION §3
 	"/usr/sbin/iptables",    // present today; superseded by nft
-	"/usr/sbin/nft",         // absent today — see SYSTEM-INTEGRATION.md §3
+	"/usr/sbin/nft",         // ruleset apply, rollback and the timed-access sets
 	"/usr/bin/dnsmasq",      // --test only; the daemon itself is signalled, not executed
 	"/usr/bin/suricata",     // --build-info only; the daemon is read through its log
-	"/usr/bin/systemctl",    // service status
+	"/usr/bin/systemctl",    // service status, `kill -s HUP dnsmasq`, and reboot
 }
 
 func newLinux(opts Options) (system.Set, error) {

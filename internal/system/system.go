@@ -64,7 +64,7 @@ type PSKAssignment struct {
 }
 
 type HostapdManager interface {
-	GeneratePSK(ctx context.Context, deviceID string) (psk string, pskID string, err error)
+	RegisterPSK(ctx context.Context, deviceID, passphrase string) (pskID string, err error)
 	SyncAssignments(ctx context.Context, assignments []PSKAssignment) error
 	ConnectedStations(ctx context.Context) ([]Station, error)
 }

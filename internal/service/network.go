@@ -151,16 +151,16 @@ func (s *NetworkService) GetWiFiSettings(ctx context.Context) (models.WiFiSettin
 	return settings, nil
 }
 
-// UpdateWiFiRequest carries the mutable WiFi fields.
 type UpdateWiFiRequest struct {
-	SSID          *string
-	SecurityMode  *string
-	PMFEnabled    *bool
-	PMFRequired   *bool
-	MinPSKEntropy *int
-	Channel       *int
-	Band          *string
-	Actor         auth.Actor
+	SSID            *string
+	SecurityMode    *string
+	PMFEnabled      *bool
+	PMFRequired     *bool
+	MinPSKEntropy   *int
+	DevicePSKLength *int
+	Channel         *int
+	Band            *string
+	Actor           auth.Actor
 }
 
 func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) (models.WiFiSettings, error) {
@@ -195,6 +195,14 @@ func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) 
 		}
 		if req.MinPSKEntropy != nil {
 			settings.MinPSKEntropy = *req.MinPSKEntropy
+		}
+		if req.DevicePSKLength != nil {
+			settings.DevicePSKLength = *req.DevicePSKLength
+		}
+
+		if err := ValidateDevicePSKLength(
+			DevicePSKLength(settings), settings.MinPSKEntropy); err != nil {
+			return fmt.Errorf("%w: %s", ErrInvalidWiFi, err)
 		}
 		if req.Channel != nil {
 			settings.Channel = *req.Channel
@@ -251,7 +259,8 @@ func wifiFields(s models.WiFiSettings) map[string]any {
 	return map[string]any{
 		"ssid": s.SSID, "security_mode": s.SecurityMode,
 		"pmf_enabled": s.PMFEnabled, "pmf_required": s.PMFRequired,
-		"min_psk_entropy": s.MinPSKEntropy, "channel": s.Channel, "band": s.Band,
+		"min_psk_entropy": s.MinPSKEntropy, "device_psk_length": s.DevicePSKLength,
+		"channel": s.Channel, "band": s.Band,
 	}
 }
 

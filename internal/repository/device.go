@@ -13,8 +13,13 @@ type DeviceFilter struct {
 	VLANID         *uint
 	Classification *models.Classification
 	Active         *bool
+	Connected      *bool
+	SeenSince      *time.Time
 	Search         string // matches DisplayName, VendorName or ModelName
 }
+
+const openSessionExists = `EXISTS (SELECT 1 FROM device_sessions
+	WHERE device_sessions.device_id = devices.id AND device_sessions.disconnected_at IS NULL)`
 
 func (f DeviceFilter) apply(db *gorm.DB) *gorm.DB {
 	if f.VLANID != nil {
@@ -25,6 +30,16 @@ func (f DeviceFilter) apply(db *gorm.DB) *gorm.DB {
 	}
 	if f.Active != nil {
 		db = db.Where("is_active = ?", *f.Active)
+	}
+	if f.Connected != nil {
+		if *f.Connected {
+			db = db.Where(openSessionExists)
+		} else {
+			db = db.Where("NOT " + openSessionExists)
+		}
+	}
+	if f.SeenSince != nil {
+		db = db.Where("last_seen IS NOT NULL AND last_seen >= ?", *f.SeenSince)
 	}
 	if f.Search != "" {
 		like := "%" + f.Search + "%"
@@ -37,6 +52,9 @@ func withDeviceRelations(db *gorm.DB) *gorm.DB {
 	return db.Preload("VLAN").Preload("MACs").
 		Preload("Leases", func(tx *gorm.DB) *gorm.DB {
 			return tx.Scopes(CurrentLease).Order("lease_start DESC")
+		}).
+		Preload("Sessions", func(tx *gorm.DB) *gorm.DB {
+			return tx.Where("disconnected_at IS NULL").Order("connected_at DESC")
 		})
 }
 
@@ -112,6 +130,11 @@ func SoftDelete(db *gorm.DB, deviceID string) error {
 	}
 
 	if err := db.Where("device_id = ?", deviceID).Delete(&models.DeviceMAC{}).Error; err != nil {
+		return translate(err)
+	}
+
+	if err := db.Model(&models.Device{}).Where("id = ?", deviceID).
+		Update("is_active", false).Error; err != nil {
 		return translate(err)
 	}
 

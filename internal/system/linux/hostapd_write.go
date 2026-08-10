@@ -4,8 +4,6 @@ package linux
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,22 +16,19 @@ import (
 	"security-hub/internal/system/runner"
 )
 
-const pskEntropyBytes = 32
-
-func (h *Hostapd) GeneratePSK(ctx context.Context, deviceID string) (string, string, error) {
-	buf := make([]byte, pskEntropyBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return "", "", fmt.Errorf("generate PSK entropy: %w", err)
+func (h *Hostapd) RegisterPSK(ctx context.Context, deviceID, passphrase string) (string, error) {
+	if err := validatePassphrase(passphrase); err != nil {
+		return "", err
 	}
-	psk := base64.RawURLEncoding.EncodeToString(buf)
 	pskID := uuid.NewString()
 
 	h.mu.Lock()
-	h.pending[pskID] = psk
+	h.pending[pskID] = passphrase
 	h.mu.Unlock()
 
-	slog.InfoContext(ctx, "hostapd: psk minted, pending placement", "device_id", deviceID, "psk_id", pskID)
-	return psk, pskID, nil
+	slog.InfoContext(ctx, "hostapd: psk registered, pending placement",
+		"device_id", deviceID, "psk_id", pskID)
+	return pskID, nil
 }
 
 func (h *Hostapd) SyncAssignments(ctx context.Context, assignments []system.PSKAssignment) error {

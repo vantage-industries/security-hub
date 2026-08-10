@@ -141,6 +141,14 @@ func translate(err error) error {
 		return apierr.BadRequest("ip_outside_subnet", err.Error())
 	case errors.Is(err, models.ErrInvalidMAC), errors.Is(err, service.ErrMACNotUnicast):
 		return apierr.BadRequest("invalid_mac", "That is not a valid station MAC address.")
+	case errors.Is(err, service.ErrPassphraseCommon):
+		return apierr.BadRequest("weak_device_passphrase",
+			"That passphrase is one of the most commonly used passwords. Choose another.")
+	case errors.Is(err, service.ErrPassphraseLength),
+		errors.Is(err, service.ErrPassphraseCharset),
+		errors.Is(err, service.ErrPassphraseSurrounded),
+		errors.Is(err, service.ErrPassphraseEntropy):
+		return apierr.BadRequest("invalid_device_passphrase", err.Error())
 	case errors.Is(err, service.ErrClassMismatch):
 		return apierr.BadRequest("classification_mismatch", err.Error())
 	case errors.Is(err, service.ErrInvalidSetupToken):

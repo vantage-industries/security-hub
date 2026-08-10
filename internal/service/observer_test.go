@@ -369,3 +369,92 @@ func TestObserverIgnoresALeaseFromAnAbandonedSegment(t *testing.T) {
 			"cannot be reached at", current.IPAddress, current.VLANID)
 	}
 }
+
+// TestDeviceListSeparatesEnabledFromConnected pins the distinction the list has to make. IsActive
+// is administrative and nothing on the network maintains it; connectivity is observed and changes
+// every time a device sleeps. Conflating them would report every sleeping camera as disabled.
+func TestDeviceListSeparatesEnabledFromConnected(t *testing.T) {
+	db, obs, stations, _, device := observerFixture(t)
+
+	connected := func(want bool) []models.Device {
+		t.Helper()
+		devices, _, err := repository.ListDevices(db,
+			repository.DeviceFilter{Connected: &want}, 100, 0)
+		if err != nil {
+			t.Fatalf("list devices: %v", err)
+		}
+		return devices
+	}
+
+	// Seeded but never observed: enabled, not connected.
+	if got := connected(true); len(got) != 0 {
+		t.Fatalf("%d devices report as connected before any observation", len(got))
+	}
+	if got := connected(false); len(got) != 1 {
+		t.Fatalf("%d devices report as disconnected, want the 1 seeded", len(got))
+	}
+
+	stations.stations = []system.Station{{
+		MAC: "aabbcc112233", PSKID: *device.PSKID, VLANID: models.VLANQuarantine,
+		ConnectedAt: time.Now().UTC().Add(-time.Minute),
+	}}
+	observe(t, obs)
+
+	if got := connected(true); len(got) != 1 || got[0].ID != device.ID {
+		t.Errorf("after associating, connected=true returned %d devices", len(got))
+	}
+	if got := connected(false); len(got) != 0 {
+		t.Errorf("an associated device still reports as disconnected")
+	}
+
+	// It goes away; it is still enabled, and it is still in the historical view.
+	stations.stations = nil
+	observe(t, obs)
+
+	if got := connected(true); len(got) != 0 {
+		t.Errorf("a departed device still reports as connected")
+	}
+	reloaded, err := repository.GetDevice(db, device.ID)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if !reloaded.IsActive {
+		t.Error("disconnecting flipped the administrative flag; a sleeping camera is not a disabled one")
+	}
+	if reloaded.LastSeen == nil {
+		t.Error("a device that has been on the network has no last_seen, so no historical view finds it")
+	}
+}
+
+// The historical question — "what has been on this network since X" — is answered by LastSeen,
+// which only the observer moves. A device that has never associated must not appear.
+func TestDeviceListFiltersByLastSeen(t *testing.T) {
+	db, obs, stations, _, device := observerFixture(t)
+
+	seenSince := func(since time.Time) []models.Device {
+		t.Helper()
+		devices, _, err := repository.ListDevices(db,
+			repository.DeviceFilter{SeenSince: &since}, 100, 0)
+		if err != nil {
+			t.Fatalf("list devices: %v", err)
+		}
+		return devices
+	}
+
+	if got := seenSince(time.Now().UTC().Add(-24 * time.Hour)); len(got) != 0 {
+		t.Fatalf("a device that never associated matched seen_since (%d devices)", len(got))
+	}
+
+	stations.stations = []system.Station{{
+		MAC: "aabbcc112233", PSKID: *device.PSKID, VLANID: models.VLANQuarantine,
+		ConnectedAt: time.Now().UTC(), LastActivity: time.Now().UTC(),
+	}}
+	observe(t, obs)
+
+	if got := seenSince(time.Now().UTC().Add(-24 * time.Hour)); len(got) != 1 {
+		t.Errorf("a device seen just now is missing from the last 24 hours (%d devices)", len(got))
+	}
+	if got := seenSince(time.Now().UTC().Add(time.Hour)); len(got) != 0 {
+		t.Errorf("a device matched a window that has not started yet (%d devices)", len(got))
+	}
+}

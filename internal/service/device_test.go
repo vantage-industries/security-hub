@@ -30,7 +30,7 @@ func deviceFixture(t *testing.T) (*gorm.DB, *service.DeviceService, models.Devic
 func TestRotatePSKNeverPersistsTheSecret(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 
-	cred, err := svc.RotatePSK(context.Background(), device.ID, testActor())
+	cred, err := svc.RotatePSK(context.Background(), service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()})
 	if err != nil {
 		t.Fatalf("RotatePSK: %v", err)
 	}
@@ -99,12 +99,12 @@ func TestRotatePSKRetiresThePrevious(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	if _, err := svc.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := svc.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("first rotation: %v", err)
 	}
 	first, _ := repository.GetActiveDevicePSK(db, device.ID)
 
-	if _, err := svc.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := svc.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("second rotation: %v", err)
 	}
 	second, _ := repository.GetActiveDevicePSK(db, device.ID)
@@ -128,7 +128,7 @@ func TestRevokePSKLeavesNullNotEmptyString(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	if _, err := svc.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := svc.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
 	if err := svc.RevokePSK(ctx, device.ID, testActor()); err != nil {
@@ -293,7 +293,7 @@ func TestDeleteUnwindsEverything(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	if _, err := svc.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := svc.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
 	if _, err := svc.GrantInternetWindow(ctx, device.ID, 60, testActor()); err != nil {

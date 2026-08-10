@@ -262,6 +262,8 @@ definitions:
         $ref: '#/definitions/Device'
       firewall_generation:
         type: integer
+      operator_supplied:
+        type: boolean
       psk:
         type: string
       psk_id:
@@ -323,16 +325,14 @@ definitions:
   Device:
     properties:
       awaiting_first_connection:
-        description: |-
-          AwaitingFirstConnection separates the two states that share the onboarding queue: a device
-          whose passphrase nobody has typed in yet, and one that has connected and is waiting for a
-          decision. Both sit in quarantine with no classification, and only this tells them apart.
         type: boolean
       classification:
         type: string
       classified_at:
         type: string
       classified_by:
+        type: string
+      connected_at:
         type: string
       display_name:
         type: string
@@ -349,6 +349,12 @@ definitions:
           type: string
         type: array
       is_active:
+        type: boolean
+      is_connected:
+        description: |-
+          IsConnected is observed — an open association hostapd reports — and is distinct from
+          IsActive, which is the administrative flag. Most IoT hardware sleeps, so an enabled device
+          is usually not connected.
         type: boolean
       is_static_ip:
         type: boolean
@@ -408,6 +414,13 @@ definitions:
         type: string
       notes:
         maxLength: 2048
+        type: string
+      psk:
+        description: |-
+          PSK is optional: omit it and the appliance generates a typable key at the configured
+          length. Supply one for a device whose vendor app will not accept anything else.
+        maxLength: 63
+        minLength: 8
         type: string
     required:
     - display_name
@@ -1005,6 +1018,13 @@ definitions:
     required:
     - generation
     type: object
+  RotatePSKRequest:
+    properties:
+      psk:
+        maxLength: 63
+        minLength: 8
+        type: string
+    type: object
   ServiceHealth:
     properties:
       enabled:
@@ -1205,6 +1225,13 @@ definitions:
         maximum: 196
         minimum: 0
         type: integer
+      device_psk_length:
+        description: |-
+          DevicePSKLength is bounded by WPA (8..63); the service additionally refuses a length that
+          would fall below min_psk_entropy.
+        maximum: 63
+        minimum: 8
+        type: integer
       min_psk_entropy:
         maximum: 63
         minimum: 8
@@ -1291,7 +1318,14 @@ definitions:
         type: string
       channel:
         type: integer
+      device_psk_length:
+        description: |-
+          DevicePSKLength is how many characters a generated device passphrase has. The ceiling is
+          human: someone types this into a camera's setup app.
+        type: integer
       min_psk_entropy:
+        description: MinPSKEntropy bounds DevicePSKLength rather than being checked
+          per key.
         type: integer
       pmf_enabled:
         type: boolean
@@ -1326,7 +1360,7 @@ info:
   license:
     name: Proprietary
   title: SecurityHub API
-  version: 0.3.0-mockup
+  version: 0.4.0-mockup
 paths:
   /alerts:
     get:
@@ -2001,8 +2035,16 @@ paths:
   /devices:
     get:
       description: |-
-        Requires `device:read`. Soft-deleted devices are excluded. The current IP address is deliberately
-        not a field here — see GET /devices/{id}/leases.
+        Requires `device:read`. Soft-deleted devices are excluded.
+
+        Three different questions can be asked of this list, and they are deliberately separate filters:
+        `active` is the **administrative** flag — whether the device is enabled at all. `connected` is
+        **observed** — whether hostapd reports an open association right now, maintained by the device
+        observer. `seen_since` is **historical** — devices whose `last_seen` falls at or after an RFC3339
+        timestamp, which is how you ask "what has been on this network in the last week".
+
+        A device that has never associated has a null `last_seen` and matches no `seen_since`. Most IoT
+        hardware sleeps, so `active=true&connected=false` is the normal state, not a fault.
       parameters:
       - description: Filter by VLAN ID
         in: query
@@ -2020,10 +2062,18 @@ paths:
         in: query
         name: classification
         type: string
-      - description: Filter by whether the device is currently active
+      - description: Filter by the administrative enabled flag
         in: query
         name: active
         type: boolean
+      - description: Filter by an open association — on the network right now
+        in: query
+        name: connected
+        type: boolean
+      - description: Only devices last seen at or after this RFC3339 timestamp
+        in: query
+        name: seen_since
+        type: string
       - description: Substring match on display name, vendor or model
         in: query
         name: search
@@ -2546,6 +2596,8 @@ paths:
       - devices
   /devices/{id}/psk/rotate:
     post:
+      consumes:
+      - application/json
       description: |-
         Requires `device:psk:rotate`. Device identity is anchored to a per-device PSK rather than to a MAC
         address, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a
@@ -2556,12 +2608,20 @@ paths:
         it never reaches a log or the audit trail, so it cannot be retrieved again. If it is lost, rotate
         again. `credential_sync` reports whether the access point has learned it — until it has, the device
         cannot associate with the new key.
+
+        The body is optional: send none and the appliance generates a typable key at the configured
+        length, exactly as enrolment does. Send `{"psk": "..."}` to set one of your own.
       parameters:
       - description: Device UUID
         in: path
         name: id
         required: true
         type: string
+      - description: Optionally, a key of your own
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/RotatePSKRequest'
       produces:
       - application/json
       responses:
@@ -2569,6 +2629,10 @@ paths:
           description: The new key, shown once
           schema:
             $ref: '#/definitions/CredentialResponse'
+        "400":
+          description: invalid_device_passphrase or weak_device_passphrase
+          schema:
+            $ref: '#/definitions/ErrorResponse'
         "401":
           description: unauthenticated
           schema:
@@ -2732,6 +2796,13 @@ paths:
         `mac` is optional and is only a convenience — it resolves the vendor from the OUI table up front and
         is rejected if another device already holds it. It is never the device's identity.
 
+        `psk` is optional. Omit it and the appliance generates a key at `device_psk_length` from
+        GET /wifi/settings — 12 lowercase characters by default, drawn from an alphabet with `0`/`O` and
+        `1`/`l`/`I` removed, because someone has to retype it on a phone keyboard with no paste. Supply one
+        for a device whose vendor app will not accept anything else; it must be 8–63 printable ASCII
+        characters, must not begin or end with whitespace, and is refused if it is one of the most commonly
+        used passwords.
+
         **The response contains a live credential**, shown exactly once and stored nowhere: it reaches no log
         and no audit entry, only the `wpa_psk_file` the access point reads. Check `credential_sync` — anything
         other than `applied` means hostapd has not learned the key yet and the device cannot associate with
@@ -2751,7 +2822,8 @@ paths:
           schema:
             $ref: '#/definitions/CredentialResponse'
         "400":
-          description: validation_failed or invalid_mac
+          description: validation_failed, invalid_mac, invalid_device_passphrase or
+            weak_device_passphrase
           schema:
             $ref: '#/definitions/ErrorResponse'
         "401":

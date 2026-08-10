@@ -6,7 +6,7 @@
 environment: development
 
 server:
-  host: 0.0.0.0
+  host: 127.0.0.1
   port: 8080
   read_timeout_seconds: 15
   write_timeout_seconds: 30
@@ -47,6 +47,8 @@ system:
   retire_nft_table: vantageos
   firewall_generation_dir: /var/lib/securityhub/generations
   firewall_confirm_seconds: 60
+  reconcile_wait_ms: 2000
+  reconcile_interval_seconds: 30
   observe_interval_seconds: 15
   paths:
     dnsmasq_leases: /var/lib/misc/dnsmasq.leases

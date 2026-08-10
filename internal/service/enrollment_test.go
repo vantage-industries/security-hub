@@ -297,3 +297,122 @@ func TestEnrolledDeviceCanBeApproved(t *testing.T) {
 			device.VLANID, device.OnboardingState, models.VLANIoT)
 	}
 }
+
+// TestEnrollIssuesATypableKey is the acceptance condition for the whole change: what comes back
+// has to be something a person will type into a camera's setup app on a phone keyboard.
+func TestEnrollIssuesATypableKey(t *testing.T) {
+	_, svc, _ := enrollFixture(t)
+
+	cred, err := svc.Enroll(context.Background(), service.EnrollRequest{
+		DisplayName: "Bedroom lamp", Actor: testActor(),
+	})
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
+	}
+
+	if len(cred.PSK) > 12 {
+		t.Errorf("issued a %d-character key (%q); nobody types that into a camera",
+			len(cred.PSK), cred.PSK)
+	}
+	if cred.PSK != strings.ToLower(cred.PSK) {
+		t.Errorf("issued %q with mixed case", cred.PSK)
+	}
+	if cred.OperatorSupplied {
+		t.Error("a generated key is reported as operator-supplied")
+	}
+}
+
+// TestEnrollHonoursTheConfiguredLength: the length lives in WiFiSettings so an operator can trade
+// typing effort against entropy without a rebuild.
+func TestEnrollHonoursTheConfiguredLength(t *testing.T) {
+	db, svc, _ := enrollFixture(t)
+
+	if err := db.Model(&models.WiFiSettings{ID: models.WiFiSettingsID}).
+		Update("DevicePSKLength", 8).Error; err != nil {
+		t.Fatalf("shorten the configured length: %v", err)
+	}
+
+	cred, err := svc.Enroll(context.Background(), service.EnrollRequest{
+		DisplayName: "Bedroom lamp", Actor: testActor(),
+	})
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
+	}
+	if len(cred.PSK) != 8 {
+		t.Errorf("key length = %d, want the configured 8", len(cred.PSK))
+	}
+}
+
+// TestEnrollAcceptsAnOperatorChosenKey. Some vendor apps refuse anything but the key already
+// configured on the device, and some installers want one they can dictate over the phone.
+func TestEnrollAcceptsAnOperatorChosenKey(t *testing.T) {
+	db, svc, _ := enrollFixture(t)
+
+	cred, err := svc.Enroll(context.Background(), service.EnrollRequest{
+		DisplayName: "Hallway camera", PSK: "kitchen-cam-7", Actor: testActor(),
+	})
+	if err != nil {
+		t.Fatalf("Enroll with a chosen key: %v", err)
+	}
+	if cred.PSK != "kitchen-cam-7" {
+		t.Errorf("issued %q, want the operator's own key", cred.PSK)
+	}
+	if !cred.OperatorSupplied {
+		t.Error("an operator-chosen key is not reported as such, so the UI cannot adjust its warning")
+	}
+	if !strings.Contains(cred.QRPayload, "kitchen-cam-7") {
+		t.Errorf("the QR payload does not carry the issued key: %q", cred.QRPayload)
+	}
+
+	// It is still a credential: it must not be written down anywhere, chosen or generated.
+	assertSecretAbsentFromDatabase(t, db, "kitchen-cam-7")
+}
+
+// A chosen key still has to be one WPA can carry and one an attacker does not guess first.
+func TestEnrollRejectsAnUnusableChosenKey(t *testing.T) {
+	_, svc, _ := enrollFixture(t)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name string
+		psk  string
+		want error
+	}{
+		{"below the WPA floor", "cam1", service.ErrPassphraseLength},
+		{"the first guess", "password123", service.ErrPassphraseCommon},
+		{"unreproducible whitespace", "hallwaycam ", service.ErrPassphraseSurrounded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.Enroll(ctx, service.EnrollRequest{
+				DisplayName: "Nope", PSK: tc.psk, Actor: testActor(),
+			})
+			if !errors.Is(err, tc.want) {
+				t.Errorf("Enroll with %q = %v, want %v", tc.psk, err, tc.want)
+			}
+		})
+	}
+}
+
+// The audit trail records who chose the key, never the key. That distinction is the whole point:
+// "the installer picked this one" is security-relevant, the string itself must not be recoverable.
+func TestEnrollAuditsWhoChoseTheKey(t *testing.T) {
+	db, svc, _ := enrollFixture(t)
+
+	cred, err := svc.Enroll(context.Background(), service.EnrollRequest{
+		DisplayName: "Hallway camera", PSK: "kitchen-cam-7", Actor: testActor(),
+	})
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
+	}
+
+	var entry models.AuditLog
+	if err := db.Where("action = ?", "device.enroll").First(&entry).Error; err != nil {
+		t.Fatalf("read audit: %v", err)
+	}
+	if !strings.Contains(entry.Details, `"operator_supplied":true`) {
+		t.Errorf("the audit entry does not record that the operator chose the key: %s", entry.Details)
+	}
+	if strings.Contains(entry.Details, cred.PSK) {
+		t.Fatal("the audit entry contains the passphrase")
+	}
+}

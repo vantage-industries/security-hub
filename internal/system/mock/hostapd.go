@@ -2,8 +2,6 @@ package mock
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -17,9 +15,6 @@ import (
 	"security-hub/internal/system"
 )
 
-// HostapdManager is the mock system.HostapdManager. Nothing here touches hostapd_cli or
-// wpa_psk_file; GeneratePSK is the one method that must still be real, since the secret it
-// returns is handed to the caller exactly once and never persisted.
 type HostapdManager struct {
 	db *gorm.DB
 
@@ -27,33 +22,20 @@ type HostapdManager struct {
 	assignments []system.PSKAssignment
 }
 
-// NewHostapdManager builds a HostapdManager. It takes the database because ConnectedStations is no
-// longer decoration: the device observer consumes it, so the association table it reports has to
-// agree with the devices that exist. A nil db yields an empty table rather than a panic.
 func NewHostapdManager(db *gorm.DB) *HostapdManager { return &HostapdManager{db: db} }
 
 var _ system.HostapdManager = (*HostapdManager)(nil)
 
-// pskEntropyBytes is 256 bits of crypto/rand, base64url-encoded into a passphrase well within
-// WPA's 63-character limit, comfortably above WiFiSettings.MinPSKEntropy's default of 20.
-const pskEntropyBytes = 32
-
-// GeneratePSK returns a real high-entropy secret and an identifier for it. The signature carries
-// pskID because DevicePSK.PSKID and Device.PSKID need something to store — the raw secret itself
-// is never persisted.
-func (m *HostapdManager) GeneratePSK(ctx context.Context, deviceID string) (psk string, pskID string, err error) {
-	buf := make([]byte, pskEntropyBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return "", "", fmt.Errorf("generate PSK entropy: %w", err)
+func (m *HostapdManager) RegisterPSK(ctx context.Context, deviceID, passphrase string) (string, error) {
+	// TODO(system): the real implementation holds this until wpa_psk_file is rendered.
+	if n := len(passphrase); n < 8 || n > 63 {
+		return "", fmt.Errorf("mock hostapd: passphrase must be 8..63 characters, got %d", n)
 	}
-	psk = base64.RawURLEncoding.EncodeToString(buf)
-	pskID = uuid.NewString()
-	slog.InfoContext(ctx, "mock hostapd: generated PSK", "device_id", deviceID, "psk_id", pskID)
-	return psk, pskID, nil
+	pskID := uuid.NewString()
+	slog.InfoContext(ctx, "mock hostapd: registered PSK", "device_id", deviceID, "psk_id", pskID)
+	return pskID, nil
 }
 
-// SyncAssignments records the declared mapping so a test can assert what the reconciler asked
-// for. A real implementation renders the wpa_psk_file from exactly this set and reloads.
 func (m *HostapdManager) SyncAssignments(ctx context.Context, assignments []system.PSKAssignment) error {
 	// TODO(system): render wpa_psk_file from the assignments and hostapd_cli reload_wpa_psk.
 	m.mu.Lock()
@@ -76,18 +58,7 @@ func (m *HostapdManager) Assignments() []system.PSKAssignment {
 	return out
 }
 
-// ConnectedStations reports the associations the database already describes: every device with an
-// open session that holds a PSK, presented the way `hostapd_cli all_sta` would present it — keyed
-// by `keyid`, which is the identity anchor the observer matches on.
-//
-// It is derived rather than hardcoded for one specific reason. The device observer now consumes
-// this, and an observer whose source disagrees with the database does not look like a mock: it
-// looks like every seeded device disconnecting on the first tick. Deriving the answer makes an
-// observation pass over a seeded appliance a no-op, which is exactly what a pass over an appliance
-// where nothing has changed should be.
 func (m *HostapdManager) ConnectedStations(ctx context.Context) ([]system.Station, error) {
-	// TODO(system): parse `hostapd_cli all_sta` (or the control socket directly) for the real
-	// association table.
 	if m.db == nil {
 		return []system.Station{}, nil
 	}

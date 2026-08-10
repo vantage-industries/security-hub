@@ -186,7 +186,7 @@ func seedWiFiSettings(tx *gorm.DB) error {
 		ID: models.WiFiSettingsID, SSID: onboardingSSID,
 		SecurityMode: "wpa2_wpa3_mixed",
 		PMFEnabled:   true, PMFRequired: false,
-		MinPSKEntropy: 20, Channel: 6, Band: "dual",
+		MinPSKEntropy: 20, DevicePSKLength: 12, Channel: 6, Band: "dual",
 		UpdatedAt: time.Now().UTC(),
 	}
 	if err := tx.Create(&settings).Error; err != nil {

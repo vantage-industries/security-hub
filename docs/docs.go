@@ -970,7 +970,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Requires ` + "`" + `device:read` + "`" + `. Soft-deleted devices are excluded. The current IP address is deliberately\nnot a field here — see GET /devices/{id}/leases.",
+                "description": "Requires ` + "`" + `device:read` + "`" + `. Soft-deleted devices are excluded.\n\nThree different questions can be asked of this list, and they are deliberately separate filters:\n` + "`" + `active` + "`" + ` is the **administrative** flag — whether the device is enabled at all. ` + "`" + `connected` + "`" + ` is\n**observed** — whether hostapd reports an open association right now, maintained by the device\nobserver. ` + "`" + `seen_since` + "`" + ` is **historical** — devices whose ` + "`" + `last_seen` + "`" + ` falls at or after an RFC3339\ntimestamp, which is how you ask \"what has been on this network in the last week\".\n\nA device that has never associated has a null ` + "`" + `last_seen` + "`" + ` and matches no ` + "`" + `seen_since` + "`" + `. Most IoT\nhardware sleeps, so ` + "`" + `active=true\u0026connected=false` + "`" + ` is the normal state, not a fault.",
                 "produces": [
                     "application/json"
                 ],
@@ -1002,8 +1002,20 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Filter by whether the device is currently active",
+                        "description": "Filter by the administrative enabled flag",
                         "name": "active",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter by an open association — on the network right now",
+                        "name": "connected",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only devices last seen at or after this RFC3339 timestamp",
+                        "name": "seen_since",
                         "in": "query"
                     },
                     {
@@ -1063,7 +1075,7 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires ` + "`" + `device:enroll` + "`" + `. **This is how a device joins the appliance.** Because identity is anchored\nto a per-device PSK, and hostapd refuses to associate a station whose passphrase is not already in\n` + "`" + `wpa_psk_file` + "`" + `, a device cannot appear on the network and be discovered afterwards — the credential is\nminted first and the device then arrives holding it.\n\nThe device is created in the **quarantine** segment with no classification, so it appears immediately\nunder GET /onboarding/pending with ` + "`" + `awaiting_first_connection: true` + "`" + `. Once it associates, the observer\nrecords its MAC, session and lease, ` + "`" + `last_seen` + "`" + ` starts moving, and the operator places it with\nPOST /onboarding/{id}/approve. The target segment is deliberately **not** an input here.\n\n` + "`" + `mac` + "`" + ` is optional and is only a convenience — it resolves the vendor from the OUI table up front and\nis rejected if another device already holds it. It is never the device's identity.\n\n**The response contains a live credential**, shown exactly once and stored nowhere: it reaches no log\nand no audit entry, only the ` + "`" + `wpa_psk_file` + "`" + ` the access point reads. Check ` + "`" + `credential_sync` + "`" + ` — anything\nother than ` + "`" + `applied` + "`" + ` means hostapd has not learned the key yet and the device cannot associate with\nit yet.",
+                "description": "Requires ` + "`" + `device:enroll` + "`" + `. **This is how a device joins the appliance.** Because identity is anchored\nto a per-device PSK, and hostapd refuses to associate a station whose passphrase is not already in\n` + "`" + `wpa_psk_file` + "`" + `, a device cannot appear on the network and be discovered afterwards — the credential is\nminted first and the device then arrives holding it.\n\nThe device is created in the **quarantine** segment with no classification, so it appears immediately\nunder GET /onboarding/pending with ` + "`" + `awaiting_first_connection: true` + "`" + `. Once it associates, the observer\nrecords its MAC, session and lease, ` + "`" + `last_seen` + "`" + ` starts moving, and the operator places it with\nPOST /onboarding/{id}/approve. The target segment is deliberately **not** an input here.\n\n` + "`" + `mac` + "`" + ` is optional and is only a convenience — it resolves the vendor from the OUI table up front and\nis rejected if another device already holds it. It is never the device's identity.\n\n` + "`" + `psk` + "`" + ` is optional. Omit it and the appliance generates a key at ` + "`" + `device_psk_length` + "`" + ` from\nGET /wifi/settings — 12 lowercase characters by default, drawn from an alphabet with ` + "`" + `0` + "`" + `/` + "`" + `O` + "`" + ` and\n` + "`" + `1` + "`" + `/` + "`" + `l` + "`" + `/` + "`" + `I` + "`" + ` removed, because someone has to retype it on a phone keyboard with no paste. Supply one\nfor a device whose vendor app will not accept anything else; it must be 8–63 printable ASCII\ncharacters, must not begin or end with whitespace, and is refused if it is one of the most commonly\nused passwords.\n\n**The response contains a live credential**, shown exactly once and stored nowhere: it reaches no log\nand no audit entry, only the ` + "`" + `wpa_psk_file` + "`" + ` the access point reads. Check ` + "`" + `credential_sync` + "`" + ` — anything\nother than ` + "`" + `applied` + "`" + ` means hostapd has not learned the key yet and the device cannot associate with\nit yet.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1093,7 +1105,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "validation_failed or invalid_mac",
+                        "description": "validation_failed, invalid_mac, invalid_device_passphrase or weak_device_passphrase",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -1827,7 +1839,10 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires ` + "`" + `device:psk:rotate` + "`" + `. Device identity is anchored to a per-device PSK rather than to a MAC\naddress, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a\ndevice's credential is replaced, and the previous one is marked revoked. The device keeps its segment,\nits history and its rules; only the passphrase changes.\n\n**This response contains a live credential.** The key is shown exactly once: nothing persists it and\nit never reaches a log or the audit trail, so it cannot be retrieved again. If it is lost, rotate\nagain. ` + "`" + `credential_sync` + "`" + ` reports whether the access point has learned it — until it has, the device\ncannot associate with the new key.",
+                "description": "Requires ` + "`" + `device:psk:rotate` + "`" + `. Device identity is anchored to a per-device PSK rather than to a MAC\naddress, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a\ndevice's credential is replaced, and the previous one is marked revoked. The device keeps its segment,\nits history and its rules; only the passphrase changes.\n\n**This response contains a live credential.** The key is shown exactly once: nothing persists it and\nit never reaches a log or the audit trail, so it cannot be retrieved again. If it is lost, rotate\nagain. ` + "`" + `credential_sync` + "`" + ` reports whether the access point has learned it — until it has, the device\ncannot associate with the new key.\n\nThe body is optional: send none and the appliance generates a typable key at the configured\nlength, exactly as enrolment does. Send ` + "`" + `{\"psk\": \"...\"}` + "`" + ` to set one of your own.",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -1842,6 +1857,14 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Optionally, a key of your own",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/RotatePSKRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -1849,6 +1872,12 @@ const docTemplate = `{
                         "description": "The new key, shown once",
                         "schema": {
                             "$ref": "#/definitions/CredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_device_passphrase or weak_device_passphrase",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
                         }
                     },
                     "401": {
@@ -5014,6 +5043,9 @@ const docTemplate = `{
                 "firewall_generation": {
                     "type": "integer"
                 },
+                "operator_supplied": {
+                    "type": "boolean"
+                },
                 "psk": {
                     "type": "string"
                 },
@@ -5107,7 +5139,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "awaiting_first_connection": {
-                    "description": "AwaitingFirstConnection separates the two states that share the onboarding queue: a device\nwhose passphrase nobody has typed in yet, and one that has connected and is waiting for a\ndecision. Both sit in quarantine with no classification, and only this tells them apart.",
                     "type": "boolean"
                 },
                 "classification": {
@@ -5117,6 +5148,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "classified_by": {
+                    "type": "string"
+                },
+                "connected_at": {
                     "type": "string"
                 },
                 "display_name": {
@@ -5141,6 +5175,10 @@ const docTemplate = `{
                     }
                 },
                 "is_active": {
+                    "type": "boolean"
+                },
+                "is_connected": {
+                    "description": "IsConnected is observed — an open association hostapd reports — and is distinct from\nIsActive, which is the administrative flag. Most IoT hardware sleeps, so an enabled device\nis usually not connected.",
                     "type": "boolean"
                 },
                 "is_static_ip": {
@@ -5234,6 +5272,12 @@ const docTemplate = `{
                 "notes": {
                     "type": "string",
                     "maxLength": 2048
+                },
+                "psk": {
+                    "description": "PSK is optional: omit it and the appliance generates a typable key at the configured\nlength. Supply one for a device whose vendor app will not accept anything else.",
+                    "type": "string",
+                    "maxLength": 63,
+                    "minLength": 8
                 }
             }
         },
@@ -6136,6 +6180,16 @@ const docTemplate = `{
                 }
             }
         },
+        "RotatePSKRequest": {
+            "type": "object",
+            "properties": {
+                "psk": {
+                    "type": "string",
+                    "maxLength": 63,
+                    "minLength": 8
+                }
+            }
+        },
         "ServiceHealth": {
             "type": "object",
             "properties": {
@@ -6429,6 +6483,12 @@ const docTemplate = `{
                     "maximum": 196,
                     "minimum": 0
                 },
+                "device_psk_length": {
+                    "description": "DevicePSKLength is bounded by WPA (8..63); the service additionally refuses a length that\nwould fall below min_psk_entropy.",
+                    "type": "integer",
+                    "maximum": 63,
+                    "minimum": 8
+                },
                 "min_psk_entropy": {
                     "type": "integer",
                     "maximum": 63,
@@ -6557,7 +6617,12 @@ const docTemplate = `{
                 "channel": {
                     "type": "integer"
                 },
+                "device_psk_length": {
+                    "description": "DevicePSKLength is how many characters a generated device passphrase has. The ceiling is\nhuman: someone types this into a camera's setup app.",
+                    "type": "integer"
+                },
                 "min_psk_entropy": {
+                    "description": "MinPSKEntropy bounds DevicePSKLength rather than being checked per key.",
                     "type": "integer"
                 },
                 "pmf_enabled": {

@@ -204,7 +204,7 @@ func Load(paths ...string) (*Config, error) {
 func setDefaults(v *viper.Viper) {
 	v.SetDefault("environment", EnvDevelopment)
 
-	v.SetDefault("server.host", "0.0.0.0")
+	v.SetDefault("server.host", "127.0.0.1")
 	v.SetDefault("server.port", 8080)
 	v.SetDefault("server.read_timeout_seconds", 15)
 	v.SetDefault("server.write_timeout_seconds", 30)

@@ -156,3 +156,154 @@ func TestRotationReturnsTheSameCredentialShape(t *testing.T) {
 		t.Errorf("credential sync = %q, want applied", status)
 	}
 }
+
+// TestEnrolmentKeyIsTypable is the acceptance condition at the HTTP boundary. A 43-character
+// mixed-case key is unimprovable as a secret and unusable as something to type into a camera,
+// and the second property is what decides whether a device ever reaches the network.
+func TestEnrolmentKeyIsTypable(t *testing.T) {
+	app, owner := bootstrapped(t)
+	admin := signIn(t, app, owner, "installer", models.RoleAdmin)
+
+	res := admin.post(t, "/api/v1/devices/enroll", map[string]any{"display_name": "Nursery camera"}).
+		expect(t, http.StatusCreated)
+
+	psk := res.str(t, "psk")
+	if len(psk) != 12 {
+		t.Errorf("issued a %d-character key (%q), want 12", len(psk), psk)
+	}
+	if psk != strings.ToLower(psk) {
+		t.Errorf("issued %q with mixed case", psk)
+	}
+	if strings.ContainsAny(psk, "01lIoO") {
+		t.Errorf("issued %q containing a confusable character", psk)
+	}
+	if res.boolAt(t, "operator_supplied") {
+		t.Error("a generated key is reported as operator-supplied")
+	}
+}
+
+// An operator may bring their own key — a device whose vendor app will not accept anything else —
+// but it still has to be one WPA can carry and one an attacker does not guess first.
+func TestEnrolmentAcceptsAndVetsAChosenKey(t *testing.T) {
+	app, owner := bootstrapped(t)
+	admin := signIn(t, app, owner, "installer", models.RoleAdmin)
+
+	res := admin.post(t, "/api/v1/devices/enroll", map[string]any{
+		"display_name": "Hallway camera", "psk": "kitchen-cam-7",
+	}).expect(t, http.StatusCreated)
+
+	if got := res.str(t, "psk"); got != "kitchen-cam-7" {
+		t.Errorf("psk = %q, want the operator's own key", got)
+	}
+	if !res.boolAt(t, "operator_supplied") {
+		t.Error("an operator-chosen key is not flagged as such")
+	}
+
+	admin.post(t, "/api/v1/devices/enroll", map[string]any{
+		"display_name": "Weak", "psk": "password123",
+	}).expectError(t, http.StatusBadRequest, "weak_device_passphrase")
+
+	// Below WPA's floor the DTO rejects it before the service is reached; either way it is a 400.
+	admin.post(t, "/api/v1/devices/enroll", map[string]any{
+		"display_name": "Short", "psk": "cam1",
+	}).expect(t, http.StatusBadRequest)
+}
+
+// The length is configuration, not a constant, so an operator can trade typing effort against
+// entropy — bounded by min_psk_entropy, which until now gated nothing at all.
+func TestDevicePSKLengthIsConfigurable(t *testing.T) {
+	app, owner := bootstrapped(t)
+	admin := signIn(t, app, owner, "installer", models.RoleAdmin)
+
+	owner.patch(t, "/api/v1/wifi/settings", map[string]any{"device_psk_length": 16}).
+		expect(t, http.StatusOK)
+
+	res := admin.post(t, "/api/v1/devices/enroll", map[string]any{"display_name": "Long key"}).
+		expect(t, http.StatusCreated)
+	if got := res.str(t, "psk"); len(got) != 16 {
+		t.Errorf("key length = %d, want the configured 16", len(got))
+	}
+
+	t.Run("a length that cannot meet the entropy floor is refused", func(t *testing.T) {
+		owner.patch(t, "/api/v1/wifi/settings", map[string]any{
+			"device_psk_length": 8, "min_psk_entropy": 60,
+		}).expectError(t, http.StatusBadRequest, "invalid_wifi_settings")
+	})
+}
+
+// TestDeviceListAnswersThreeDifferentQuestions. "Active devices" is ambiguous, and the API has to
+// stop being ambiguous about it: enabled is administrative, connected is observed, seen-since is
+// historical. A UI that shows one and labels it another is how a sleeping camera gets reported as
+// a dead one.
+func TestDeviceListAnswersThreeDifferentQuestions(t *testing.T) {
+	_, owner := bootstrapped(t)
+
+	all := owner.get(t, "/api/v1/devices?limit=500").expect(t, http.StatusOK)
+	if all.num(t, "total") == 0 {
+		t.Fatal("no devices to filter")
+	}
+
+	t.Run("every device carries both flags", func(t *testing.T) {
+		for _, d := range all.list(t) {
+			object := d.(map[string]any)
+			if _, ok := object["is_active"]; !ok {
+				t.Fatal("a device has no is_active")
+			}
+			if _, ok := object["is_connected"]; !ok {
+				t.Fatal("a device has no is_connected; the list cannot answer who is on the network")
+			}
+		}
+	})
+
+	t.Run("enabled and disabled partition the list", func(t *testing.T) {
+		enabled := owner.get(t, "/api/v1/devices?active=true&limit=500").expect(t, http.StatusOK)
+		disabled := owner.get(t, "/api/v1/devices?active=false&limit=500").expect(t, http.StatusOK)
+		if enabled.num(t, "total")+disabled.num(t, "total") != all.num(t, "total") {
+			t.Errorf("active=true (%v) + active=false (%v) != all (%v)",
+				enabled.num(t, "total"), disabled.num(t, "total"), all.num(t, "total"))
+		}
+	})
+
+	t.Run("connected and disconnected partition the list", func(t *testing.T) {
+		on := owner.get(t, "/api/v1/devices?connected=true&limit=500").expect(t, http.StatusOK)
+		off := owner.get(t, "/api/v1/devices?connected=false&limit=500").expect(t, http.StatusOK)
+		if on.num(t, "total")+off.num(t, "total") != all.num(t, "total") {
+			t.Errorf("connected=true (%v) + connected=false (%v) != all (%v)",
+				on.num(t, "total"), off.num(t, "total"), all.num(t, "total"))
+		}
+		for _, d := range on.list(t) {
+			if object := d.(map[string]any); object["is_connected"] != true {
+				t.Errorf("connected=true returned a device with is_connected false: %v", object["id"])
+			}
+		}
+	})
+
+	t.Run("seen_since answers the historical question", func(t *testing.T) {
+		recent := owner.get(t, "/api/v1/devices?seen_since=2020-01-01T00:00:00Z&limit=500").
+			expect(t, http.StatusOK)
+		if recent.num(t, "total") == 0 {
+			t.Error("no device has ever been seen, yet the seed describes a lived-in network")
+		}
+		future := owner.get(t, "/api/v1/devices?seen_since=2099-01-01T00:00:00Z&limit=500").
+			expect(t, http.StatusOK)
+		if future.num(t, "total") != 0 {
+			t.Errorf("%v devices were seen in the future", future.num(t, "total"))
+		}
+		owner.get(t, "/api/v1/devices?seen_since=yesterday").
+			expectError(t, http.StatusBadRequest, "invalid_request")
+	})
+
+	t.Run("an enrolled device is enabled but not connected", func(t *testing.T) {
+		app2, owner2 := bootstrapped(t)
+		admin := signIn(t, app2, owner2, "installer", models.RoleAdmin)
+
+		res := admin.post(t, "/api/v1/devices/enroll", map[string]any{"display_name": "Fresh"}).
+			expect(t, http.StatusCreated)
+		if !res.boolAt(t, "device.is_active") {
+			t.Error("a freshly enrolled device is not enabled")
+		}
+		if res.boolAt(t, "device.is_connected") {
+			t.Error("a device nobody has configured yet reports as connected")
+		}
+	})
+}

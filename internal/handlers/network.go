@@ -552,7 +552,8 @@ func (h *NetworkHandler) UpdateWiFi(c echo.Context) error {
 	settings, err := h.deps.Network.UpdateWiFi(c.Request().Context(), service.UpdateWiFiRequest{
 		SSID: req.SSID, SecurityMode: req.SecurityMode,
 		PMFEnabled: req.PMFEnabled, PMFRequired: req.PMFRequired,
-		MinPSKEntropy: req.MinPSKEntropy, Channel: req.Channel, Band: req.Band,
+		MinPSKEntropy: req.MinPSKEntropy, DevicePSKLength: req.DevicePSKLength,
+		Channel: req.Channel, Band: req.Band,
 		Actor: actor(c),
 	})
 	if err != nil {

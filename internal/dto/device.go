@@ -1,6 +1,8 @@
 package dto
 
 import (
+	"time"
+
 	"security-hub/internal/models"
 	"security-hub/internal/service"
 )
@@ -22,6 +24,9 @@ type Device struct {
 	Notes                   string  `json:"notes"`
 	HasPSK                  bool    `json:"has_psk"`
 	AwaitingFirstConnection bool    `json:"awaiting_first_connection"`
+
+	IsConnected bool    `json:"is_connected"`
+	ConnectedAt *string `json:"connected_at"`
 
 	IPAddress   string   `json:"ip_address,omitempty"`
 	IPAddresses []string `json:"ip_addresses,omitempty"`
@@ -60,6 +65,20 @@ func NewDevice(d models.Device) Device {
 	}
 	for _, mac := range d.MACs {
 		device.MACs = append(device.MACs, NewDeviceMAC(mac))
+	}
+
+	var since time.Time
+	for _, session := range d.Sessions {
+		if session.DisconnectedAt != nil {
+			continue
+		}
+		device.IsConnected = true
+		if since.IsZero() || session.ConnectedAt.Before(since) {
+			since = session.ConnectedAt
+		}
+	}
+	if !since.IsZero() {
+		device.ConnectedAt = TimestampPtr(&since)
 	}
 
 	for _, lease := range d.Leases {
@@ -122,21 +141,30 @@ type EnrollDeviceRequest struct {
 	DisplayName string `json:"display_name" validate:"required,max=128"`
 	MAC         string `json:"mac" validate:"omitempty,mac"`
 	Notes       string `json:"notes" validate:"omitempty,max=2048"`
+	PSK         string `json:"psk" validate:"omitempty,min=8,max=63"`
+}
+
+type RotatePSKRequest struct {
+	PSK string `json:"psk" validate:"omitempty,min=8,max=63"`
 }
 
 type CredentialResponse struct {
-	Device     Device       `json:"device"`
-	PSK        string       `json:"psk"`
-	PSKID      string       `json:"psk_id"`
-	SSID       string       `json:"ssid"`
-	QRPayload  string       `json:"wifi_qr_payload"`
-	Generation int          `json:"firewall_generation"`
-	Sync       FirewallSync `json:"credential_sync"`
-	Warning    string       `json:"warning"`
+	Device           Device       `json:"device"`
+	PSK              string       `json:"psk"`
+	PSKID            string       `json:"psk_id"`
+	SSID             string       `json:"ssid"`
+	QRPayload        string       `json:"wifi_qr_payload"`
+	OperatorSupplied bool         `json:"operator_supplied"`
+	Generation       int          `json:"firewall_generation"`
+	Sync             FirewallSync `json:"credential_sync"`
+	Warning          string       `json:"warning"`
 }
 
 const credentialShownOnce = "This key is shown once and is not stored anywhere. " +
 	"Configure the device now, or rotate the key again."
+
+const credentialOperatorSupplied = "The key you supplied is now live and is not stored anywhere " +
+	"the API can read back. Keep your own copy; the appliance cannot show it again."
 
 const credentialNotConvergedYet = "This key is shown once and is not stored anywhere. " +
 	"The access point has not confirmed it yet: check GET /firewall/status, and rotate again if " +
@@ -144,12 +172,15 @@ const credentialNotConvergedYet = "This key is shown once and is not stored anyw
 
 func NewCredentialResponse(c service.Credential) CredentialResponse {
 	warning := credentialShownOnce
-	if c.Sync.Status != service.SyncApplied {
+	switch {
+	case c.Sync.Status != service.SyncApplied:
 		warning = credentialNotConvergedYet
+	case c.OperatorSupplied:
+		warning = credentialOperatorSupplied
 	}
 	return CredentialResponse{
 		Device: NewDevice(c.Device), PSK: c.PSK, PSKID: c.PSKID,
-		SSID: c.SSID, QRPayload: c.QRPayload,
+		SSID: c.SSID, QRPayload: c.QRPayload, OperatorSupplied: c.OperatorSupplied,
 		Generation: c.Generation, Sync: NewFirewallSync(c.Sync),
 		Warning: warning,
 	}

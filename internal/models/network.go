@@ -126,9 +126,11 @@ type WiFiSettings struct {
 	PMFEnabled  bool `gorm:"not null;default:true"` // 802.11w
 	PMFRequired bool `gorm:"not null;default:false"`
 
-	MinPSKEntropy int `gorm:"not null;default:20"`
-	Channel       int
-	Band          string // 2_4|5|dual
+	MinPSKEntropy   int `gorm:"not null;default:20"`
+	DevicePSKLength int `gorm:"not null;default:12"`
+
+	Channel int
+	Band    string // 2_4|5|dual
 
 	UpdatedAt time.Time
 }

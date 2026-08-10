@@ -29,12 +29,15 @@ type Credential struct {
 	QRPayload  string
 	Generation int
 	Sync       SyncOutcome
+
+	OperatorSupplied bool
 }
 
 type EnrollRequest struct {
 	DisplayName string
 	MAC         string
 	Notes       string
+	PSK         string
 	Actor       auth.Actor
 }
 
@@ -44,7 +47,11 @@ func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credenti
 		return Credential{}, err
 	}
 
-	ssid := s.onboardingSSID(ctx)
+	settings := s.wifiSettings(ctx)
+	passphrase, operatorSupplied, err := resolvePassphrase(req.PSK, settings)
+	if err != nil {
+		return Credential{}, err
+	}
 
 	quarantine, err := repository.GetVLAN(s.deps.DB.WithContext(ctx), models.VLANQuarantine)
 	if err != nil {
@@ -93,7 +100,7 @@ func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credenti
 			}
 		}
 
-		psk, pskID, err := s.issuePSK(txCtx, tx, device.ID)
+		pskID, err := s.issuePSK(txCtx, tx, device.ID, passphrase)
 		if err != nil {
 			return err
 		}
@@ -104,9 +111,10 @@ func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credenti
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{
-			"psk_id":  pskID,
-			"vlan_id": models.VLANQuarantine,
-			"mac":     models.FormatMAC(mac),
+			"psk_id":            pskID,
+			"vlan_id":           models.VLANQuarantine,
+			"mac":               models.FormatMAC(mac),
+			"operator_supplied": operatorSupplied,
 		})
 		if err != nil {
 			return err
@@ -118,22 +126,36 @@ func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credenti
 			return err
 		}
 
-		cred = Credential{Device: device, PSK: psk, PSKID: pskID, Generation: generation}
+		cred = Credential{
+			Device: device, PSK: passphrase, PSKID: pskID,
+			Generation: generation, OperatorSupplied: operatorSupplied,
+		}
 		return nil
 	})
 	if err != nil {
 		return Credential{}, err
 	}
 
-	s.finishCredential(ctx, &cred, ssid)
+	s.finishCredential(ctx, &cred, settings.SSID)
 	return cred, nil
 }
 
-func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor auth.Actor) (Credential, error) {
-	ssid := s.onboardingSSID(ctx)
+type RotatePSKRequest struct {
+	DeviceID string
+	PSK      string
+	Actor    auth.Actor
+}
+
+func (s *DeviceService) RotatePSK(ctx context.Context, req RotatePSKRequest) (Credential, error) {
+	settings := s.wifiSettings(ctx)
+	passphrase, operatorSupplied, err := resolvePassphrase(req.PSK, settings)
+	if err != nil {
+		return Credential{}, err
+	}
+	deviceID, actor := req.DeviceID, req.Actor
 
 	var cred Credential
-	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
+	err = database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, deviceID)
 		if err != nil {
 			return translateNotFound(err, ErrDeviceNotFound)
@@ -146,7 +168,7 @@ func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor au
 			}
 		}
 
-		psk, pskID, err := s.issuePSK(txCtx, tx, deviceID)
+		pskID, err := s.issuePSK(txCtx, tx, deviceID, passphrase)
 		if err != nil {
 			return err
 		}
@@ -157,8 +179,9 @@ func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor au
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{
-			"previous_psk_id": derefOrEmpty(previous),
-			"new_psk_id":      pskID,
+			"previous_psk_id":   derefOrEmpty(previous),
+			"new_psk_id":        pskID,
+			"operator_supplied": operatorSupplied,
 		})
 		if err != nil {
 			return err
@@ -170,31 +193,46 @@ func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor au
 			return err
 		}
 
-		cred = Credential{Device: device, PSK: psk, PSKID: pskID, Generation: generation}
+		cred = Credential{
+			Device: device, PSK: passphrase, PSKID: pskID,
+			Generation: generation, OperatorSupplied: operatorSupplied,
+		}
 		return nil
 	})
 	if err != nil {
 		return Credential{}, err
 	}
 
-	s.finishCredential(ctx, &cred, ssid)
+	s.finishCredential(ctx, &cred, settings.SSID)
 	return cred, nil
 }
 
-func (s *DeviceService) onboardingSSID(ctx context.Context) string {
-	settings, err := repository.GetWiFiSettings(s.deps.DB.WithContext(ctx))
-	if err != nil {
-		slog.WarnContext(ctx, "issuing a device credential without an SSID to pair it with; "+
-			"the response carries no QR payload", "error", err)
-		return ""
+func resolvePassphrase(supplied string, settings models.WiFiSettings) (string, bool, error) {
+	if supplied != "" {
+		if err := ValidateDevicePassphrase(supplied); err != nil {
+			return "", false, err
+		}
+		return supplied, true, nil
 	}
-	return settings.SSID
+	psk, err := GeneratePassphrase(DevicePSKLength(settings))
+	return psk, false, err
 }
 
-func (s *DeviceService) issuePSK(ctx context.Context, tx *gorm.DB, deviceID string) (string, string, error) {
-	psk, pskID, err := s.deps.Hostapd.GeneratePSK(ctx, deviceID)
+func (s *DeviceService) wifiSettings(ctx context.Context) models.WiFiSettings {
+	settings, err := repository.GetWiFiSettings(s.deps.DB.WithContext(ctx))
 	if err != nil {
-		return "", "", fmt.Errorf("generate psk: %w", err)
+		slog.WarnContext(ctx, "issuing a device credential without wifi settings; the response "+
+			"carries no SSID or QR payload and the key falls back to the default length",
+			"error", err)
+		return models.WiFiSettings{DevicePSKLength: DefaultDevicePSKLength}
+	}
+	return settings
+}
+
+func (s *DeviceService) issuePSK(ctx context.Context, tx *gorm.DB, deviceID, passphrase string) (string, error) {
+	pskID, err := s.deps.Hostapd.RegisterPSK(ctx, deviceID, passphrase)
+	if err != nil {
+		return "", fmt.Errorf("register psk: %w", err)
 	}
 
 	record := models.DevicePSK{
@@ -202,12 +240,12 @@ func (s *DeviceService) issuePSK(ctx context.Context, tx *gorm.DB, deviceID stri
 		Status: models.PSKActive, CreatedAt: nowUTC(),
 	}
 	if err := repository.CreateDevicePSK(tx, &record); err != nil {
-		return "", "", fmt.Errorf("record psk: %w", err)
+		return "", fmt.Errorf("record psk: %w", err)
 	}
 	if err := repository.SetDevicePSKID(tx, deviceID, &pskID); err != nil {
-		return "", "", fmt.Errorf("point device at new psk: %w", err)
+		return "", fmt.Errorf("point device at new psk: %w", err)
 	}
-	return psk, pskID, nil
+	return pskID, nil
 }
 
 func (s *DeviceService) finishCredential(ctx context.Context, cred *Credential, ssid string) {
@@ -240,7 +278,6 @@ func (s *DeviceService) prepareMAC(ctx context.Context, raw string) (mac, vendor
 
 	vendor, randomized, err = s.deps.OUI.Lookup(ctx, mac)
 	if err != nil {
-		// A vendor is a convenience, not a precondition — the device is identified by its PSK.
 		return mac, "", models.IsLocallyAdministered(mac), nil
 	}
 	return mac, vendor, randomized, nil

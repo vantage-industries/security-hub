@@ -261,31 +261,34 @@ func NewFirewallStatus(s service.FirewallSyncStatus) FirewallStatusResponse {
 }
 
 type WiFiSettings struct {
-	SSID          string `json:"ssid"`
-	SecurityMode  string `json:"security_mode"`
-	PMFEnabled    bool   `json:"pmf_enabled"`
-	PMFRequired   bool   `json:"pmf_required"`
-	MinPSKEntropy int    `json:"min_psk_entropy"`
-	Channel       int    `json:"channel"`
-	Band          string `json:"band"`
-	UpdatedAt     string `json:"updated_at"`
+	SSID            string `json:"ssid"`
+	SecurityMode    string `json:"security_mode"`
+	PMFEnabled      bool   `json:"pmf_enabled"`
+	PMFRequired     bool   `json:"pmf_required"`
+	MinPSKEntropy   int    `json:"min_psk_entropy"`
+	DevicePSKLength int    `json:"device_psk_length"`
+	Channel         int    `json:"channel"`
+	Band            string `json:"band"`
+	UpdatedAt       string `json:"updated_at"`
 }
 
 func NewWiFiSettings(w models.WiFiSettings) WiFiSettings {
 	return WiFiSettings{
 		SSID: w.SSID, SecurityMode: w.SecurityMode,
 		PMFEnabled: w.PMFEnabled, PMFRequired: w.PMFRequired,
-		MinPSKEntropy: w.MinPSKEntropy, Channel: w.Channel, Band: w.Band,
+		MinPSKEntropy: w.MinPSKEntropy, DevicePSKLength: w.DevicePSKLength,
+		Channel: w.Channel, Band: w.Band,
 		UpdatedAt: Timestamp(w.UpdatedAt),
 	}
 }
 
 type UpdateWiFiRequest struct {
-	SSID          *string `json:"ssid" validate:"omitempty,min=1,max=32"`
-	SecurityMode  *string `json:"security_mode" validate:"omitempty,oneof=wpa2 wpa3 wpa2_wpa3_mixed"`
-	PMFEnabled    *bool   `json:"pmf_enabled"`
-	PMFRequired   *bool   `json:"pmf_required"`
-	MinPSKEntropy *int    `json:"min_psk_entropy" validate:"omitempty,gte=8,lte=63"`
-	Channel       *int    `json:"channel" validate:"omitempty,gte=0,lte=196"`
-	Band          *string `json:"band" validate:"omitempty,oneof=2_4 5 dual"`
+	SSID            *string `json:"ssid" validate:"omitempty,min=1,max=32"`
+	SecurityMode    *string `json:"security_mode" validate:"omitempty,oneof=wpa2 wpa3 wpa2_wpa3_mixed"`
+	PMFEnabled      *bool   `json:"pmf_enabled"`
+	PMFRequired     *bool   `json:"pmf_required"`
+	MinPSKEntropy   *int    `json:"min_psk_entropy" validate:"omitempty,gte=8,lte=63"`
+	DevicePSKLength *int    `json:"device_psk_length" validate:"omitempty,gte=8,lte=63"`
+	Channel         *int    `json:"channel" validate:"omitempty,gte=0,lte=196"`
+	Band            *string `json:"band" validate:"omitempty,oneof=2_4 5 dual"`
 }

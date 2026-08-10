@@ -58,7 +58,7 @@ func TestRejectRevokesThePSK(t *testing.T) {
 	onboarding, devices, device, _ := onboardingFixture(t)
 	ctx := context.Background()
 
-	if _, err := devices.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := devices.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
 
