@@ -59,6 +59,7 @@ func MockSet(opts Options) system.Set {
 		Windows:   mock.NewInternetWindowManager(),
 		OUI:       mock.NewOUIResolver(opts.DB),
 		Suricata:  mock.NewSuricataReader(),
+		Resolver:  mock.NewResolverLogReader(),
 		Control:   mock.NewSystemController(opts.Hostname),
 		Secrets:   mock.NewSecretProvider(opts.DeviceKey),
 		Preflight: mock.NewPreflightReporter(),

@@ -11,6 +11,10 @@ import (
 	"security-hub/internal/repository"
 )
 
+const (
+	PriorityInternetWindow = 5
+)
+
 func MaterializeVLANRules(ctx context.Context, db *gorm.DB, vid uint) (int, error) {
 	vlan, err := repository.GetVLAN(db, vid)
 	if err != nil {

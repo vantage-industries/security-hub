@@ -35,6 +35,7 @@ type Deps struct {
 	Windows   system.InternetWindowManager
 	OUI       system.OUIResolver
 	Suricata  system.SuricataReader
+	Resolver  system.ResolverLogReader
 	Control   system.SystemController
 	Preflight system.PreflightReporter
 }

@@ -20,16 +20,16 @@ type Hostapd struct {
 	iface       string // BSS to talk to, system.hostapd_interface
 	pskFilePath string // wpa_psk_file, system.paths.hostapd_psk_file
 
-	mu            sync.Mutex
-	pending       map[string]string
-	warnedMissing map[string]struct{}
+	mu        sync.Mutex
+	pending   map[string]string
+	warnedPSK map[string]struct{}
 }
 
 func NewHostapd(run runner.Runner, controlDir, iface, pskFilePath string) *Hostapd {
 	return &Hostapd{
 		run: run, controlDir: controlDir, iface: iface, pskFilePath: pskFilePath,
-		pending:       make(map[string]string),
-		warnedMissing: make(map[string]struct{}),
+		pending:   make(map[string]string),
+		warnedPSK: make(map[string]struct{}),
 	}
 }
 

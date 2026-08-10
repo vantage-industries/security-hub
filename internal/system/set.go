@@ -7,6 +7,7 @@ type Set struct {
 	Windows   InternetWindowManager
 	OUI       OUIResolver
 	Suricata  SuricataReader
+	Resolver  ResolverLogReader
 	Control   SystemController
 	Secrets   SecretProvider
 	Preflight PreflightReporter

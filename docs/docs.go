@@ -5178,7 +5178,6 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "is_connected": {
-                    "description": "IsConnected is observed — an open association hostapd reports — and is distinct from\nIsActive, which is the administrative flag. Most IoT hardware sleeps, so an enabled device\nis usually not connected.",
                     "type": "boolean"
                 },
                 "is_static_ip": {
@@ -5269,12 +5268,15 @@ const docTemplate = `{
                 "mac": {
                     "type": "string"
                 },
+                "needs_internet_for_setup": {
+                    "description": "NeedsInternetForSetup grants a timed window in quarantine when the device first connects,\nfor hardware that cannot complete its own pairing without reaching a vendor cloud.",
+                    "type": "boolean"
+                },
                 "notes": {
                     "type": "string",
                     "maxLength": 2048
                 },
                 "psk": {
-                    "description": "PSK is optional: omit it and the appliance generates a typable key at the configured\nlength. Supply one for a device whose vendor app will not accept anything else.",
                     "type": "string",
                     "maxLength": 63,
                     "minLength": 8
@@ -6183,6 +6185,10 @@ const docTemplate = `{
         "RotatePSKRequest": {
             "type": "object",
             "properties": {
+                "needs_internet_for_setup": {
+                    "description": "NeedsInternetForSetup re-arms the startup window: a factory-reset device being re-paired\nhas the same first-run need as a new one.",
+                    "type": "boolean"
+                },
                 "psk": {
                     "type": "string",
                     "maxLength": 63,
@@ -6484,7 +6490,6 @@ const docTemplate = `{
                     "minimum": 0
                 },
                 "device_psk_length": {
-                    "description": "DevicePSKLength is bounded by WPA (8..63); the service additionally refuses a length that\nwould fall below min_psk_entropy.",
                     "type": "integer",
                     "maximum": 63,
                     "minimum": 8
@@ -6618,11 +6623,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "device_psk_length": {
-                    "description": "DevicePSKLength is how many characters a generated device passphrase has. The ceiling is\nhuman: someone types this into a camera's setup app.",
                     "type": "integer"
                 },
                 "min_psk_entropy": {
-                    "description": "MinPSKEntropy bounds DevicePSKLength rather than being checked per key.",
                     "type": "integer"
                 },
                 "pmf_enabled": {
@@ -6661,7 +6664,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "0.4.0-mockup",
+	Version:          "0.5.0",
 	Host:             "localhost:8080",
 	BasePath:         "/api/v1",
 	Schemes:          []string{"http", "https"},

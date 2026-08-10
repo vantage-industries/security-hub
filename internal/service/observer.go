@@ -50,6 +50,11 @@ type Observation struct {
 	LeasesRecorded  int
 	UnknownStations int // associated with a keyid no device holds
 	UnknownLeases   int // an address handed to a MAC no device knows
+
+	DomainsRecorded          int
+	FingerprintsRecorded     int
+	UnattributedQueries      int // resolved from an address no current lease claims
+	UnattributedFingerprints int // negotiated by a MAC no device knows
 }
 
 func NewDeviceObserver(deps Deps, cfg ObserverConfig) *DeviceObserver {
@@ -173,6 +178,12 @@ func (o *DeviceObserver) ObserveOnce(ctx context.Context) (Observation, error) {
 	})
 	if err != nil {
 		problems = append(problems, err)
+	}
+
+	// Separate transaction, deliberately. What a device resolved is evidence, not device state,
+	// and a malformed log line must not roll back the sessions and leases recorded above.
+	if err := o.recordResolverObservations(ctx, &obs); err != nil {
+		o.logResolverProblem(ctx, err)
 	}
 	return obs, errors.Join(problems...)
 }

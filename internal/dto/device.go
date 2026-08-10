@@ -138,14 +138,16 @@ func NewClassifyResponse(r service.ClassifyResult) ClassifyResponse {
 }
 
 type EnrollDeviceRequest struct {
-	DisplayName string `json:"display_name" validate:"required,max=128"`
-	MAC         string `json:"mac" validate:"omitempty,mac"`
-	Notes       string `json:"notes" validate:"omitempty,max=2048"`
-	PSK         string `json:"psk" validate:"omitempty,min=8,max=63"`
+	DisplayName           string `json:"display_name" validate:"required,max=128"`
+	MAC                   string `json:"mac" validate:"omitempty,mac"`
+	Notes                 string `json:"notes" validate:"omitempty,max=2048"`
+	PSK                   string `json:"psk" validate:"omitempty,min=8,max=63"`
+	NeedsInternetForSetup bool   `json:"needs_internet_for_setup"`
 }
 
 type RotatePSKRequest struct {
-	PSK string `json:"psk" validate:"omitempty,min=8,max=63"`
+	PSK                   string `json:"psk" validate:"omitempty,min=8,max=63"`
+	NeedsInternetForSetup bool   `json:"needs_internet_for_setup"`
 }
 
 type CredentialResponse struct {

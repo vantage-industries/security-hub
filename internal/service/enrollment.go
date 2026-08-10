@@ -34,11 +34,12 @@ type Credential struct {
 }
 
 type EnrollRequest struct {
-	DisplayName string
-	MAC         string
-	Notes       string
-	PSK         string
-	Actor       auth.Actor
+	DisplayName           string
+	MAC                   string
+	Notes                 string
+	PSK                   string
+	NeedsInternetForSetup bool
+	Actor                 auth.Actor
 }
 
 func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credential, error) {
@@ -84,6 +85,8 @@ func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credenti
 			OnboardingState: models.OnboardingPending,
 			FirstSeen:       now,
 			IsActive:        true,
+
+			SetupWindowRequested: req.NeedsInternetForSetup,
 		}
 		if err := repository.CreateDevice(tx, &device); err != nil {
 			return fmt.Errorf("create device: %w", err)
@@ -115,6 +118,7 @@ func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credenti
 			"vlan_id":           models.VLANQuarantine,
 			"mac":               models.FormatMAC(mac),
 			"operator_supplied": operatorSupplied,
+			"setup_window":      req.NeedsInternetForSetup,
 		})
 		if err != nil {
 			return err
@@ -141,9 +145,10 @@ func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credenti
 }
 
 type RotatePSKRequest struct {
-	DeviceID string
-	PSK      string
-	Actor    auth.Actor
+	DeviceID              string
+	PSK                   string
+	NeedsInternetForSetup bool
+	Actor                 auth.Actor
 }
 
 func (s *DeviceService) RotatePSK(ctx context.Context, req RotatePSKRequest) (Credential, error) {
@@ -173,6 +178,12 @@ func (s *DeviceService) RotatePSK(ctx context.Context, req RotatePSKRequest) (Cr
 			return err
 		}
 
+		if req.NeedsInternetForSetup {
+			if err := repository.RequestSetupWindow(tx, deviceID); err != nil {
+				return fmt.Errorf("request setup window: %w", err)
+			}
+		}
+
 		generation, err := repository.BumpDesiredFirewallGeneration(tx)
 		if err != nil {
 			return fmt.Errorf("bump desired firewall generation: %w", err)
@@ -182,6 +193,7 @@ func (s *DeviceService) RotatePSK(ctx context.Context, req RotatePSKRequest) (Cr
 			"previous_psk_id":   derefOrEmpty(previous),
 			"new_psk_id":        pskID,
 			"operator_supplied": operatorSupplied,
+			"setup_window":      req.NeedsInternetForSetup,
 		})
 		if err != nil {
 			return err

@@ -130,6 +130,7 @@ func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
 		Windows:   mock.NewInternetWindowManager(),
 		OUI:       mock.NewOUIResolver(db),
 		Suricata:  mock.NewSuricataReader(),
+		Resolver:  mock.NewResolverLogReader(),
 		Control:   mock.NewSystemController("acceptance"),
 		Preflight: mock.NewPreflightReporter(),
 	}

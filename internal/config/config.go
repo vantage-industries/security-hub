@@ -71,6 +71,7 @@ func (c SystemConfig) ReconcileInterval() time.Duration {
 type SystemPathsConfig struct {
 	DnsmasqLeases       string `mapstructure:"dnsmasq_leases"`
 	SuricataEve         string `mapstructure:"suricata_eve"`
+	DnsmasqLog          string `mapstructure:"dnsmasq_log"`
 	DnsmasqReservations string `mapstructure:"dnsmasq_reservations"`
 	HostapdControl      string `mapstructure:"hostapd_control"`
 	HostapdPSKFile      string `mapstructure:"hostapd_psk_file"`
@@ -239,10 +240,11 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("system.reconcile_interval_seconds", 30)
 	v.SetDefault("system.observe_interval_seconds", 15)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
-	v.SetDefault("system.paths.dnsmasq_reservations", "/etc/dnsmasq.d/securityhub-reservations")
+	v.SetDefault("system.paths.dnsmasq_reservations", "/var/lib/securityhub/dnsmasq-reservations")
 	v.SetDefault("system.paths.suricata_eve", "/var/log/suricata/eve.json")
+	v.SetDefault("system.paths.dnsmasq_log", "/var/log/dnsmasq.log")
 	v.SetDefault("system.paths.hostapd_control", "/var/run/hostapd")
-	v.SetDefault("system.paths.hostapd_psk_file", "/etc/hostapd/securityhub-wpa-psk")
+	v.SetDefault("system.paths.hostapd_psk_file", "/var/lib/securityhub/wpa-psk")
 
 	v.SetDefault("network.wan_interface", "eth0")
 	v.SetDefault("network.dns_interception", true)

@@ -307,3 +307,36 @@ func ClearStaticIP(db *gorm.DB, deviceID string) error {
 	}
 	return nil
 }
+
+type PendingSetupWindow struct {
+	DeviceID  string
+	IPAddress string
+}
+
+func DevicesAwaitingSetupWindow(db *gorm.DB) ([]PendingSetupWindow, error) {
+	var out []PendingSetupWindow
+	err := db.Model(&models.Device{}).
+		Select("devices.id as device_id, leases.ip_address as ip_address").
+		Joins("JOIN ip_leases leases ON leases.device_id = devices.id AND leases.is_current = 1").
+		Where("devices.deleted_at IS NULL").
+		Where("devices.setup_window_requested = ? AND devices.setup_window_armed_at IS NULL", true).
+		Where("leases.ip_address <> ''").
+		Order("devices.id asc").
+		Scan(&out).Error
+	return out, translate(err)
+}
+
+func MarkSetupWindowArmed(tx *gorm.DB, deviceID string, at time.Time) error {
+	return translate(tx.Model(&models.Device{}).
+		Where("id = ?", deviceID).
+		Update("setup_window_armed_at", at).Error)
+}
+
+func RequestSetupWindow(tx *gorm.DB, deviceID string) error {
+	return translate(tx.Model(&models.Device{}).
+		Where("id = ?", deviceID).
+		Updates(map[string]any{
+			"setup_window_requested": true,
+			"setup_window_armed_at":  nil,
+		}).Error)
+}

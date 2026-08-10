@@ -183,19 +183,16 @@ func (r *FirewallReconciler) run(ctx context.Context) {
 	}
 }
 
-// reconcileOnce performs one convergence pass. Returns true when the pass attempted work and
-// failed (arming the backoff); false when there was nothing to do or the pass succeeded.
 func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
+	if err := r.armSetupWindows(ctx); err != nil {
+		slog.ErrorContext(ctx, "reconciler: arm setup windows", "error", err)
+	}
+
 	state, err := repository.GetFirewallState(r.deps.DB.WithContext(ctx))
 	if err != nil {
 		slog.ErrorContext(ctx, "reconciler: load state", "error", err)
 		return false // a DB read failure will be retried by the next tick, not the backoff
 	}
-	// Timed windows converge on every pass, including passes with no new intent. Their kernel
-	// state has a life of its own — entries expire on the kernel's clock and vanish entirely
-	// across a reboot — so gating them on a generation bump would mean the reconciler could
-	// only ever repair drift it had caused itself. This is the cheap, idempotent half of the
-	// loop: two set reads and whatever add/delete the difference calls for.
 	r.applyMu.Lock()
 	windowErr := r.convergeWindows(ctx)
 	reservationErr := r.convergeReservations(ctx)
@@ -224,6 +221,12 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 	}
 
 	if installed && (state.RollbackHold || state.DesiredGeneration <= state.AppliedGeneration) {
+		r.applyMu.Lock()
+		err := r.convergeHostapd(ctx)
+		r.applyMu.Unlock()
+		if err != nil {
+			slog.ErrorContext(ctx, "reconciler: converge hostapd", "error", err)
+		}
 		// No new intent for the ruleset itself. A window failure alone does not arm the
 		// backoff: the next tick retries it anyway, and treating it as a generation failure
 		// would record drift against a generation that is in fact applied.

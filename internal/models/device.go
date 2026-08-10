@@ -27,6 +27,9 @@ type Device struct {
 	IsActive  bool `gorm:"not null;default:true"`
 	Notes     string
 
+	SetupWindowRequested bool `gorm:"not null;default:false;index"`
+	SetupWindowArmedAt   *time.Time
+
 	MACs         []DeviceMAC         `gorm:"constraint:OnDelete:CASCADE"`
 	Leases       []IPLease           `gorm:"constraint:OnDelete:CASCADE"`
 	Sessions     []DeviceSession     `gorm:"constraint:OnDelete:CASCADE"`

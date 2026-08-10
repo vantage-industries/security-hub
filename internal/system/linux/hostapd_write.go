@@ -10,8 +10,6 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/google/uuid"
-
 	"security-hub/internal/system"
 	"security-hub/internal/system/runner"
 )
@@ -20,7 +18,10 @@ func (h *Hostapd) RegisterPSK(ctx context.Context, deviceID, passphrase string) 
 	if err := validatePassphrase(passphrase); err != nil {
 		return "", err
 	}
-	pskID := uuid.NewString()
+	pskID, err := system.NewPSKID()
+	if err != nil {
+		return "", err
+	}
 
 	h.mu.Lock()
 	h.pending[pskID] = passphrase
@@ -53,22 +54,19 @@ func (h *Hostapd) SyncAssignments(ctx context.Context, assignments []system.PSKA
 	for _, a := range assignments {
 		passphrase, ok := secrets[a.PSKID]
 		if !ok {
-			if _, warned := h.warnedMissing[a.PSKID]; !warned {
-				h.warnedMissing[a.PSKID] = struct{}{}
-				slog.WarnContext(ctx, "hostapd: no passphrase for assignment; the device cannot "+
-					"associate until its PSK is rotated", "psk_id", a.PSKID, "vid", a.VLANID)
-			}
+			h.warnOnce(ctx, a.PSKID, "hostapd: no passphrase for assignment", "vid", a.VLANID)
 			continue
 		}
 		entries = append(entries, PSKEntry{PSKID: a.PSKID, VLANID: a.VLANID, Passphrase: passphrase})
 		placed = append(placed, a.PSKID)
 	}
 
-	rendered, err := RenderPSKFile(entries)
-	if err != nil {
-		return err
-	}
-	if err == nil && string(existing) == rendered {
+	skipped := make(map[string]struct{})
+	rendered := RenderPSKFile(entries, func(pskID string, reason error) {
+		skipped[pskID] = struct{}{}
+		h.warnOnce(ctx, pskID, "hostapd: psk entry skipped", "reason", reason)
+	})
+	if string(existing) == rendered {
 		return nil
 	}
 
@@ -84,9 +82,21 @@ func (h *Hostapd) SyncAssignments(ctx context.Context, assignments []system.PSKA
 	}
 
 	for _, id := range placed {
+		if _, bad := skipped[id]; bad {
+			continue
+		}
 		delete(h.pending, id)
 	}
 
-	slog.InfoContext(ctx, "hostapd: assignments synced", "entries", len(entries))
+	slog.InfoContext(ctx, "hostapd: assignments synced", "entries", len(entries)-len(skipped))
 	return nil
+}
+
+func (h *Hostapd) warnOnce(ctx context.Context, pskID, msg string, args ...any) {
+	if _, warned := h.warnedPSK[pskID]; warned {
+		return
+	}
+	h.warnedPSK[pskID] = struct{}{}
+	args = append([]any{"psk_id", pskID}, args...)
+	slog.WarnContext(ctx, msg+"; the device cannot associate until its PSK is rotated", args...)
 }

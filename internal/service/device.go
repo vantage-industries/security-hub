@@ -221,7 +221,7 @@ func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string
 		id := deviceID
 		rule = models.FirewallRule{
 			Scope: models.ScopeDevice, DeviceID: &id,
-			Origin: models.OriginUser, Priority: 100,
+			Origin: models.OriginUser, Priority: PriorityInternetWindow,
 			Direction: models.DirectionEgress, DstZone: "internet",
 			DstIP: lease.IPAddress, Action: models.ActionAccept,
 			ExpiresAt: &expires, Enabled: true,
@@ -234,10 +234,6 @@ func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string
 		if err := repository.CreateFirewallRule(tx, &rule); err != nil {
 			return fmt.Errorf("create window rule: %w", err)
 		}
-		// The kernel-side grant happens after commit, not here: an nft exec inside the
-		// transaction would hold the single database connection for its duration, and a later
-		// failure would roll the rule back while leaving the address granted in the kernel.
-		// The reconciler converges the sets from the committed rules instead.
 		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
 			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}

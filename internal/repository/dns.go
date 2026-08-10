@@ -1,6 +1,9 @@
 package repository
 
 import (
+	"errors"
+	"time"
+
 	"gorm.io/gorm"
 
 	"security-hub/internal/models"
@@ -79,4 +82,43 @@ func UnblockDomain(db *gorm.DB, id uint) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func RecordDomainQuery(tx *gorm.DB, deviceID, domain string, at time.Time) error {
+	var existing models.DNSDomain
+	err := tx.Where("device_id = ? AND domain = ?", deviceID, domain).First(&existing).Error
+	switch {
+	case err == nil:
+		updates := map[string]any{"query_count": existing.QueryCount + 1}
+		if at.After(existing.LastSeen) {
+			updates["last_seen"] = at
+		}
+		return translate(tx.Model(&models.DNSDomain{}).
+			Where("id = ?", existing.ID).Updates(updates).Error)
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		row := models.DNSDomain{
+			DeviceID: deviceID, Domain: domain, QueryCount: 1,
+			FirstSeen: at, LastSeen: at, IsNew: true,
+		}
+		return translate(tx.Create(&row).Error)
+	default:
+		return translate(err)
+	}
+}
+
+func RecordFingerprint(tx *gorm.DB, deviceID, source, value string, at time.Time) (bool, error) {
+	var count int64
+	if err := tx.Model(&models.DeviceFingerprint{}).
+		Where("device_id = ? AND source = ? AND value = ?", deviceID, source, value).
+		Count(&count).Error; err != nil {
+		return false, translate(err)
+	}
+	if count > 0 {
+		return false, nil
+	}
+	row := models.DeviceFingerprint{
+		DeviceID: deviceID, Source: source, Value: value,
+		Confidence: 1, ObservedAt: at,
+	}
+	return true, translate(tx.Create(&row).Error)
 }

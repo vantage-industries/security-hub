@@ -62,7 +62,7 @@ func (s *OnboardingService) Reject(ctx context.Context, deviceID string, actor a
 		return err
 	}
 
-	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
+	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, deviceID)
 		if err != nil {
 			return translateNotFound(err, ErrDeviceNotFound)
@@ -74,6 +74,13 @@ func (s *OnboardingService) Reject(ctx context.Context, deviceID string, actor a
 
 		if err := s.revokePSK(txCtx, tx, device, "onboarding_rejected"); err != nil {
 			return err
+		}
+
+		if err := repository.SoftDelete(tx, deviceID); err != nil {
+			return fmt.Errorf("withdraw rejected device: %w", err)
+		}
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{
@@ -93,6 +100,11 @@ func (s *OnboardingService) Reject(ctx context.Context, deviceID string, actor a
 		}.WithActor(actor))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.classification.rec.Kick()
+	return nil
 }
 
 func (s *OnboardingService) assertPending(ctx context.Context, deviceID string) error {

@@ -179,3 +179,8 @@ func ClassificationForVLAN(vid uint) (Classification, bool) {
 	}
 	return "", false
 }
+
+const (
+	FingerprintDHCPParamList   = "dhcp_opt55" // parameter request list
+	FingerprintDHCPVendorClass = "dhcp_opt60" // vendor class identifier
+)

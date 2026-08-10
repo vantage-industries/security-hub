@@ -269,7 +269,7 @@ func (h *DeviceHandler) Enroll(c echo.Context) error {
 	}
 	cred, err := h.deps.Device.Enroll(c.Request().Context(), service.EnrollRequest{
 		DisplayName: req.DisplayName, MAC: req.MAC, Notes: req.Notes,
-		PSK: req.PSK, Actor: actor(c),
+		PSK: req.PSK, NeedsInternetForSetup: req.NeedsInternetForSetup, Actor: actor(c),
 	})
 	if err != nil {
 		return translate(err)
@@ -313,7 +313,8 @@ func (h *DeviceHandler) RotatePSK(c echo.Context) error {
 		}
 	}
 	cred, err := h.deps.Device.RotatePSK(c.Request().Context(), service.RotatePSKRequest{
-		DeviceID: c.Param("id"), PSK: req.PSK, Actor: actor(c),
+		DeviceID: c.Param("id"), PSK: req.PSK,
+		NeedsInternetForSetup: req.NeedsInternetForSetup, Actor: actor(c),
 	})
 	if err != nil {
 		return translate(err)

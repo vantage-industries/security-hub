@@ -8,23 +8,17 @@ Conflicts=vantageos-router.service
 [Service]
 Type=exec
 WorkingDirectory=/etc/securityhub
+Environment=SECURITYHUB_DATABASE_PATH=/var/lib/securityhub/securityhub.db
 ExecStart=/usr/bin/security_hub
 Restart=on-failure
 RestartSec=5s
-# Not root. CAP_NET_ADMIN applies the ruleset and the window sets; CAP_SYS_BOOT
-# is what POST /system/reboot and the factory reset need. Nothing else is
-# granted, and NoNewPrivileges stops the exec'd nft/hostapd_cli/systemctl
-# regaining anything.
 User=securityhub
 Group=securityhub
 AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_BOOT
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_BOOT
 NoNewPrivileges=yes
-
-# The database, the rendered generations and the two files the API owns. Every
-# other path is read-only or invisible.
 StateDirectory=securityhub
-ReadWritePaths=/var/lib/securityhub /etc/dnsmasq.d /etc/hostapd /tmp
+ReadWritePaths=/var/lib/securityhub /tmp
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=no

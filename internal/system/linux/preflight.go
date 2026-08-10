@@ -34,7 +34,7 @@ func (p *PreflightReporter) Preflight(ctx context.Context) (system.PreflightRepo
 
 	pathExists := make(map[string]bool, 4)
 	for _, path := range []string{
-		p.paths.DnsmasqLeases, p.paths.SuricataEve, p.paths.HostapdControl,
+		p.paths.DnsmasqLeases, p.paths.SuricataEve, p.paths.HostapdControl, p.paths.DnsmasqLog,
 		reservationDir(p.paths.DnsmasqReservations),
 	} {
 		if path == "" {

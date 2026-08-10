@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"security-hub/internal/models"
@@ -31,7 +30,10 @@ func (m *HostapdManager) RegisterPSK(ctx context.Context, deviceID, passphrase s
 	if n := len(passphrase); n < 8 || n > 63 {
 		return "", fmt.Errorf("mock hostapd: passphrase must be 8..63 characters, got %d", n)
 	}
-	pskID := uuid.NewString()
+	pskID, err := system.NewPSKID()
+	if err != nil {
+		return "", err
+	}
 	slog.InfoContext(ctx, "mock hostapd: registered PSK", "device_id", deviceID, "psk_id", pskID)
 	return pskID, nil
 }

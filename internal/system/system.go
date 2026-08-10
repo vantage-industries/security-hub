@@ -96,6 +96,28 @@ type OUIResolver interface {
 	Lookup(ctx context.Context, mac string) (vendor string, randomized bool, err error)
 }
 
+type DNSQuery struct {
+	At       time.Time
+	ClientIP string
+	Domain   string
+}
+
+type DHCPFingerprint struct {
+	At     time.Time
+	MAC    string
+	Source string // dhcp_opt55|dhcp_opt60
+	Value  string
+}
+
+type ResolverObservations struct {
+	Queries      []DNSQuery
+	Fingerprints []DHCPFingerprint
+}
+
+type ResolverLogReader interface {
+	Observations(ctx context.Context, since time.Time, limit int) (ResolverObservations, error)
+}
+
 type SecretProvider interface {
 	DeviceKey(ctx context.Context, purpose string) ([]byte, error)
 }

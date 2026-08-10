@@ -325,30 +325,31 @@ func renderForwardRule(rule models.FirewallRule, vlans map[uint]models.VLAN, dev
 	default: // egress, inter_vlan
 		src = scopeExpr("saddr", rule, vlans, deviceAddr)
 		dst = zoneExpr("daddr", rule.DstZone, vlans, hasLANSet)
+		if rule.Direction == models.DirectionInterVLAN && dst == "" && hasLANSet {
+			dst = "ip daddr @lan_subnets"
+		}
 	}
 
 	proto := protocolExpr(rule.Protocol, rule.DstPort)
 
-	// A timed grant is rendered as a set membership test rather than a literal address. The
-	// rule is then permanent and the *membership* expires, which is the whole point: the kernel
-	// owns the countdown, so a hung process cannot leave a device with indefinite internet.
-	if rule.ExpiresAt != nil && rule.Scope == models.ScopeDevice && rule.DeviceID != nil {
-		if vlan, ok := windowVLANFor(rule, vlans, deviceAddr); ok {
-			parts := []string{}
-			if src := fmt.Sprintf("iifname %q", vlan.InterfaceName); vlan.InterfaceName != "" {
-				parts = append(parts, src)
-			}
-			parts = append(parts,
-				fmt.Sprintf("ip saddr @%s_window", vlan.Name),
-				string(rule.Action),
-				"comment", strconv.Quote(fmt.Sprintf("rule:%d origin:%s timed window", rule.ID, rule.Origin)))
-			return strings.Join(parts, " ")
-		}
-	}
-
 	comment := fmt.Sprintf("rule:%d origin:%s", rule.ID, rule.Origin)
 	if rule.DstDomain != "" {
 		comment += " domain:" + rule.DstDomain
+	}
+
+	// A timed grant matches set membership instead of the literal address, so the rule is
+	// permanent and the *membership* expires: the kernel owns the countdown, and a hung process
+	// cannot leave a device with indefinite internet. Only the source match is substituted —
+	// destination, protocol and port still constrain the grant, or a window meant for a vendor
+	// cloud would accept everything the device sends, every other segment included.
+	if isTimedWindow(rule) {
+		if vlan, ok := windowVLANFor(rule, vlans, deviceAddr); ok {
+			src = fmt.Sprintf("ip saddr @%s_window", vlan.Name)
+			if vlan.InterfaceName != "" {
+				src = fmt.Sprintf("iifname %q %s", vlan.InterfaceName, src)
+			}
+			comment += " timed window"
+		}
 	}
 
 	parts := make([]string, 0, 6)
@@ -502,6 +503,16 @@ func segmentUsesWindows(vlan models.VLAN, rules []models.FirewallRule) bool {
 		}
 	}
 	return false
+}
+
+// isTimedWindow reports whether a rule is a timed grant the renderer should express as set
+// membership. Ingress is excluded: there the rule's own scope is the *destination*, so
+// substituting a source set would match the wrong side of the flow.
+func isTimedWindow(rule models.FirewallRule) bool {
+	return rule.ExpiresAt != nil &&
+		rule.Scope == models.ScopeDevice &&
+		rule.DeviceID != nil &&
+		rule.Direction != models.DirectionIngress
 }
 
 // windowVLANFor resolves the segment a timed grant belongs to, by matching the rule's address

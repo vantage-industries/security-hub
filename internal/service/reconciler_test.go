@@ -262,13 +262,19 @@ func TestRollbackHoldSuspendsConvergence(t *testing.T) {
 	deps := newDeps(t, db)
 	rec := startReconciler(t, deps)
 
-	first := bumpDesired(t, db)
-	rec.Kick()
-	second := bumpDesired(t, db)
-	rec.Kick()
-
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
+
+	// Each generation is awaited before the next is raised. Kicking twice in a burst lets the
+	// reconciler coalesce them into a single pass — which it is designed to do — leaving the
+	// first generation never recorded and nothing for the rollback below to replay.
+	first := bumpDesired(t, db)
+	rec.Kick()
+	if outcome := rec.AwaitApplied(ctx, first); outcome.Status != service.SyncApplied {
+		t.Fatalf("first convergence failed: %+v", outcome)
+	}
+	second := bumpDesired(t, db)
+	rec.Kick()
 	if outcome := rec.AwaitApplied(ctx, second); outcome.Status != service.SyncApplied {
 		t.Fatalf("setup convergence failed: %+v", outcome)
 	}

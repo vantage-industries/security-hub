@@ -39,12 +39,14 @@ func newLinux(opts Options) (system.Set, error) {
 		HostapdControl: opts.Paths.HostapdControl,
 
 		DnsmasqReservations: opts.Paths.DnsmasqReservations,
+		DnsmasqLog:          opts.Paths.DnsmasqLog,
 	})
 	set.Control = linux.NewController(run, opts.Hostname, opts.DBPath, opts.Version)
 
 	set.Hostapd = linux.NewHostapd(run, opts.Paths.HostapdControl, opts.HostapdInterface, opts.Paths.HostapdPSKFile)
 	set.DHCP = linux.NewDHCP(opts.DB, run, opts.Paths.DnsmasqLeases, opts.Paths.DnsmasqReservations)
 	set.Suricata = linux.NewSuricata(run, opts.Paths.SuricataEve)
+	set.Resolver = linux.NewResolverLog(opts.Paths.DnsmasqLog)
 	set.Windows = linux.NewNftWindows(run, opts.DB, opts.NftFamily, opts.NftTable)
 
 	set.Firewall = linux.NewFirewall(set.Firewall, run, linux.FirewallOptions{

@@ -1,0 +1,75 @@
+# SecurityHub API configuration.
+# Every key is overridable by environment variable, upper-cased and underscore-separated,
+# prefixed SECURITYHUB_ — e.g. SECURITYHUB_SERVER_PORT, SECURITYHUB_AUTH_SESSION_IDLE_MINUTES.
+
+# development | production. Guards `make seed-dev`, which refuses to run outside development.
+environment: production
+
+server:
+  host: 127.0.0.1
+  port: 8080
+  read_timeout_seconds: 15
+  write_timeout_seconds: 30
+  shutdown_timeout_seconds: 10
+  body_limit: 1M
+
+database:
+  path: /var/lib/securityhub/securityhub.db
+
+cors:
+  allowed_origins:
+    - http://localhost:5173
+    - http://localhost:3000
+
+auth:
+  session_idle_minutes: 30
+  session_absolute_hours: 12
+  login_timing_floor_ms: 750
+  # Per-account lockout.
+  lockout_threshold: 10
+  lockout_minutes: 15
+  backoff_after_failures: 3
+  password_min_length: 12
+  password_max_length: 256
+  rate_limit:
+    login_per_minute: 10
+    login_per_hour: 60
+
+audit:
+  retention_days: 365
+
+system:
+  backend: linux
+  hostapd_interface: wlan1
+  nft_family: inet
+  nft_table: securityhub
+  retire_nft_family: ip
+  retire_nft_table: vantageos
+  firewall_generation_dir: /var/lib/securityhub/generations
+  firewall_confirm_seconds: 60
+  reconcile_wait_ms: 2000
+  reconcile_interval_seconds: 30
+  observe_interval_seconds: 15
+  paths:
+    dnsmasq_leases: /var/lib/misc/dnsmasq.leases
+    dnsmasq_reservations: /var/lib/securityhub/rendered/reservations
+    suricata_eve: /var/log/suricata/eve.json
+    hostapd_control: /var/run/hostapd
+    hostapd_psk_file: /var/lib/securityhub/rendered/wpa-psk
+
+network:
+  wan_interface: eth0
+  dns_interception: true
+  management_interfaces:
+    - tailscale0
+  management_vlan: 10
+  management_ports:
+    - 22
+    - 443
+  ids_queue: 0
+
+secrets:
+  # Set on the appliance, once, and never rotated: it derives the AES key that encrypts TOTP
+  # secrets at rest, so a new value makes every enrolled authenticator undecryptable. Generate
+  # with `od -An -tx1 -N32 /dev/urandom | tr -d " \n"`. Never commit the real value.
+  device_key: ""

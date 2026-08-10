@@ -3,16 +3,22 @@ package linux
 import (
 	"strings"
 	"testing"
+
+	"security-hub/internal/system"
 )
 
+func failOnWarn(t *testing.T) func(string, error) {
+	t.Helper()
+	return func(pskID string, reason error) {
+		t.Errorf("entry %s was skipped unexpectedly: %v", pskID, reason)
+	}
+}
+
 func TestRenderPSKFile(t *testing.T) {
-	out, err := RenderPSKFile([]PSKEntry{
+	out := RenderPSKFile([]PSKEntry{
 		{PSKID: "psk-laptop", VLANID: 10, Passphrase: "correct-horse-battery"},
 		{PSKID: "psk-tapo", VLANID: 50, Passphrase: "another-good-secret"},
-	})
-	if err != nil {
-		t.Fatalf("RenderPSKFile: %v", err)
-	}
+	}, failOnWarn(t))
 
 	// hostapd reads keyid back on association, which is what identifies the device; vlanid is
 	// what dynamic_vlan=2 acts on.
@@ -29,7 +35,7 @@ func TestRenderPSKFile(t *testing.T) {
 // A newline in a passphrase would inject an arbitrary extra entry — a credential granted a
 // segment nobody assigned it. Rejecting beats escaping: there is no legitimate WPA passphrase
 // containing one.
-func TestRenderPSKFileRejectsInjection(t *testing.T) {
+func TestRenderPSKFileSkipsUnrenderableEntries(t *testing.T) {
 	for name, entry := range map[string]PSKEntry{
 		"newline in passphrase": {PSKID: "psk-a", VLANID: 10, Passphrase: "good-secret\nvlanid=10 keyid=evil 00:00:00:00:00:00 hunter2000"},
 		"space in keyid":        {PSKID: "psk a", VLANID: 10, Passphrase: "good-secret-here"},
@@ -38,9 +44,64 @@ func TestRenderPSKFileRejectsInjection(t *testing.T) {
 		"passphrase too long":   {PSKID: "psk-a", VLANID: 10, Passphrase: strings.Repeat("x", 64)},
 		"no vlan":               {PSKID: "psk-a", VLANID: 0, Passphrase: "good-secret-here"},
 		"no keyid":              {PSKID: "", VLANID: 10, Passphrase: "good-secret-here"},
+		"keyid too long":        {PSKID: strings.Repeat("k", maxKeyIDLen+1), VLANID: 10, Passphrase: "good-secret-here"},
 	} {
-		if _, err := RenderPSKFile([]PSKEntry{entry}); err == nil {
-			t.Errorf("%s: expected the render to fail rather than write it", name)
+		var warned int
+		out := RenderPSKFile([]PSKEntry{entry}, func(string, error) { warned++ })
+		if strings.Contains(out, "vlanid=") {
+			t.Errorf("%s: expected the entry to be skipped, got:\n%s", name, out)
+		}
+		if warned != 1 {
+			t.Errorf("%s: warned %d times, want exactly one naming the reason", name, warned)
+		}
+	}
+}
+
+// One entry hostapd would choke on must not cost every other device its credential: the render
+// keeps going and the file still carries the rest.
+func TestRenderPSKFileKeepsValidEntriesAlongsideABadOne(t *testing.T) {
+	var skippedIDs []string
+	out := RenderPSKFile([]PSKEntry{
+		{PSKID: "psk-good", VLANID: 10, Passphrase: "correct-horse-battery"},
+		{PSKID: "1d5da2df-e4d5-494e-8061-b6a563c5531c", VLANID: 5, Passphrase: "another-good-secret"},
+	}, func(pskID string, _ error) { skippedIDs = append(skippedIDs, pskID) })
+
+	if want := "vlanid=10 keyid=psk-good 00:00:00:00:00:00 correct-horse-battery"; !strings.Contains(out, want) {
+		t.Errorf("the valid entry was lost with the invalid one:\n%s", out)
+	}
+	if strings.Contains(out, "1d5da2df") {
+		t.Errorf("the over-long keyid was rendered:\n%s", out)
+	}
+	if len(skippedIDs) != 1 || skippedIDs[0] != "1d5da2df-e4d5-494e-8061-b6a563c5531c" {
+		t.Errorf("skipped %v, want only the over-long keyid", skippedIDs)
+	}
+}
+
+// The 36-character UUID that crash-looped hostapd 26 times on the appliance: KEYID_LEN is a
+// 32-byte buffer, and an id that overruns it is a fatal config-parse error, not a skipped line.
+func TestValidateKeyIDRejectsUUID(t *testing.T) {
+	if err := validateKeyID("1d5da2df-e4d5-494e-8061-b6a563c5531c"); err == nil {
+		t.Fatal("a 36-character UUID keyid was accepted; hostapd would refuse to start")
+	}
+	if err := validateKeyID(strings.Repeat("k", maxKeyIDLen)); err != nil {
+		t.Errorf("%d characters is within hostapd's limit, but: %v", maxKeyIDLen, err)
+	}
+	if err := validateKeyID(strings.Repeat("k", maxKeyIDLen+1)); err == nil {
+		t.Errorf("%d characters was accepted, one past hostapd's limit", maxKeyIDLen+1)
+	}
+}
+
+// system.NewPSKID pins its own length and alphabet; what it cannot pin from there is that the
+// renderer on this side agrees. An id the generator calls valid and the renderer then skips
+// would drop a freshly enrolled device out of the psk file with only a warning.
+func TestNewPSKIDPassesTheRenderersOwnCheck(t *testing.T) {
+	for i := 0; i < 100; i++ {
+		id, err := system.NewPSKID()
+		if err != nil {
+			t.Fatalf("NewPSKID: %v", err)
+		}
+		if err := validateKeyID(id); err != nil {
+			t.Fatalf("NewPSKID produced %q, which the renderer rejects: %v", id, err)
 		}
 	}
 }
@@ -50,14 +111,8 @@ func TestRenderPSKFileIsOrderIndependent(t *testing.T) {
 		{PSKID: "psk-b", VLANID: 10, Passphrase: "secret-number-one"},
 		{PSKID: "psk-a", VLANID: 50, Passphrase: "secret-number-two"},
 	}
-	first, err := RenderPSKFile(a)
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	second, err := RenderPSKFile([]PSKEntry{a[1], a[0]})
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
+	first := RenderPSKFile(a, failOnWarn(t))
+	second := RenderPSKFile([]PSKEntry{a[1], a[0]}, failOnWarn(t))
 	if first != second {
 		t.Error("reordering the input changed the output; the writer could not skip a no-op reload")
 	}
@@ -67,14 +122,19 @@ func TestRenderPSKFileIsOrderIndependent(t *testing.T) {
 // but never secrets. Convergence therefore means reading them back, and a round trip that loses
 // one would lock that device off the network.
 func TestPSKFileRoundTrip(t *testing.T) {
-	entries := []PSKEntry{
-		{PSKID: "psk-laptop", VLANID: 10, Passphrase: "correct-horse-battery"},
-		{PSKID: "psk-tapo", VLANID: 50, Passphrase: "another good secret"},
-	}
-	rendered, err := RenderPSKFile(entries)
+	first, err := system.NewPSKID()
 	if err != nil {
-		t.Fatalf("RenderPSKFile: %v", err)
+		t.Fatalf("NewPSKID: %v", err)
 	}
+	second, err := system.NewPSKID()
+	if err != nil {
+		t.Fatalf("NewPSKID: %v", err)
+	}
+	entries := []PSKEntry{
+		{PSKID: first, VLANID: 10, Passphrase: "correct-horse-battery"},
+		{PSKID: second, VLANID: 50, Passphrase: "another good secret"},
+	}
+	rendered := RenderPSKFile(entries, failOnWarn(t))
 
 	secrets := ParsePSKFile(rendered)
 	for _, e := range entries {

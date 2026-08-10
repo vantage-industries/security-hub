@@ -351,10 +351,6 @@ definitions:
       is_active:
         type: boolean
       is_connected:
-        description: |-
-          IsConnected is observed — an open association hostapd reports — and is distinct from
-          IsActive, which is the administrative flag. Most IoT hardware sleeps, so an enabled device
-          is usually not connected.
         type: boolean
       is_static_ip:
         type: boolean
@@ -412,13 +408,15 @@ definitions:
         type: string
       mac:
         type: string
+      needs_internet_for_setup:
+        description: |-
+          NeedsInternetForSetup grants a timed window in quarantine when the device first connects,
+          for hardware that cannot complete its own pairing without reaching a vendor cloud.
+        type: boolean
       notes:
         maxLength: 2048
         type: string
       psk:
-        description: |-
-          PSK is optional: omit it and the appliance generates a typable key at the configured
-          length. Supply one for a device whose vendor app will not accept anything else.
         maxLength: 63
         minLength: 8
         type: string
@@ -1020,6 +1018,11 @@ definitions:
     type: object
   RotatePSKRequest:
     properties:
+      needs_internet_for_setup:
+        description: |-
+          NeedsInternetForSetup re-arms the startup window: a factory-reset device being re-paired
+          has the same first-run need as a new one.
+        type: boolean
       psk:
         maxLength: 63
         minLength: 8
@@ -1226,9 +1229,6 @@ definitions:
         minimum: 0
         type: integer
       device_psk_length:
-        description: |-
-          DevicePSKLength is bounded by WPA (8..63); the service additionally refuses a length that
-          would fall below min_psk_entropy.
         maximum: 63
         minimum: 8
         type: integer
@@ -1319,13 +1319,8 @@ definitions:
       channel:
         type: integer
       device_psk_length:
-        description: |-
-          DevicePSKLength is how many characters a generated device passphrase has. The ceiling is
-          human: someone types this into a camera's setup app.
         type: integer
       min_psk_entropy:
-        description: MinPSKEntropy bounds DevicePSKLength rather than being checked
-          per key.
         type: integer
       pmf_enabled:
         type: boolean

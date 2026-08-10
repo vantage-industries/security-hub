@@ -502,3 +502,108 @@ func TestRenderDNSInterceptionDisabled(t *testing.T) {
 		t.Error("masquerade was dropped along with DNS interception")
 	}
 }
+
+func windowFixture(t *testing.T) (*gorm.DB, service.Deps, models.FirewallRule) {
+	t.Helper()
+
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+	deps := newDeps(t, db)
+	rec := startReconciler(t, deps)
+
+	classification := service.NewClassificationService(deps, rec)
+	if _, err := classifyUnderDeadline(t, classification, service.ClassifyRequest{
+		DeviceID: device.ID, TargetVLANID: models.VLANIoT, By: models.ByUser, Actor: testActor(),
+	}); err != nil {
+		t.Fatalf("seed classification: %v", err)
+	}
+
+	rule, err := service.NewDeviceService(deps, rec).
+		GrantInternetWindow(context.Background(), device.ID, 15, testActor())
+	if err != nil {
+		t.Fatalf("GrantInternetWindow: %v", err)
+	}
+	return db, deps, rule
+}
+
+func TestTimedWindowOutranksTheProfileDropItExcepts(t *testing.T) {
+	_, deps, _ := windowFixture(t)
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	forward := chainBody(t, ruleset, "chain forward {")
+
+	window := strings.Index(forward, "@iot_window")
+	if window < 0 {
+		t.Fatalf("no timed window rendered at all:\n%s", forward)
+	}
+	// Any drop constraining this segment above the window would shadow it.
+	for _, line := range strings.Split(forward[:window], "\n") {
+		if strings.Contains(line, `iifname "br-vlan50"`) && strings.Contains(line, " drop") {
+			t.Errorf("a drop for the segment precedes its timed window, making the grant "+
+				"unreachable:\n%s\nwindow at offset %d", line, window)
+		}
+	}
+}
+
+// TestTimedWindowIsConstrainedToItsDestination pins the second half of the same defect. The
+// window branch built its line from scratch — interface, set membership, action — and dropped
+// DstZone, Protocol and DstPort on the floor, so a grant meant for a vendor cloud accepted
+// everything the device sent, every other segment included. Fixing the priority without this
+// would have converted dead code into a lateral-movement hole.
+func TestTimedWindowIsConstrainedToItsDestination(t *testing.T) {
+	_, deps, _ := windowFixture(t)
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	forward := chainBody(t, ruleset, "chain forward {")
+
+	var line string
+	for _, l := range strings.Split(forward, "\n") {
+		if strings.Contains(l, "@iot_window") {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		t.Fatalf("no timed window rendered:\n%s", forward)
+	}
+	// DstZone is "internet", which is "not any local subnet".
+	if !strings.Contains(line, "ip daddr != @lan_subnets") {
+		t.Errorf("timed window carries no destination constraint, so it accepts traffic to "+
+			"every other segment as well as the internet:\n%s", line)
+	}
+}
+
+// TestInterVLANRuleDoesNotBlockAllEgress pins a rule that read correctly and behaved as something
+// much broader. Direction inter_vlan with DstZone "any" rendered as a bare `iifname X drop`,
+// because "any" contributes no match and inter_vlan was handled identically to egress — so a rule
+// commented "no lateral movement" dropped internet egress too and shadowed every rule below it.
+func TestInterVLANRuleDoesNotBlockAllEgress(t *testing.T) {
+	_, deps, _ := windowFixture(t)
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	forward := chainBody(t, ruleset, "chain forward {")
+
+	for _, line := range strings.Split(forward, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, `iifname "br-vlan50"`) || !strings.Contains(trimmed, "origin:profile") {
+			continue
+		}
+		// A segment-wide drop with no destination and no protocol match is a total egress block.
+		if strings.HasPrefix(trimmed, `iifname "br-vlan50" drop`) {
+			t.Errorf("inter_vlan rule rendered as an unconditional segment drop:\n%s", trimmed)
+		}
+	}
+	if !strings.Contains(forward, `iifname "br-vlan50" ip daddr @lan_subnets drop`) {
+		t.Errorf("inter_vlan rule lost its LAN destination, so lateral movement is no longer "+
+			"what it constrains:\n%s", forward)
+	}
+}

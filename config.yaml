@@ -52,10 +52,11 @@ system:
   observe_interval_seconds: 15
   paths:
     dnsmasq_leases: /var/lib/misc/dnsmasq.leases
-    dnsmasq_reservations: /etc/dnsmasq.d/securityhub-reservations
+    dnsmasq_reservations: /var/lib/securityhub/dnsmasq-reservations
     suricata_eve: /var/log/suricata/eve.json
+    dnsmasq_log: /var/log/dnsmasq.log
     hostapd_control: /var/run/hostapd
-    hostapd_psk_file: /etc/hostapd/securityhub-wpa-psk
+    hostapd_psk_file: /var/lib/securityhub/wpa-psk
 
 network:
   wan_interface: eth0

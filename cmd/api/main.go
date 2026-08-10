@@ -27,7 +27,7 @@ import (
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.4.0-mockup"
+const version = "0.5.0"
 
 //	@title SecurityHub API
 //	@version 0.4.0-mockup
@@ -201,6 +201,7 @@ func run() error {
 		Windows:   sys.Windows,
 		OUI:       sys.OUI,
 		Suricata:  sys.Suricata,
+		Resolver:  sys.Resolver,
 		Control:   sys.Control,
 		Preflight: sys.Preflight,
 	}

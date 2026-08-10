@@ -13,6 +13,7 @@ type Paths struct {
 	SuricataEve         string // eve.json, tailed by SuricataReader.RecentEvents
 	HostapdControl      string // hostapd control socket directory, used by hostapd_cli
 	DnsmasqReservations string
+	DnsmasqLog          string // dnsmasq log-queries/log-dhcp output, read by ResolverLogReader
 }
 
 var optionalBinaries = map[string]string{
@@ -84,16 +85,24 @@ func BuildPreflightChecks(
 		}
 	}
 
-	for _, p := range []struct{ path, gates string }{
-		{paths.DnsmasqLeases, "DHCPManager.ActiveLeases reads this lease file"},
-		{paths.SuricataEve, "SuricataReader.RecentEvents tails this log"},
-		{paths.HostapdControl, "hostapd_cli talks to this control socket directory"},
-		{reservationDir(paths.DnsmasqReservations), "the DHCP reservation file is written into this directory"},
+	for _, p := range []struct {
+		path, gates string
+		optional    bool
+	}{
+		{path: paths.DnsmasqLeases, gates: "DHCPManager.ActiveLeases reads this lease file"},
+		{path: paths.SuricataEve, gates: "SuricataReader.RecentEvents tails this log"},
+		{path: paths.HostapdControl, gates: "hostapd_cli talks to this control socket directory"},
+		{path: reservationDir(paths.DnsmasqReservations), gates: "the DHCP reservation file is written into this directory"},
+		{path: paths.DnsmasqLog, optional: true,
+			gates: "ResolverLogReader reads it for DNS and DHCP fingerprints; needs log-queries, " +
+				"log-dhcp and log-facility in the dnsmasq config"},
 	} {
 		if p.path == "" {
 			continue
 		}
-		c := system.PreflightCheck{Name: "path:" + p.path, Kind: "path", OK: pathExists[p.path]}
+		c := system.PreflightCheck{
+			Name: "path:" + p.path, Kind: "path", OK: pathExists[p.path], Optional: p.optional,
+		}
 		if !c.OK {
 			c.Detail = "not found — " + p.gates + "; fix system.paths in config if the image uses another location"
 		}

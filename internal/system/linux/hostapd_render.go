@@ -2,8 +2,11 @@ package linux
 
 import (
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
+
+	"security-hub/internal/system"
 )
 
 type PSKEntry struct {
@@ -14,17 +17,20 @@ type PSKEntry struct {
 
 const wildcardMAC = "00:00:00:00:00:00"
 
-func RenderPSKFile(entries []PSKEntry) (string, error) {
+const maxKeyIDLen = system.MaxPSKIDLen
+
+func RenderPSKFile(entries []PSKEntry, warn func(pskID string, reason error)) string {
+	if warn == nil {
+		warn = func(pskID string, reason error) {
+			slog.Warn("hostapd: psk entry skipped", "psk_id", pskID, "reason", reason)
+		}
+	}
+
 	lines := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if err := validatePassphrase(e.Passphrase); err != nil {
-			return "", fmt.Errorf("psk %s: %w", e.PSKID, err)
-		}
-		if err := validateKeyID(e.PSKID); err != nil {
-			return "", err
-		}
-		if e.VLANID == 0 {
-			return "", fmt.Errorf("psk %s has no vlan; hostapd would place its station nowhere", e.PSKID)
+		if err := validateEntry(e); err != nil {
+			warn(e.PSKID, err)
+			continue
 		}
 		lines = append(lines, fmt.Sprintf("vlanid=%d keyid=%s %s %s",
 			e.VLANID, e.PSKID, wildcardMAC, e.Passphrase))
@@ -37,7 +43,7 @@ func RenderPSKFile(entries []PSKEntry) (string, error) {
 		b.WriteString(line)
 		b.WriteString("\n")
 	}
-	return b.String(), nil
+	return b.String()
 }
 
 func ParsePSKFile(text string) map[string]string {
@@ -74,9 +80,26 @@ func validatePassphrase(p string) error {
 	return nil
 }
 
+func validateEntry(e PSKEntry) error {
+	if err := validateKeyID(e.PSKID); err != nil {
+		return err
+	}
+	if err := validatePassphrase(e.Passphrase); err != nil {
+		return err
+	}
+	if e.VLANID == 0 {
+		return fmt.Errorf("no vlan; hostapd would place its station nowhere")
+	}
+	return nil
+}
+
 func validateKeyID(id string) error {
 	if id == "" {
 		return fmt.Errorf("psk entry has no keyid; the API could not tell which device connected")
+	}
+	if len(id) > maxKeyIDLen {
+		return fmt.Errorf("keyid %q is %d characters; hostapd accepts at most %d and refuses to "+
+			"start otherwise", id, len(id), maxKeyIDLen)
 	}
 	for _, r := range id {
 		switch {
