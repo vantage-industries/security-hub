@@ -513,6 +513,11 @@ func (h *NetworkHandler) RollbackFirewall(c echo.Context) error {
 // @Description	Requires `wifi:read`. There is exactly one SSID by design: an SSID per VLAN would break the
 // @Description	reclassification flow, since a device would have to be reconfigured to move between segments. Segment
 // @Description	assignment comes from the device's PSK instead.
+// @Description
+// @Description	`radio` reports what hostapd is actually configured with, which this API reads and never writes —
+// @Description	hostapd has no `conf.d` and its config belongs to the image. When `radio.in_sync` is false,
+// @Description	`radio.divergent_fields` names what the record gets wrong; the SSID matters most, because device
+// @Description	enrolment tells the installer to join the *recorded* one.
 // @Tags			wifi
 // @Produce		json
 // @Success		200	{object}	dto.WiFiSettings
@@ -522,28 +527,21 @@ func (h *NetworkHandler) RollbackFirewall(c echo.Context) error {
 // @Security		CookieAuth
 // @Router			/wifi/settings [get]
 func (h *NetworkHandler) GetWiFi(c echo.Context) error {
-	settings, err := h.deps.Network.GetWiFiSettings(c.Request().Context())
+	report, err := h.deps.Network.WiFiReport(c.Request().Context())
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.NewWiFiSettings(settings))
+	return c.JSON(http.StatusOK, dto.NewWiFiReport(report))
 }
 
-// @Summary		Update the radio configuration
-// @Description	Requires `wifi:update`. Omitting a field leaves it alone. Combinations that would weaken the radio
-// @Description	are rejected — notably requiring protected management frames while disabling them.
-// @Tags			wifi
-// @Accept			json
-// @Produce		json
-// @Param			request	body		dto.UpdateWiFiRequest	true	"Fields to change"
-// @Success		200		{object}	dto.WiFiSettings
-// @Failure		400		{object}	dto.ErrorResponse	"invalid_wifi_settings or validation_failed"
-// @Failure		401		{object}	dto.ErrorResponse	"unauthenticated"
-// @Failure		403		{object}	dto.ErrorResponse	"permission_denied or csrf_token_invalid"
-// @Failure		404		{object}	dto.ErrorResponse	"wifi_not_configured"
-// @Security		CookieAuth
-// @Security		CSRFToken
-// @Router			/wifi/settings [patch]
+// UpdateWiFi is NOT routed — see registerWiFiRoutes. The swaggo annotations are deliberately
+// absent with it: an endpoint documented but unregistered is the same lie this whole path was
+// fixed for. It survives because the service half it calls is real and tested; wiring it back up
+// is one line in routes.go plus restoring the annotations.
+//
+// Only `ssid`, `min_psk_entropy` and `device_psk_length` are writable. `security_mode`,
+// `pmf_enabled`, `pmf_required`, `channel` and `band` are refused with `wifi_radio_read_only` —
+// they live in hostapd's own config, which belongs to the image.
 func (h *NetworkHandler) UpdateWiFi(c echo.Context) error {
 	var req dto.UpdateWiFiRequest
 	if err := middleware.Bind(c, &req); err != nil {

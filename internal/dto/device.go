@@ -31,6 +31,7 @@ type Device struct {
 	IPAddress   string   `json:"ip_address,omitempty"`
 	IPAddresses []string `json:"ip_addresses,omitempty"`
 	IsStaticIP  bool     `json:"is_static_ip"`
+	ReservedIP  string   `json:"reserved_ip,omitempty"`
 
 	MACs []DeviceMAC `json:"macs,omitempty"`
 }
@@ -79,6 +80,10 @@ func NewDevice(d models.Device) Device {
 	}
 	if !since.IsZero() {
 		device.ConnectedAt = TimestampPtr(&since)
+	}
+
+	if d.ReservedIP != nil {
+		device.ReservedIP = *d.ReservedIP
 	}
 
 	for _, lease := range d.Leases {

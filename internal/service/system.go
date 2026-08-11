@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -132,7 +133,6 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 	if report, err := s.deps.Preflight.Preflight(ctx); err == nil {
 		status.Preflight = report
 	} else {
-		// A failed probe is itself a finding worth surfacing, not a reason to fail the status.
 		status.Preflight = system.PreflightReport{
 			Backend: "unknown",
 			Checks: []system.PreflightCheck{{
@@ -142,8 +142,44 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 		}
 		status.Preflight.Finalize(nowUTC())
 	}
+	status.Preflight.Checks = append(status.Preflight.Checks, s.radioCheck(ctx))
+	status.Preflight.Finalize(nowUTC())
 
 	return status, nil
+}
+
+func (s *SystemService) radioCheck(ctx context.Context) system.PreflightCheck {
+	check := system.PreflightCheck{Name: "hostapd:ssid", Kind: "radio", Optional: true}
+
+	var recorded models.WiFiSettings
+	if err := s.deps.DB.WithContext(ctx).First(&recorded, models.WiFiSettingsID).Error; err != nil {
+		check.Detail = "no recorded radio settings to compare: " + err.Error()
+		return check
+	}
+
+	radio, err := s.deps.Hostapd.RadioSettings(ctx)
+	switch {
+	case err != nil:
+		check.Detail = "could not read hostapd's configuration: " + err.Error()
+		return check
+	case !radio.Readable:
+		check.Detail = "hostapd's configuration is unreadable, so a stale SSID cannot be " +
+			"detected here: " + radio.Unreadable
+		return check
+	}
+
+	divergent := RadioDivergence(recorded, radio)
+	if len(divergent) == 0 {
+		check.OK = true
+		check.Detail = "the record agrees with " + radio.ConfigPath
+		return check
+	}
+	check.Detail = fmt.Sprintf(
+		"%s declares ssid=%q; the API records %q and enrolment gives that one to installers "+
+			"(diverging: %s). This API does not write hostapd's config — correct the record or the "+
+			"image, whichever is wrong",
+		radio.ConfigPath, radio.SSID, recorded.SSID, strings.Join(divergent, ", "))
+	return check
 }
 
 func (s *SystemService) FactoryReset(ctx context.Context, actor auth.Actor) error {

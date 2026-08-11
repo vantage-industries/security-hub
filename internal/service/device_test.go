@@ -229,9 +229,18 @@ func TestSetStaticIPValidatesSubnetAndCollision(t *testing.T) {
 	if err := svc.SetStaticIP(ctx, device.ID, "192.168.5.120", testActor()); err != nil {
 		t.Fatalf("valid in-subnet address: %v", err)
 	}
+	// The reservation is recorded on the device; the lease keeps the address actually held, since
+	// dnsmasq only hands the reserved one over at the next lease.
+	reserved, err := repository.GetDevice(db, device.ID)
+	if err != nil {
+		t.Fatalf("reload device: %v", err)
+	}
+	if reserved.ReservedIP == nil || *reserved.ReservedIP != "192.168.5.120" {
+		t.Errorf("reservation not recorded: %v", reserved.ReservedIP)
+	}
 	lease, _ := repository.GetCurrentDeviceLease(db, device.ID)
-	if !lease.IsStatic || lease.IPAddress != "192.168.5.120" {
-		t.Errorf("reservation not applied: %+v", lease)
+	if lease.IPAddress == "192.168.5.120" {
+		t.Error("the lease was rewritten to the reservation; the device has not taken it up yet")
 	}
 
 	// A second device holding an address must block a duplicate reservation.
@@ -389,7 +398,8 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 		t.Errorf("List IPAddress = %q, want 192.168.5.100", got)
 	}
 
-	// A reservation is visible as such, so the UI can distinguish it from a pool address.
+	// A pending reservation is visible as intent without displacing the address in use: the device
+	// answers on 192.168.5.100 until dnsmasq hands over 192.168.5.50, and the view says both.
 	if err := svc.SetStaticIP(ctx, device.ID, "192.168.5.50", testActor()); err != nil {
 		t.Fatalf("set static ip: %v", err)
 	}
@@ -398,8 +408,13 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 		t.Fatalf("get after reservation: %v", err)
 	}
 	view = dto.NewDevice(reserved)
-	if view.IPAddress != "192.168.5.50" || !view.IsStaticIP {
-		t.Errorf("after reservation: IPAddress = %q, IsStaticIP = %v; want 192.168.5.50 and true",
-			view.IPAddress, view.IsStaticIP)
+	if view.IPAddress != "192.168.5.100" {
+		t.Errorf("after reservation: IPAddress = %q, want the held 192.168.5.100", view.IPAddress)
+	}
+	if view.ReservedIP != "192.168.5.50" {
+		t.Errorf("after reservation: ReservedIP = %q, want 192.168.5.50", view.ReservedIP)
+	}
+	if view.IsStaticIP {
+		t.Error("IsStaticIP is true while the reservation has not been taken up")
 	}
 }

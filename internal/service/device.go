@@ -28,6 +28,7 @@ var (
 	ErrIPOutsideSubnet = errors.New("address is outside the device's vlan subnet")
 	ErrIPInUse         = errors.New("address is already leased to another device")
 	ErrNoPSK           = errors.New("device has no active psk")
+	ErrNoReservation   = errors.New("device has no dhcp reservation")
 )
 
 func nowUTC() time.Time { return time.Now().UTC() }
@@ -147,12 +148,9 @@ func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, ac
 			return translateNotFound(err, ErrNoActiveLease)
 		}
 		before := lease.IPAddress
-
-		if err := repository.SetStaticIP(tx, deviceID, ip); err != nil {
-			return translateNotFound(err, ErrNoActiveLease)
+		if err := repository.SetReservedIP(tx, deviceID, ip, lease.IPAddress != ip); err != nil {
+			return translateNotFound(err, ErrDeviceNotFound)
 		}
-		// The reservation reaches dnsmasq through the reconciler, which renders the whole
-		// hostsfile from the static leases after commit — never from inside this transaction.
 		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
 			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
@@ -176,18 +174,22 @@ func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, ac
 
 func (s *DeviceService) ClearStaticIP(ctx context.Context, deviceID string, actor auth.Actor) error {
 	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
-		lease, err := repository.GetCurrentDeviceLease(tx, deviceID)
+		device, err := repository.GetDevice(tx, deviceID)
 		if err != nil {
-			return translateNotFound(err, ErrNoActiveLease)
+			return translateNotFound(err, ErrDeviceNotFound)
 		}
-		if err := repository.ClearStaticIP(tx, deviceID); err != nil {
-			return translateNotFound(err, ErrNoActiveLease)
+		if device.ReservedIP == nil {
+			return ErrNoReservation
+		}
+		released := *device.ReservedIP
+		if err := repository.ClearReservedIP(tx, deviceID); err != nil {
+			return translateNotFound(err, ErrDeviceNotFound)
 		}
 		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
 			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
-		details, err := auth.CanonicalJSON(map[string]any{"released": lease.IPAddress})
+		details, err := auth.CanonicalJSON(map[string]any{"released": released})
 		if err != nil {
 			return err
 		}
@@ -311,6 +313,16 @@ func (s *DeviceService) assertAddressFree(tx *gorm.DB, vid uint, ip, exceptDevic
 		Count(&count).Error
 	if err != nil {
 		return fmt.Errorf("check address availability: %w", err)
+	}
+	if count > 0 {
+		return ErrIPInUse
+	}
+
+	err = tx.Model(&models.Device{}).
+		Where("vlan_id = ? AND reserved_ip = ? AND id <> ?", vid, ip, exceptDeviceID).
+		Count(&count).Error
+	if err != nil {
+		return fmt.Errorf("check reserved addresses: %w", err)
 	}
 	if count > 0 {
 		return ErrIPInUse

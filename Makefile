@@ -62,6 +62,8 @@ install-arm: arm
 	scp -O deploy/securityhub-tmpfiles.conf root@$(HUB):/etc/tmpfiles.d/securityhub.conf
 	ssh root@$(HUB) 'mkdir -p /etc/dnsmasq.d'
 	scp -O deploy/dnsmasq/securityhub.conf root@$(HUB):/etc/dnsmasq.d/securityhub.conf
+	ssh root@$(HUB) 'mkdir -p /etc/logrotate.d'
+	scp -O deploy/logrotate/dnsmasq root@$(HUB):/etc/logrotate.d/dnsmasq
 	@echo
 	@echo "Copied (config untouched). On the hub, as root:"
 	@echo "  systemd-tmpfiles --create"
@@ -71,13 +73,24 @@ install-arm: arm
 	@echo
 	@echo "Then confirm the two ends agree -- GET /system/status, preflight.checks:"
 	@echo "  hostapd:wpa_psk_file and dnsmasq:dhcp-hostsfile must both be ok"
+	@echo "  path:/var/log/dnsmasq.log must be ok -- unreadable means no domains and no"
+	@echo "  fingerprints, which reads as an empty list rather than as an error"
 
+
+# Fixes world hunger
+install-hostapd:
+	ssh root@$(HUB) 'sed -i "s|^wpa_psk_file=.*|wpa_psk_file=/var/lib/securityhub/rendered/wpa-psk|" /etc/hostapd/vantageos-hostapd.conf && systemctl restart vantageos-hostapd.service && systemctl is-active vantageos-hostapd.service'
 
 check-hub-daemons:
-	@echo "hostapd (must name the psk file and the control socket):"
-	@ssh root@$(HUB) 'grep -nE "^(wpa_psk_file|ctrl_interface|ctrl_interface_group)=" /etc/hostapd/*.conf' \
+	@echo "hostapd (want wpa_psk_file=/var/lib/securityhub/rendered/wpa-psk"
+	@echo "         and ctrl_interface=/var/run/hostapd):"
+	@ssh root@$(HUB) 'grep -nE "^(interface|ssid|wpa_psk_file|ctrl_interface|ctrl_interface_group)=" /etc/hostapd/*.conf /etc/hostapd.conf 2>/dev/null' \
  || echo "  MISSING -- no enrolled device can associate, and hostapd_cli cannot run"
-	@echo "dnsmasq (must name the reservations file):"
+	@echo "  The psk line belongs to the wlan1 file (ssid=VantageOS-Setup). /etc/hostapd.conf is a"
+	@echo "  stock leftover on wlan0 that serves nothing and fails to start against the guest AP."
+	@echo "  A path one directory up from rendered/ is the same failure as a missing line:"
+	@echo "  hostapd reads a file nothing writes and reports nothing."
+	@echo "dnsmasq (want dhcp-hostsfile=/var/lib/securityhub/rendered/reservations):"
 	@ssh root@$(HUB) 'grep -rnE "^dhcp-hostsfile=" /etc/dnsmasq.conf /etc/dnsmasq.d/ 2>/dev/null' \
  || echo "  MISSING -- static IPs are recorded and never handed out"
 	@echo "securityhub must be able to read the lease file:"

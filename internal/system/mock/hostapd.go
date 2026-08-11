@@ -52,6 +52,25 @@ func (m *HostapdManager) SyncAssignments(ctx context.Context, assignments []syst
 	return nil
 }
 
+func (m *HostapdManager) RadioSettings(ctx context.Context) (system.RadioSettings, error) {
+	settings := system.RadioSettings{
+		Interface: "wlan1", ConfigPath: "mock", Readable: true,
+	}
+	if m.db == nil {
+		return settings, nil
+	}
+
+	var recorded models.WiFiSettings
+	if err := m.db.WithContext(ctx).First(&recorded, models.WiFiSettingsID).Error; err != nil {
+		return system.RadioSettings{Interface: "wlan1", Unreadable: err.Error()}, nil
+	}
+	settings.SSID = recorded.SSID
+	settings.SecurityMode = recorded.SecurityMode
+	settings.PMFEnabled, settings.PMFRequired = recorded.PMFEnabled, recorded.PMFRequired
+	settings.Channel, settings.Band = recorded.Channel, recorded.Band
+	return settings, nil
+}
+
 func (m *HostapdManager) Deauthenticate(ctx context.Context, mac string) error {
 	// TODO(system): hostapd_cli deauthenticate <mac>.
 	m.mu.Lock()

@@ -345,7 +345,13 @@ func (h *DeviceHandler) RevokePSK(c echo.Context) error {
 
 // @Summary		Reserve a fixed address for a device
 // @Description	Requires `device:static_ip:manage`. Creates a DHCP reservation. The address must lie inside the
-// @Description	device's current VLAN subnet and must not already be leased to another device.
+// @Description	device's current VLAN subnet and must not already be leased or reserved to another device.
+// @Description
+// @Description	The reservation is intent: dnsmasq hands the address over at the device's next lease, so
+// @Description	`ip_address` keeps reporting the address in use and `reserved_ip` reports the one promised. The
+// @Description	reconciler shortens the wait by deauthenticating the station once the reservation has reached
+// @Description	dnsmasq — the device reassociates within seconds and requests the reserved address — after which
+// @Description	`is_static_ip` becomes true. A device that is switched off simply takes it up when it returns.
 // @Tags			devices
 // @Accept			json
 // @Produce		json
@@ -373,7 +379,9 @@ func (h *DeviceHandler) SetStaticIP(c echo.Context) error {
 }
 
 // @Summary		Drop a device's address reservation
-// @Description	Requires `device:static_ip:manage`. The device returns to dynamic allocation from its VLAN's pool.
+// @Description	Requires `device:static_ip:manage`. The device returns to dynamic allocation from its VLAN's pool
+// @Description	at its next lease; the address it currently holds is left alone. Reclassifying a device drops its
+// @Description	reservation too, since the address belongs to the segment being left.
 // @Tags			devices
 // @Produce		json
 // @Param			id	path	string	true	"Device UUID"
@@ -381,6 +389,7 @@ func (h *DeviceHandler) SetStaticIP(c echo.Context) error {
 // @Failure		401	{object}	dto.ErrorResponse	"unauthenticated"
 // @Failure		403	{object}	dto.ErrorResponse	"permission_denied or csrf_token_invalid"
 // @Failure		404	{object}	dto.ErrorResponse	"device_not_found"
+// @Failure		409	{object}	dto.ErrorResponse	"no_reservation"
 // @Security		CookieAuth
 // @Security		CSRFToken
 // @Router			/devices/{id}/static-ip [delete]

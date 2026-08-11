@@ -1975,7 +1975,7 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires ` + "`" + `device:static_ip:manage` + "`" + `. Creates a DHCP reservation. The address must lie inside the\ndevice's current VLAN subnet and must not already be leased to another device.",
+                "description": "Requires ` + "`" + `device:static_ip:manage` + "`" + `. Creates a DHCP reservation. The address must lie inside the\ndevice's current VLAN subnet and must not already be leased or reserved to another device.\n\nThe reservation is intent: dnsmasq hands the address over at the device's next lease, so\n` + "`" + `ip_address` + "`" + ` keeps reporting the address in use and ` + "`" + `reserved_ip` + "`" + ` reports the one promised. The\nreconciler shortens the wait by deauthenticating the station once the reservation has reached\ndnsmasq — the device reassociates within seconds and requests the reserved address — after which\n` + "`" + `is_static_ip` + "`" + ` becomes true. A device that is switched off simply takes it up when it returns.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2052,7 +2052,7 @@ const docTemplate = `{
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires ` + "`" + `device:static_ip:manage` + "`" + `. The device returns to dynamic allocation from its VLAN's pool.",
+                "description": "Requires ` + "`" + `device:static_ip:manage` + "`" + `. The device returns to dynamic allocation from its VLAN's pool\nat its next lease; the address it currently holds is left alone. Reclassifying a device drops its\nreservation too, since the address belongs to the segment being left.",
                 "produces": [
                     "application/json"
                 ],
@@ -2087,6 +2087,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "device_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "no_reservation",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -4568,7 +4574,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Requires ` + "`" + `wifi:read` + "`" + `. There is exactly one SSID by design: an SSID per VLAN would break the\nreclassification flow, since a device would have to be reconfigured to move between segments. Segment\nassignment comes from the device's PSK instead.",
+                "description": "Requires ` + "`" + `wifi:read` + "`" + `. There is exactly one SSID by design: an SSID per VLAN would break the\nreclassification flow, since a device would have to be reconfigured to move between segments. Segment\nassignment comes from the device's PSK instead.\n\n` + "`" + `radio` + "`" + ` reports what hostapd is actually configured with, which this API reads and never writes —\nhostapd has no ` + "`" + `conf.d` + "`" + ` and its config belongs to the image. When ` + "`" + `radio.in_sync` + "`" + ` is false,\n` + "`" + `radio.divergent_fields` + "`" + ` names what the record gets wrong; the SSID matters most, because device\nenrolment tells the installer to join the *recorded* one.",
                 "produces": [
                     "application/json"
                 ],
@@ -4591,70 +4597,6 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "permission_denied",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "wifi_not_configured",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    }
-                }
-            },
-            "patch": {
-                "security": [
-                    {
-                        "CookieAuth": []
-                    },
-                    {
-                        "CSRFToken": []
-                    }
-                ],
-                "description": "Requires ` + "`" + `wifi:update` + "`" + `. Omitting a field leaves it alone. Combinations that would weaken the radio\nare rejected — notably requiring protected management frames while disabling them.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "wifi"
-                ],
-                "summary": "Update the radio configuration",
-                "parameters": [
-                    {
-                        "description": "Fields to change",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/UpdateWiFiRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/WiFiSettings"
-                        }
-                    },
-                    "400": {
-                        "description": "invalid_wifi_settings or validation_failed",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    },
-                    "401": {
-                        "description": "unauthenticated",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    },
-                    "403": {
-                        "description": "permission_denied or csrf_token_invalid",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -5181,6 +5123,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "is_static_ip": {
+                    "description": "IsStaticIP means the reservation is in effect: the address held is the address reserved.\nReservedIP is the intent, and the two differ until the device takes up its next lease.",
                     "type": "boolean"
                 },
                 "last_seen": {
@@ -5199,6 +5142,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "onboarding_state": {
+                    "type": "string"
+                },
+                "reserved_ip": {
                     "type": "string"
                 },
                 "vendor_name": {
@@ -5269,7 +5215,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "needs_internet_for_setup": {
-                    "description": "NeedsInternetForSetup grants a timed window in quarantine when the device first connects,\nfor hardware that cannot complete its own pairing without reaching a vendor cloud.",
                     "type": "boolean"
                 },
                 "notes": {
@@ -6186,7 +6131,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "needs_internet_for_setup": {
-                    "description": "NeedsInternetForSetup re-arms the startup window: a factory-reset device being re-paired\nhas the same first-run need as a new one.",
                     "type": "boolean"
                 },
                 "psk": {
@@ -6473,53 +6417,6 @@ const docTemplate = `{
                 }
             }
         },
-        "UpdateWiFiRequest": {
-            "type": "object",
-            "properties": {
-                "band": {
-                    "type": "string",
-                    "enum": [
-                        "2_4",
-                        "5",
-                        "dual"
-                    ]
-                },
-                "channel": {
-                    "type": "integer",
-                    "maximum": 196,
-                    "minimum": 0
-                },
-                "device_psk_length": {
-                    "type": "integer",
-                    "maximum": 63,
-                    "minimum": 8
-                },
-                "min_psk_entropy": {
-                    "type": "integer",
-                    "maximum": 63,
-                    "minimum": 8
-                },
-                "pmf_enabled": {
-                    "type": "boolean"
-                },
-                "pmf_required": {
-                    "type": "boolean"
-                },
-                "security_mode": {
-                    "type": "string",
-                    "enum": [
-                        "wpa2",
-                        "wpa3",
-                        "wpa2_wpa3_mixed"
-                    ]
-                },
-                "ssid": {
-                    "type": "string",
-                    "maxLength": 32,
-                    "minLength": 1
-                }
-            }
-        },
         "User": {
             "type": "object",
             "properties": {
@@ -6613,6 +6510,50 @@ const docTemplate = `{
                 }
             }
         },
+        "WiFiRadio": {
+            "type": "object",
+            "properties": {
+                "band": {
+                    "type": "string"
+                },
+                "channel": {
+                    "type": "integer"
+                },
+                "config_path": {
+                    "type": "string"
+                },
+                "divergent_fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "in_sync": {
+                    "type": "boolean"
+                },
+                "interface": {
+                    "type": "string"
+                },
+                "pmf_enabled": {
+                    "type": "boolean"
+                },
+                "pmf_required": {
+                    "type": "boolean"
+                },
+                "readable": {
+                    "type": "boolean"
+                },
+                "security_mode": {
+                    "type": "string"
+                },
+                "ssid": {
+                    "type": "string"
+                },
+                "unreadable": {
+                    "type": "string"
+                }
+            }
+        },
         "WiFiSettings": {
             "type": "object",
             "properties": {
@@ -6633,6 +6574,16 @@ const docTemplate = `{
                 },
                 "pmf_required": {
                     "type": "boolean"
+                },
+                "radio": {
+                    "$ref": "#/definitions/WiFiRadio"
+                },
+                "read_only_fields": {
+                    "description": "The radio half of this object is reported, not configured: hostapd has no conf.d and its\nconfig belongs to the image. read_only_fields names the fields PATCH refuses, so the UI can\nrender them as facts instead of inputs.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "security_mode": {
                     "type": "string"
@@ -6664,7 +6615,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "0.5.0",
+	Version:          "0.6.0",
 	Host:             "localhost:8080",
 	BasePath:         "/api/v1",
 	Schemes:          []string{"http", "https"},

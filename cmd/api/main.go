@@ -27,10 +27,10 @@ import (
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.5.0"
+const version = "0.6.0"
 
 //	@title SecurityHub API
-//	@version 0.4.0-mockup
+//	@version 0.6.0
 //	@description Central security node for IoT networks: router, access point and IDS/IPS in one appliance.
 //	@description Devices are identified by a per-device PSK rather than a MAC address, land in the
 //	@description quarantine VLAN first, and are then classified into a target segment. The database is the

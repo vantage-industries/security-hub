@@ -62,11 +62,25 @@ type PSKAssignment struct {
 	VLANID uint
 }
 
+type RadioSettings struct {
+	Interface    string
+	ConfigPath   string
+	Readable     bool
+	Unreadable   string
+	SSID         string
+	SecurityMode string // wpa2|wpa3|wpa2_wpa3_mixed
+	PMFEnabled   bool
+	PMFRequired  bool
+	Channel      int
+	Band         string // 2_4|5
+}
+
 type HostapdManager interface {
 	RegisterPSK(ctx context.Context, deviceID, passphrase string) (pskID string, err error)
 	SyncAssignments(ctx context.Context, assignments []PSKAssignment) error
 	ConnectedStations(ctx context.Context) ([]Station, error)
 	Deauthenticate(ctx context.Context, mac string) error
+	RadioSettings(ctx context.Context) (RadioSettings, error)
 }
 
 type Reservation struct {

@@ -106,6 +106,12 @@ func (s *ClassificationService) Classify(ctx context.Context, req ClassifyReques
 			}
 		}
 
+		if previousVLAN != tgt.vid && device.ReservedIP != nil {
+			if err := repository.ClearReservedIP(tx, device.ID); err != nil {
+				return fmt.Errorf("clear reservation: %w", err)
+			}
+		}
+
 		// 2. Leases. A device with no current lease is normal — it may never have associated — so
 		// closing nothing is not an error.
 		if err := repository.CloseCurrentLease(tx, device.ID); err != nil {

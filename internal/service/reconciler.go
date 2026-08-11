@@ -177,6 +177,8 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 	}
 	if reservationErr != nil {
 		slog.ErrorContext(ctx, "reconciler: converge dhcp reservations", "error", reservationErr)
+	} else {
+		r.forceRequestedRenewals(ctx)
 	}
 
 	installed := true
@@ -264,6 +266,56 @@ func (r *FirewallReconciler) convergeHostapd(ctx context.Context) error {
 	}
 	r.deauthMisplaced(ctx, want)
 	return nil
+}
+
+func (r *FirewallReconciler) forceRequestedRenewals(ctx context.Context) {
+	pending, err := repository.DevicesAwaitingRenewal(r.deps.DB.WithContext(ctx))
+	if err != nil {
+		slog.ErrorContext(ctx, "reconciler: load devices awaiting a renewal", "error", err)
+		return
+	}
+	if len(pending) == 0 {
+		return
+	}
+
+	stations, err := r.deps.Hostapd.ConnectedStations(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "reconciler: could not read the station table; a requested renewal "+
+			"waits for the next pass", "error", err)
+		return
+	}
+	byPSK := make(map[string][]string, len(stations))
+	for _, st := range stations {
+		if st.PSKID != "" && st.MAC != "" {
+			byPSK[st.PSKID] = append(byPSK[st.PSKID], st.MAC)
+		}
+	}
+
+	for _, dev := range pending {
+		if dev.HeldIP == dev.ReservedIP {
+			r.clearRenewal(ctx, dev.DeviceID)
+			continue
+		}
+		for _, mac := range byPSK[dev.PSKID] {
+			if err := r.deps.Hostapd.Deauthenticate(ctx, mac); err != nil {
+				slog.WarnContext(ctx, "reconciler: deauthenticate for a reservation",
+					"mac", mac, "error", err)
+				continue
+			}
+			r.deauthAt[mac] = time.Now().UTC()
+			slog.InfoContext(ctx, "reconciler: station deauthenticated to take up its reservation",
+				"mac", mac, "device_id", dev.DeviceID, "reserved", dev.ReservedIP,
+				"held", dev.HeldIP)
+		}
+		r.clearRenewal(ctx, dev.DeviceID)
+	}
+}
+
+func (r *FirewallReconciler) clearRenewal(ctx context.Context, deviceID string) {
+	if err := repository.ClearRenewalRequest(r.deps.DB.WithContext(ctx), deviceID); err != nil {
+		slog.ErrorContext(ctx, "reconciler: clear renewal request",
+			"device_id", deviceID, "error", err)
+	}
 }
 
 const deauthCooldown = 90 * time.Second

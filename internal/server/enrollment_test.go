@@ -210,25 +210,23 @@ func TestEnrolmentAcceptsAndVetsAChosenKey(t *testing.T) {
 }
 
 // The length is configuration, not a constant, so an operator can trade typing effort against
-// entropy — bounded by min_psk_entropy, which until now gated nothing at all.
+// entropy — bounded by min_psk_entropy, which until now gated nothing at all. Set here through the
+// database: PATCH /wifi/settings is unregistered while the radio half of that object is read-only,
+// so the settings row is the only way in. The bound itself is pinned in the service tests.
 func TestDevicePSKLengthIsConfigurable(t *testing.T) {
 	app, owner := bootstrapped(t)
 	admin := signIn(t, app, owner, "installer", models.RoleAdmin)
 
-	owner.patch(t, "/api/v1/wifi/settings", map[string]any{"device_psk_length": 16}).
-		expect(t, http.StatusOK)
+	if err := app.db.Model(&models.WiFiSettings{ID: models.WiFiSettingsID}).
+		Update("device_psk_length", 16).Error; err != nil {
+		t.Fatalf("set the configured key length: %v", err)
+	}
 
 	res := admin.post(t, "/api/v1/devices/enroll", map[string]any{"display_name": "Long key"}).
 		expect(t, http.StatusCreated)
 	if got := res.str(t, "psk"); len(got) != 16 {
 		t.Errorf("key length = %d, want the configured 16", len(got))
 	}
-
-	t.Run("a length that cannot meet the entropy floor is refused", func(t *testing.T) {
-		owner.patch(t, "/api/v1/wifi/settings", map[string]any{
-			"device_psk_length": 8, "min_psk_entropy": 60,
-		}).expectError(t, http.StatusBadRequest, "invalid_wifi_settings")
-	})
 }
 
 // TestDeviceListAnswersThreeDifferentQuestions. "Active devices" is ambiguous, and the API has to

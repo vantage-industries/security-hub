@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 
@@ -115,6 +116,8 @@ func translate(err error) error {
 		return apierr.Conflict("no_active_psk", "The device has no active PSK.")
 	case errors.Is(err, service.ErrIPInUse):
 		return apierr.Conflict("ip_in_use", "That address is already leased to another device.")
+	case errors.Is(err, service.ErrNoReservation):
+		return apierr.Conflict("no_reservation", "That device has no DHCP reservation to release.")
 	case errors.Is(err, service.ErrMACInUse):
 		return apierr.Conflict("mac_in_use",
 			"Another device already holds that MAC address. Rotate that device's PSK instead of "+
@@ -137,6 +140,12 @@ func translate(err error) error {
 		return apierr.BadRequest("invalid_username", err.Error())
 	case errors.Is(err, service.ErrInvalidWiFi):
 		return apierr.BadRequest("invalid_wifi_settings", err.Error())
+	case errors.Is(err, service.ErrRadioReadOnly):
+		return apierr.BadRequest("wifi_radio_read_only",
+			"Those settings come from hostapd's own configuration, which this appliance's image "+
+				"owns and this API does not write: "+
+				strings.TrimPrefix(err.Error(), service.ErrRadioReadOnly.Error()+": ")+
+				". GET /wifi/settings reports the live values under \"radio\".")
 	case errors.Is(err, service.ErrIPOutsideSubnet):
 		return apierr.BadRequest("ip_outside_subnet", err.Error())
 	case errors.Is(err, models.ErrInvalidMAC), errors.Is(err, service.ErrMACNotUnicast):

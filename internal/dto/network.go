@@ -261,15 +261,32 @@ func NewFirewallStatus(s service.FirewallSyncStatus) FirewallStatusResponse {
 }
 
 type WiFiSettings struct {
-	SSID            string `json:"ssid"`
-	SecurityMode    string `json:"security_mode"`
-	PMFEnabled      bool   `json:"pmf_enabled"`
-	PMFRequired     bool   `json:"pmf_required"`
-	MinPSKEntropy   int    `json:"min_psk_entropy"`
-	DevicePSKLength int    `json:"device_psk_length"`
-	Channel         int    `json:"channel"`
-	Band            string `json:"band"`
-	UpdatedAt       string `json:"updated_at"`
+	SSID            string     `json:"ssid"`
+	SecurityMode    string     `json:"security_mode"`
+	PMFEnabled      bool       `json:"pmf_enabled"`
+	PMFRequired     bool       `json:"pmf_required"`
+	MinPSKEntropy   int        `json:"min_psk_entropy"`
+	DevicePSKLength int        `json:"device_psk_length"`
+	Channel         int        `json:"channel"`
+	Band            string     `json:"band"`
+	UpdatedAt       string     `json:"updated_at"`
+	ReadOnlyFields  []string   `json:"read_only_fields"`
+	Radio           *WiFiRadio `json:"radio"`
+}
+
+type WiFiRadio struct {
+	Interface    string   `json:"interface"`
+	ConfigPath   string   `json:"config_path"`
+	Readable     bool     `json:"readable"`
+	Unreadable   string   `json:"unreadable,omitempty"`
+	SSID         string   `json:"ssid"`
+	SecurityMode string   `json:"security_mode"`
+	PMFEnabled   bool     `json:"pmf_enabled"`
+	PMFRequired  bool     `json:"pmf_required"`
+	Channel      int      `json:"channel"`
+	Band         string   `json:"band"`
+	InSync       bool     `json:"in_sync"`
+	Divergent    []string `json:"divergent_fields"`
 }
 
 func NewWiFiSettings(w models.WiFiSettings) WiFiSettings {
@@ -278,17 +295,35 @@ func NewWiFiSettings(w models.WiFiSettings) WiFiSettings {
 		PMFEnabled: w.PMFEnabled, PMFRequired: w.PMFRequired,
 		MinPSKEntropy: w.MinPSKEntropy, DevicePSKLength: w.DevicePSKLength,
 		Channel: w.Channel, Band: w.Band,
-		UpdatedAt: Timestamp(w.UpdatedAt),
+		UpdatedAt:      Timestamp(w.UpdatedAt),
+		ReadOnlyFields: service.RadioReadOnlyFields(),
 	}
+}
+
+func NewWiFiReport(r service.WiFiReport) WiFiSettings {
+	out := NewWiFiSettings(r.Recorded)
+	divergent := r.Divergent
+	if divergent == nil {
+		divergent = []string{}
+	}
+	out.Radio = &WiFiRadio{
+		Interface: r.Radio.Interface, ConfigPath: r.Radio.ConfigPath,
+		Readable: r.Radio.Readable, Unreadable: r.Radio.Unreadable,
+		SSID: r.Radio.SSID, SecurityMode: r.Radio.SecurityMode,
+		PMFEnabled: r.Radio.PMFEnabled, PMFRequired: r.Radio.PMFRequired,
+		Channel: r.Radio.Channel, Band: r.Radio.Band,
+		InSync: r.Radio.Readable && len(r.Divergent) == 0, Divergent: divergent,
+	}
+	return out
 }
 
 type UpdateWiFiRequest struct {
 	SSID            *string `json:"ssid" validate:"omitempty,min=1,max=32"`
-	SecurityMode    *string `json:"security_mode" validate:"omitempty,oneof=wpa2 wpa3 wpa2_wpa3_mixed"`
-	PMFEnabled      *bool   `json:"pmf_enabled"`
-	PMFRequired     *bool   `json:"pmf_required"`
 	MinPSKEntropy   *int    `json:"min_psk_entropy" validate:"omitempty,gte=8,lte=63"`
 	DevicePSKLength *int    `json:"device_psk_length" validate:"omitempty,gte=8,lte=63"`
-	Channel         *int    `json:"channel" validate:"omitempty,gte=0,lte=196"`
-	Band            *string `json:"band" validate:"omitempty,oneof=2_4 5 dual"`
+	SecurityMode    *string `json:"security_mode"`
+	PMFEnabled      *bool   `json:"pmf_enabled"`
+	PMFRequired     *bool   `json:"pmf_required"`
+	Channel         *int    `json:"channel"`
+	Band            *string `json:"band"`
 }

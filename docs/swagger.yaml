@@ -353,6 +353,9 @@ definitions:
       is_connected:
         type: boolean
       is_static_ip:
+        description: |-
+          IsStaticIP means the reservation is in effect: the address held is the address reserved.
+          ReservedIP is the intent, and the two differ until the device takes up its next lease.
         type: boolean
       last_seen:
         type: string
@@ -365,6 +368,8 @@ definitions:
       notes:
         type: string
       onboarding_state:
+        type: string
+      reserved_ip:
         type: string
       vendor_name:
         type: string
@@ -409,9 +414,6 @@ definitions:
       mac:
         type: string
       needs_internet_for_setup:
-        description: |-
-          NeedsInternetForSetup grants a timed window in quarantine when the device first connects,
-          for hardware that cannot complete its own pairing without reaching a vendor cloud.
         type: boolean
       notes:
         maxLength: 2048
@@ -1019,9 +1021,6 @@ definitions:
   RotatePSKRequest:
     properties:
       needs_internet_for_setup:
-        description: |-
-          NeedsInternetForSetup re-arms the startup window: a factory-reset device being re-paired
-          has the same first-run need as a new one.
         type: boolean
       psk:
         maxLength: 63
@@ -1216,41 +1215,6 @@ definitions:
       policy_profile_id:
         type: integer
     type: object
-  UpdateWiFiRequest:
-    properties:
-      band:
-        enum:
-        - "2_4"
-        - "5"
-        - dual
-        type: string
-      channel:
-        maximum: 196
-        minimum: 0
-        type: integer
-      device_psk_length:
-        maximum: 63
-        minimum: 8
-        type: integer
-      min_psk_entropy:
-        maximum: 63
-        minimum: 8
-        type: integer
-      pmf_enabled:
-        type: boolean
-      pmf_required:
-        type: boolean
-      security_mode:
-        enum:
-        - wpa2
-        - wpa3
-        - wpa2_wpa3_mixed
-        type: string
-      ssid:
-        maxLength: 32
-        minLength: 1
-        type: string
-    type: object
   User:
     properties:
       created_at:
@@ -1312,6 +1276,35 @@ definitions:
       valid:
         type: boolean
     type: object
+  WiFiRadio:
+    properties:
+      band:
+        type: string
+      channel:
+        type: integer
+      config_path:
+        type: string
+      divergent_fields:
+        items:
+          type: string
+        type: array
+      in_sync:
+        type: boolean
+      interface:
+        type: string
+      pmf_enabled:
+        type: boolean
+      pmf_required:
+        type: boolean
+      readable:
+        type: boolean
+      security_mode:
+        type: string
+      ssid:
+        type: string
+      unreadable:
+        type: string
+    type: object
   WiFiSettings:
     properties:
       band:
@@ -1326,6 +1319,16 @@ definitions:
         type: boolean
       pmf_required:
         type: boolean
+      radio:
+        $ref: '#/definitions/WiFiRadio'
+      read_only_fields:
+        description: |-
+          The radio half of this object is reported, not configured: hostapd has no conf.d and its
+          config belongs to the image. read_only_fields names the fields PATCH refuses, so the UI can
+          render them as facts instead of inputs.
+        items:
+          type: string
+        type: array
       security_mode:
         type: string
       ssid:
@@ -1355,7 +1358,7 @@ info:
   license:
     name: Proprietary
   title: SecurityHub API
-  version: 0.4.0-mockup
+  version: 0.6.0
 paths:
   /alerts:
     get:
@@ -2691,8 +2694,10 @@ paths:
       - devices
   /devices/{id}/static-ip:
     delete:
-      description: Requires `device:static_ip:manage`. The device returns to dynamic
-        allocation from its VLAN's pool.
+      description: |-
+        Requires `device:static_ip:manage`. The device returns to dynamic allocation from its VLAN's pool
+        at its next lease; the address it currently holds is left alone. Reclassifying a device drops its
+        reservation too, since the address belongs to the segment being left.
       parameters:
       - description: Device UUID
         in: path
@@ -2716,6 +2721,10 @@ paths:
           description: device_not_found
           schema:
             $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: no_reservation
+          schema:
+            $ref: '#/definitions/ErrorResponse'
       security:
       - CookieAuth: []
       - CSRFToken: []
@@ -2727,7 +2736,13 @@ paths:
       - application/json
       description: |-
         Requires `device:static_ip:manage`. Creates a DHCP reservation. The address must lie inside the
-        device's current VLAN subnet and must not already be leased to another device.
+        device's current VLAN subnet and must not already be leased or reserved to another device.
+
+        The reservation is intent: dnsmasq hands the address over at the device's next lease, so
+        `ip_address` keeps reporting the address in use and `reserved_ip` reports the one promised. The
+        reconciler shortens the wait by deauthenticating the station once the reservation has reached
+        dnsmasq — the device reassociates within seconds and requests the reserved address — after which
+        `is_static_ip` becomes true. A device that is switched off simply takes it up when it returns.
       parameters:
       - description: Device UUID
         in: path
@@ -4566,6 +4581,11 @@ paths:
         Requires `wifi:read`. There is exactly one SSID by design: an SSID per VLAN would break the
         reclassification flow, since a device would have to be reconfigured to move between segments. Segment
         assignment comes from the device's PSK instead.
+
+        `radio` reports what hostapd is actually configured with, which this API reads and never writes —
+        hostapd has no `conf.d` and its config belongs to the image. When `radio.in_sync` is false,
+        `radio.divergent_fields` names what the record gets wrong; the SSID matters most, because device
+        enrolment tells the installer to join the *recorded* one.
       produces:
       - application/json
       responses:
@@ -4588,48 +4608,6 @@ paths:
       security:
       - CookieAuth: []
       summary: Get the radio configuration
-      tags:
-      - wifi
-    patch:
-      consumes:
-      - application/json
-      description: |-
-        Requires `wifi:update`. Omitting a field leaves it alone. Combinations that would weaken the radio
-        are rejected — notably requiring protected management frames while disabling them.
-      parameters:
-      - description: Fields to change
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/UpdateWiFiRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/WiFiSettings'
-        "400":
-          description: invalid_wifi_settings or validation_failed
-          schema:
-            $ref: '#/definitions/ErrorResponse'
-        "401":
-          description: unauthenticated
-          schema:
-            $ref: '#/definitions/ErrorResponse'
-        "403":
-          description: permission_denied or csrf_token_invalid
-          schema:
-            $ref: '#/definitions/ErrorResponse'
-        "404":
-          description: wifi_not_configured
-          schema:
-            $ref: '#/definitions/ErrorResponse'
-      security:
-      - CookieAuth: []
-      - CSRFToken: []
-      summary: Update the radio configuration
       tags:
       - wifi
 schemes:

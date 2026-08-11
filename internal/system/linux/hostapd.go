@@ -43,6 +43,33 @@ func (h *Hostapd) cliArgs(command string, rest ...string) []string {
 	return append(append(args, command), rest...)
 }
 
+func (h *Hostapd) RadioSettings(ctx context.Context) (system.RadioSettings, error) {
+	files, err := readConfigs(hostapdConfigGlobs)
+	if len(files) == 0 {
+		r := system.RadioSettings{Interface: h.iface, Unreadable: "no hostapd config was readable"}
+		if err != nil {
+			r.Unreadable = err.Error()
+		}
+		return r, nil
+	}
+
+	path, text := SelectHostapdConfig(files, h.iface)
+	if path == "" {
+		return system.RadioSettings{
+			Interface: h.iface,
+			Unreadable: fmt.Sprintf("none of the %d readable hostapd configs declares interface=%s",
+				len(files), h.iface),
+		}, nil
+	}
+
+	settings := ParseRadioSettings(text)
+	settings.ConfigPath, settings.Readable = path, true
+	if settings.Interface == "" {
+		settings.Interface = h.iface
+	}
+	return settings, nil
+}
+
 func (h *Hostapd) ConnectedStations(ctx context.Context) ([]system.Station, error) {
 	res, err := h.run.Run(ctx, runner.Command{Path: hostapdCliPath, Args: h.cliArgs("all_sta")})
 	if err != nil {

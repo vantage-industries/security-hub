@@ -261,14 +261,16 @@ func TestObserverIgnoresAnUnknownCredential(t *testing.T) {
 	}
 }
 
-// TestObserverLeavesAReservationAlone: a static IP is intent the operator expressed, and the device
-// keeps its old address until it renews. Overwriting the reservation with the observed address
-// would make the reservation follow the device instead of the other way round.
-func TestObserverLeavesAReservationAlone(t *testing.T) {
+// TestObserverRecordsTheHeldAddressNotTheReservation pins the defect that made setting a static IP
+// look like it dropped the device off the network. A reservation is intent; dnsmasq hands the
+// address over at the next lease, so until then the device is still on its old one. The lease row
+// is what every device-scoped rule is rendered against, so recording the reservation there put the
+// device behind rules matching an address nobody held, and only a reconnect fixed it.
+func TestObserverRecordsTheHeldAddressNotTheReservation(t *testing.T) {
 	db, obs, _, leases, device := observerFixture(t)
 
-	if err := repository.SetStaticIP(db, device.ID, "192.168.5.7"); err != nil {
-		t.Fatalf("set static ip: %v", err)
+	if err := repository.SetReservedIP(db, device.ID, "192.168.5.7", true); err != nil {
+		t.Fatalf("reserve ip: %v", err)
 	}
 	// The device is still on the address it took before the reservation reached dnsmasq.
 	leases.leases = []system.Lease{{
@@ -276,17 +278,54 @@ func TestObserverLeavesAReservationAlone(t *testing.T) {
 		Starts: time.Now().UTC(), Ends: time.Now().UTC().Add(6 * time.Hour),
 	}}
 
+	// Nothing to record: the device is on the address the fixture already knows about, so the pass
+	// refreshes it. What matters is which address survives as current.
 	if result := observe(t, obs); result.LeasesRecorded != 0 {
-		t.Errorf("the observer recorded %d leases over a reservation, want 0", result.LeasesRecorded)
+		t.Errorf("the observer recorded %d leases for an address it already knew",
+			result.LeasesRecorded)
 	}
 
 	lease, err := repository.GetCurrentDeviceLease(db, device.ID)
 	if err != nil {
 		t.Fatalf("current lease: %v", err)
 	}
+	if lease.IPAddress != "192.168.5.100" {
+		t.Errorf("current lease is %s, want the held 192.168.5.100", lease.IPAddress)
+	}
+	if lease.IsStatic {
+		t.Error("lease marked static while the device holds an address other than its reservation")
+	}
+
+	// The reservation survives untouched: the observer records fact and never edits intent.
+	fresh, err := repository.GetDevice(db, device.ID)
+	if err != nil {
+		t.Fatalf("reload device: %v", err)
+	}
+	if fresh.ReservedIP == nil || *fresh.ReservedIP != "192.168.5.7" {
+		t.Errorf("reservation = %v, want it left at 192.168.5.7", fresh.ReservedIP)
+	}
+}
+
+// Once the device takes up the reserved address, the lease it holds is the reservation — and that
+// is the only thing is_static is allowed to mean.
+func TestObserverMarksTheLeaseStaticOnceTheReservationIsTakenUp(t *testing.T) {
+	db, obs, _, leases, device := observerFixture(t)
+
+	if err := repository.SetReservedIP(db, device.ID, "192.168.5.7", true); err != nil {
+		t.Fatalf("reserve ip: %v", err)
+	}
+	leases.leases = []system.Lease{{
+		MAC: "5ce931aabbcc", IPAddress: "192.168.5.7", VLANID: models.VLANQuarantine,
+		Starts: time.Now().UTC(), Ends: time.Now().UTC().Add(6 * time.Hour),
+	}}
+	observe(t, obs)
+
+	lease, err := repository.GetCurrentDeviceLease(db, device.ID)
+	if err != nil {
+		t.Fatalf("current lease: %v", err)
+	}
 	if lease.IPAddress != "192.168.5.7" || !lease.IsStatic {
-		t.Errorf("reservation was overwritten: current lease is %s (static=%v), want 192.168.5.7 "+
-			"static", lease.IPAddress, lease.IsStatic)
+		t.Errorf("lease is %s (static=%v), want 192.168.5.7 static", lease.IPAddress, lease.IsStatic)
 	}
 }
 

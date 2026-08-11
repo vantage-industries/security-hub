@@ -64,6 +64,28 @@ var (
 	dnsmasqConfigGlobs = []string{"/etc/dnsmasq.conf", "/etc/dnsmasq.d/*.conf"}
 )
 
+func readConfigs(globs []string) (map[string]string, error) {
+	files := make(map[string]string)
+	var firstErr error
+	for _, glob := range globs {
+		matches, err := filepath.Glob(glob)
+		if err != nil {
+			continue
+		}
+		for _, path := range matches {
+			text, err := os.ReadFile(path)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			files[path] = string(text)
+		}
+	}
+	return files, firstErr
+}
+
 func readDeclared(globs []string, key string, sep byte) string {
 	var found string
 	for _, glob := range globs {

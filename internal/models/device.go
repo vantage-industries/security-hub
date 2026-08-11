@@ -29,6 +29,8 @@ type Device struct {
 
 	SetupWindowRequested bool `gorm:"not null;default:false;index"`
 	SetupWindowArmedAt   *time.Time
+	ReservedIP           *string `gorm:"index"`
+	RenewalRequestedAt   *time.Time
 
 	MACs         []DeviceMAC         `gorm:"constraint:OnDelete:CASCADE"`
 	Leases       []IPLease           `gorm:"constraint:OnDelete:CASCADE"`

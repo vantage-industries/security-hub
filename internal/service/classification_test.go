@@ -691,3 +691,38 @@ func assertNoAuditEntries(t *testing.T, db *gorm.DB) {
 func testSecrets() *mock.SecretProvider {
 	return mock.NewSecretProvider("test-device-key-for-service-tests")
 }
+
+func TestClassifyDropsAReservationFromTheOldSegment(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+	svc := newClassifier(t, newDeps(t, db))
+
+	if err := repository.SetReservedIP(db, device.ID, "192.168.5.77", false); err != nil {
+		t.Fatalf("reserve ip: %v", err)
+	}
+
+	if _, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
+		DeviceID: device.ID, TargetVLANID: models.VLANIoT,
+		By: models.ByUser, Actor: testActor(),
+	}); err != nil {
+		t.Fatalf("classify: %v", err)
+	}
+
+	moved, err := repository.GetDevice(db, device.ID)
+	if err != nil {
+		t.Fatalf("reload device: %v", err)
+	}
+	if moved.ReservedIP != nil {
+		t.Errorf("reservation %q followed the device into VLAN %d", *moved.ReservedIP, moved.VLANID)
+	}
+
+	reservations, err := repository.StaticReservations(db)
+	if err != nil {
+		t.Fatalf("load reservations: %v", err)
+	}
+	for _, r := range reservations {
+		if r.IPAddress == "192.168.5.77" {
+			t.Errorf("hostsfile still offers %s to a device now in VLAN %d", r.IPAddress, moved.VLANID)
+		}
+	}
+}

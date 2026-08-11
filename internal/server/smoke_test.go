@@ -269,16 +269,13 @@ func TestDeviceCredentialAndAccessEndpoints(t *testing.T) {
 			"ip_address": "192.168." + vid(segment) + ".77",
 		}).expect(t, http.StatusOK)
 
-		leases := owner.get(t, "/api/v1/devices/"+device+"/leases").
-			expect(t, http.StatusOK).list(t)
-		reserved := false
-		for _, raw := range leases {
-			if lease := raw.(map[string]any); lease["is_static"] == true {
-				reserved = true
-			}
+		want := "192.168." + vid(segment) + ".77"
+		after := owner.get(t, "/api/v1/devices/"+device).expect(t, http.StatusOK)
+		if got := after.str(t, "reserved_ip"); got != want {
+			t.Errorf("reserved_ip = %q, want %q", got, want)
 		}
-		if !reserved {
-			t.Error("no static lease was recorded")
+		if after.str(t, "ip_address") == want {
+			t.Error("the lease was rewritten to the reservation; it must keep the held address")
 		}
 
 		owner.delete(t, "/api/v1/devices/"+device+"/static-ip").expect(t, http.StatusNoContent)
@@ -476,26 +473,26 @@ func TestAlertAndDNSEndpoints(t *testing.T) {
 func TestWiFiAndSystemEndpoints(t *testing.T) {
 	_, owner := bootstrapped(t)
 
-	t.Run("wifi settings round trip", func(t *testing.T) {
-		before := owner.get(t, "/api/v1/wifi/settings").expect(t, http.StatusOK)
-		if before.str(t, "ssid") == "" {
+	t.Run("wifi settings are readable", func(t *testing.T) {
+		res := owner.get(t, "/api/v1/wifi/settings").expect(t, http.StatusOK)
+		if res.str(t, "ssid") == "" {
 			t.Fatal("the singleton settings row was not seeded")
-		}
-
-		res := owner.patch(t, "/api/v1/wifi/settings", map[string]any{
-			"ssid": "SecurityHub-Lab", "security_mode": "wpa3", "pmf_required": true,
-		}).expect(t, http.StatusOK)
-		if got := res.str(t, "ssid"); got != "SecurityHub-Lab" {
-			t.Errorf("got ssid %q, want SecurityHub-Lab", got)
 		}
 	})
 
-	t.Run("a combination that weakens the radio is refused", func(t *testing.T) {
-		// Requiring protected management frames while disabling them is contradictory, and WPA3
-		// mandates them.
-		owner.patch(t, "/api/v1/wifi/settings", map[string]any{
-			"pmf_enabled": false, "pmf_required": true,
-		}).expectError(t, http.StatusBadRequest, "invalid_wifi_settings")
+	t.Run("the update endpoint is not exposed", func(t *testing.T) {
+		owner.patch(t, "/api/v1/wifi/settings", map[string]any{"ssid": "SecurityHub-Lab"}).
+			expectError(t, http.StatusNotFound, "not_found")
+	})
+
+	t.Run("wifi settings report what the radio actually runs", func(t *testing.T) {
+		res := owner.get(t, "/api/v1/wifi/settings").expect(t, http.StatusOK)
+		if !res.boolAt(t, "radio.readable") {
+			t.Error("the mock radio must report itself as readable")
+		}
+		if !res.boolAt(t, "radio.in_sync") {
+			t.Error("the mock radio diverged from the record it is derived from")
+		}
 	})
 
 	t.Run("system status aggregates the mocked layer", func(t *testing.T) {

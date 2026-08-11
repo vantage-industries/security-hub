@@ -689,3 +689,78 @@ func TestReconcilerStopsCleanly(t *testing.T) {
 		t.Fatalf("reconciler did not stop before the deadline: %v", err)
 	}
 }
+
+// A reservation only reaches the device when it next asks for a lease, and a 12-hour lease puts
+// that hours away — during which the operator sees the address they set being ignored. The
+// reconciler kicks the station so its reassociation carries the DHCP request the reservation
+// answers. The kick must come after the hostsfile is written, or the device just asks for, and
+// gets, the address it already had.
+func TestReconcilerDeauthenticatesToTakeUpAReservation(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+
+	deps := newDeps(t, db)
+	ap := &steeringHostapd{
+		HostapdManager: deps.Hostapd,
+		stations: []system.Station{
+			{MAC: "5ce931aabbcc", PSKID: *device.PSKID, VLANID: models.VLANQuarantine},
+		},
+	}
+	deps.Hostapd = ap
+	rec := startReconciler(t, deps)
+
+	if err := repository.SetReservedIP(db, device.ID, "192.168.5.77", true); err != nil {
+		t.Fatalf("reserve ip: %v", err)
+	}
+	convergeOnce(t, db, rec)
+
+	if got := ap.deauthed(); len(got) != 1 || got[0] != "5ce931aabbcc" {
+		t.Fatalf("deauthenticated %v, want the one station holding a superseded address", got)
+	}
+
+	// The request is consumed. A device that is slow to return must not be kicked on every pass,
+	// which would prevent the reassociation the first kick asked for.
+	convergeOnce(t, db, rec)
+	if got := ap.deauthed(); len(got) != 1 {
+		t.Errorf("deauthenticated %d times, want the request consumed after one: %v", len(got), got)
+	}
+
+	fresh, err := repository.GetDevice(db, device.ID)
+	if err != nil {
+		t.Fatalf("reload device: %v", err)
+	}
+	if fresh.RenewalRequestedAt != nil {
+		t.Errorf("renewal request still open at %v", fresh.RenewalRequestedAt)
+	}
+}
+
+// A device already sitting on the address reserved for it has nothing to renew, and kicking it
+// would cost a reassociation to arrive back where it started.
+func TestReconcilerDoesNotKickADeviceAlreadyOnItsReservation(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+
+	lease, err := repository.GetCurrentDeviceLease(db, device.ID)
+	if err != nil {
+		t.Fatalf("current lease: %v", err)
+	}
+
+	deps := newDeps(t, db)
+	ap := &steeringHostapd{
+		HostapdManager: deps.Hostapd,
+		stations: []system.Station{
+			{MAC: "5ce931aabbcc", PSKID: *device.PSKID, VLANID: models.VLANQuarantine},
+		},
+	}
+	deps.Hostapd = ap
+	rec := startReconciler(t, deps)
+
+	if err := repository.SetReservedIP(db, device.ID, lease.IPAddress, true); err != nil {
+		t.Fatalf("reserve ip: %v", err)
+	}
+	convergeOnce(t, db, rec)
+
+	if got := ap.deauthed(); len(got) != 0 {
+		t.Errorf("deauthenticated %v, want nothing — the device already holds its reservation", got)
+	}
+}

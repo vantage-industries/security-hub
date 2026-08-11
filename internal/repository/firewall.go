@@ -235,18 +235,16 @@ func ActiveInternetWindows(db *gorm.DB, now time.Time) ([]InternetWindow, error)
 	return out, translate(err)
 }
 
-// StaticReservations returns every current lease marked static — the desired contents of
-// dnsmasq's reservation file. The device's display name rides along as the hostname, which is
-// what makes a reserved device resolvable by name on the LAN.
 func StaticReservations(db *gorm.DB) ([]system.Reservation, error) {
 	var out []system.Reservation
-	err := db.Model(&models.IPLease{}).
-		Select("ip_leases.mac as mac, ip_leases.ip_address as ip_address, "+
-			"ip_leases.vlan_id as vlan_id, devices.display_name as hostname").
-		Joins("JOIN devices ON devices.id = ip_leases.device_id AND devices.deleted_at IS NULL").
-		Where("ip_leases.is_static = ? AND ip_leases.is_current = ?", true, true).
-		Where("ip_leases.mac <> ''").
-		Order("mac asc").
+	err := db.Model(&models.Device{}).
+		Select("device_macs.mac as mac, devices.reserved_ip as ip_address, "+
+			"devices.vlan_id as vlan_id, devices.display_name as hostname").
+		Joins("JOIN device_macs ON device_macs.device_id = devices.id").
+		Where("devices.reserved_ip IS NOT NULL AND devices.reserved_ip <> ''").
+		Where("devices.deleted_at IS NULL AND devices.is_active = ?", true).
+		Where("device_macs.mac <> ''").
+		Order("device_macs.mac asc").
 		Scan(&out).Error
 	return out, translate(err)
 }

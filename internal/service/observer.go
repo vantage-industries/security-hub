@@ -370,6 +370,8 @@ func (o *DeviceObserver) recordLeases(
 			endsPtr = &ends
 		}
 
+		reserved := device.ReservedIP != nil && *device.ReservedIP == lease.IPAddress
+
 		current, err := repository.GetCurrentDeviceLease(tx, device.ID)
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
@@ -379,12 +381,19 @@ func (o *DeviceObserver) recordLeases(
 			if err := repository.RefreshLease(tx, current.ID, lease.MAC, endsPtr); err != nil {
 				return fmt.Errorf("refresh lease: %w", err)
 			}
-			continue
-		case current.IsStatic:
-			slog.WarnContext(ctx, "observer: device holds an address other than its reservation",
-				"device_id", device.ID, "reserved", current.IPAddress, "observed", lease.IPAddress)
+			if current.IsStatic != reserved {
+				if err := repository.MarkLeaseStatic(tx, current.ID, reserved); err != nil {
+					return fmt.Errorf("mark lease static: %w", err)
+				}
+			}
 			continue
 		default:
+			if device.ReservedIP != nil && !reserved {
+				slog.InfoContext(ctx, "observer: device still holds its old address; "+
+					"the reservation applies at its next lease",
+					"device_id", device.ID, "reserved", *device.ReservedIP,
+					"observed", lease.IPAddress)
+			}
 			if err := repository.CloseCurrentLease(tx, device.ID); err != nil {
 				return fmt.Errorf("close superseded lease: %w", err)
 			}
@@ -397,6 +406,7 @@ func (o *DeviceObserver) recordLeases(
 		row := models.IPLease{
 			DeviceID: device.ID, MAC: lease.MAC, IPAddress: lease.IPAddress,
 			VLANID:    device.VLANID,
+			IsStatic:  reserved,
 			IsCurrent: true, LeaseStart: starts, LeaseEnd: endsPtr,
 		}
 		if err := repository.CreateLease(tx, &row); err != nil {
