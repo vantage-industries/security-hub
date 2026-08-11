@@ -24,7 +24,7 @@ not-a-timestamp aa:aa:aa:aa:aa:aa 192.168.10.5 broken *
 `
 
 func TestParseDnsmasqLeases(t *testing.T) {
-	leases := ParseDnsmasqLeases(dnsmasqLeasesFixture, leaseNow)
+	leases := ParseDnsmasqLeases(dnsmasqLeasesFixture, leaseNow, leaseNow)
 	if len(leases) != 2 {
 		t.Fatalf("got %d leases, want 2: %+v", len(leases), leases)
 	}
@@ -59,7 +59,7 @@ func TestParseDnsmasqLeases(t *testing.T) {
 }
 
 func TestParseDnsmasqLeasesEmpty(t *testing.T) {
-	if leases := ParseDnsmasqLeases("", leaseNow); len(leases) != 0 {
+	if leases := ParseDnsmasqLeases("", leaseNow, leaseNow); len(leases) != 0 {
 		t.Fatalf("empty file should yield no leases, got %+v", leases)
 	}
 }
@@ -67,8 +67,57 @@ func TestParseDnsmasqLeasesEmpty(t *testing.T) {
 func TestParseDnsmasqLeasesExpiryBoundary(t *testing.T) {
 	// A lease expiring exactly now is expired: expiry <= now is skipped.
 	line := "1754400000 aa:bb:cc:dd:ee:ff 192.168.10.42 host *\n"
-	if leases := ParseDnsmasqLeases(line, leaseNow); len(leases) != 0 {
+	if leases := ParseDnsmasqLeases(line, leaseNow, leaseNow); len(leases) != 0 {
 		t.Fatalf("lease expiring exactly at now should be skipped, got %+v", leases)
+	}
+}
+
+// The recorded defect, from the deployed hub: dnsmasq 2.91 there reports "no-RTC" in its compile
+// options, so it writes the lease length (43200 = 12h) where an absolute expiry was assumed. Read
+// as an epoch that is 1970-01-01T12:00Z, so every lease in the file parsed as expired, the
+// observer recorded nothing, and each device kept showing the address its classification had
+// allocated (192.168.50.10) instead of the one dnsmasq handed out (192.168.50.99).
+func TestParseDnsmasqLeasesBrokenRTCLengths(t *testing.T) {
+	const brokenRTC = `43200 58:04:4f:b0:bc:1e 192.168.5.29 P100 *
+43200 98:2c:bc:9f:00:a1 192.168.50.42 LAPTOP-2FVF5TCG 01:98:2c:bc:9f:00:a1
+43200 fa:7e:4f:08:44:92 192.168.50.99 Urzadzenie-A56 01:fa:7e:4f:08:44:92
+`
+	writtenAt := leaseNow.Add(-1 * time.Hour)
+	leases := ParseDnsmasqLeases(brokenRTC, leaseNow, writtenAt)
+	if len(leases) != 3 {
+		t.Fatalf("got %d leases, want 3 — a lease length must not be read as an epoch: %+v",
+			len(leases), leases)
+	}
+	if leases[2].IPAddress != "192.168.50.99" || leases[2].MAC != "fa7e4f084492" {
+		t.Errorf("third lease = %s/%s, want 192.168.50.99/fa7e4f084492",
+			leases[2].MAC, leases[2].IPAddress)
+	}
+	// The length counts from the file's last write, not from the read: dnsmasq never persists the
+	// remaining time, so the write is the only anchor there is.
+	if want := writtenAt.Add(12 * time.Hour); !leases[0].Ends.Equal(want) {
+		t.Errorf("Ends = %v, want %v (mtime + length)", leases[0].Ends, want)
+	}
+}
+
+// A length whose window has run out is still expired — the broken-RTC path must not turn the
+// expiry check off, only re-base it.
+func TestParseDnsmasqLeasesBrokenRTCStaleFile(t *testing.T) {
+	line := "3600 aa:bb:cc:dd:ee:ff 192.168.10.42 host *\n"
+	stale := leaseNow.Add(-2 * time.Hour)
+	if leases := ParseDnsmasqLeases(line, leaseNow, stale); len(leases) != 0 {
+		t.Fatalf("a length that elapsed before now should be skipped, got %+v", leases)
+	}
+}
+
+// dnsmasq writes 0 for a lease that never expires, in both clock modes.
+func TestParseDnsmasqLeasesInfinite(t *testing.T) {
+	line := "0 aa:bb:cc:dd:ee:ff 192.168.10.42 host *\n"
+	leases := ParseDnsmasqLeases(line, leaseNow, leaseNow)
+	if len(leases) != 1 {
+		t.Fatalf("an infinite lease should be live, got %+v", leases)
+	}
+	if !leases[0].Ends.IsZero() {
+		t.Errorf("Ends = %v, want zero for an infinite lease", leases[0].Ends)
 	}
 }
 

@@ -1,9 +1,9 @@
-.PHONY: run build docs seed-dev reset tidy lint arm install-arm install-config check-prod-config install-nginx test all
+.PHONY: run build docs seed-dev reset tidy lint arm install-arm install-config install-all check-prod-config check-hub-daemons check-deploy-agrees install-nginx test all
 
 DB_PATH ?= securityhub.db
 BIN ?= bin/securityhub-api
 INSTALL_PATH ?= /usr/bin/security_hub
-HUB ?= server_path
+HUB ?= 100.79.51.38
 
 
 all: lint test build
@@ -30,7 +30,7 @@ tidy:
 test:
 	go test ./...
 
-lint: vet check-todo-scope check-secret-leak
+lint: vet check-todo-scope check-secret-leak check-prod-config
 
 vet:
 	go vet ./...
@@ -60,11 +60,33 @@ install-arm: arm
 	ssh root@$(HUB) 'mkdir -p /etc/securityhub'
 	scp -O deploy/vantageos-api.service root@$(HUB):/etc/systemd/system/
 	scp -O deploy/securityhub-tmpfiles.conf root@$(HUB):/etc/tmpfiles.d/securityhub.conf
+	ssh root@$(HUB) 'mkdir -p /etc/dnsmasq.d'
+	scp -O deploy/dnsmasq/securityhub.conf root@$(HUB):/etc/dnsmasq.d/securityhub.conf
 	@echo
 	@echo "Copied (config untouched). On the hub, as root:"
 	@echo "  systemd-tmpfiles --create"
 	@echo "  systemctl daemon-reload"
+	@echo "  systemctl restart dnsmasq.service"
 	@echo "  systemctl restart vantageos-api.service"
+	@echo
+	@echo "Then confirm the two ends agree -- GET /system/status, preflight.checks:"
+	@echo "  hostapd:wpa_psk_file and dnsmasq:dhcp-hostsfile must both be ok"
+
+
+check-hub-daemons:
+	@echo "hostapd (must name the psk file and the control socket):"
+	@ssh root@$(HUB) 'grep -nE "^(wpa_psk_file|ctrl_interface|ctrl_interface_group)=" /etc/hostapd/*.conf' \
+ || echo "  MISSING -- no enrolled device can associate, and hostapd_cli cannot run"
+	@echo "dnsmasq (must name the reservations file):"
+	@ssh root@$(HUB) 'grep -rnE "^dhcp-hostsfile=" /etc/dnsmasq.conf /etc/dnsmasq.d/ 2>/dev/null' \
+ || echo "  MISSING -- static IPs are recorded and never handed out"
+	@echo "securityhub must be able to read the lease file:"
+	@ssh root@$(HUB) 'ls -l /var/lib/misc/dnsmasq.leases'
+
+# Everything a freshly flashed appliance needs, in the order it needs it.
+install-all: install-arm install-config
+	@echo
+	@echo "Now run: make check-hub-daemons HUB=$(HUB)"
 
 install-config:
 	@if ssh root@$(HUB) 'test -f /etc/securityhub/config.yaml' && [ "$(FORCE)" != "1" ]; then \
@@ -91,6 +113,28 @@ check-prod-config:
  echo "FAIL: the placeholder device_key must not ship"; exit 1; \
 	fi
 	@echo "ok: deploy/config.production.yaml is a production config"
+	@$(MAKE) --no-print-directory check-deploy-agrees
+
+check-deploy-agrees:
+	@set -e; \
+	cfg=deploy/config.production.yaml; drop=deploy/dnsmasq/securityhub.conf; \
+	tmp=deploy/securityhub-tmpfiles.conf; fail=0; \
+	res=$$(sed -n 's|^    dnsmasq_reservations: *||p' $$cfg); \
+	psk=$$(sed -n 's|^    hostapd_psk_file: *||p' $$cfg); \
+	log=$$(sed -n 's|^    dnsmasq_log: *||p' $$cfg); \
+	dres=$$(sed -n 's|^dhcp-hostsfile=||p' $$drop); \
+	dlog=$$(sed -n 's|^log-facility=||p' $$drop); \
+	[ -n "$$psk" ] || { echo "FAIL: $$cfg declares no hostapd_psk_file"; fail=1; }; \
+	[ -n "$$log" ] || { echo "FAIL: $$cfg declares no dnsmasq_log; the resolver observer reads nothing"; fail=1; }; \
+	[ "$$res" = "$$dres" ] || { echo "FAIL: reservations path differs -- config $$res vs dnsmasq drop-in $$dres"; fail=1; }; \
+	[ "$$log" = "$$dlog" ] || { echo "FAIL: dnsmasq log path differs -- config $$log vs drop-in $$dlog"; fail=1; }; \
+	for p in "$$res" "$$psk"; do \
+	  d=$$(dirname "$$p"); \
+	  case "$$d" in /var/lib/securityhub) continue;; esac; \
+	  grep -q "^d $$d " $$tmp || { echo "FAIL: $$d is written by the API but not created by $$tmp -- the atomic writer needs the directory, and a fresh flash has only what StateDirectory= makes"; fail=1; }; \
+	done; \
+	[ $$fail -eq 0 ] || exit 1; \
+	echo "ok: config, dnsmasq drop-in and tmpfiles agree on every rendered path"
 
 install-nginx:
 	ssh root@$(HUB) 'mkdir -p /etc/nginx/snippets /etc/nginx/ssl /var/www/securityhub'

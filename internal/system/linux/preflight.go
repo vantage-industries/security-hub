@@ -5,6 +5,8 @@ package linux
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"sort"
 	"time"
 
 	"security-hub/internal/system"
@@ -44,10 +46,41 @@ func (p *PreflightReporter) Preflight(ctx context.Context) (system.PreflightRepo
 		pathExists[path] = err == nil
 	}
 
-	report := system.PreflightReport{
-		Backend: "linux",
-		Checks:  BuildPreflightChecks(p.run.Allowed(), p.run.Missing(), modules, capMask, capErr, p.paths, pathExists),
-	}
+	checks := BuildPreflightChecks(
+		p.run.Allowed(), p.run.Missing(), modules, capMask, capErr, p.paths, pathExists)
+	checks = append(checks, BuildDaemonConfigChecks(
+		readDeclared(hostapdConfigGlobs, "wpa_psk_file", '='),
+		readDeclared(dnsmasqConfigGlobs, "dhcp-hostsfile", '='),
+		p.paths,
+	)...)
+
+	report := system.PreflightReport{Backend: "linux", Checks: checks}
 	report.Finalize(time.Now().UTC())
 	return report, nil
+}
+
+var (
+	hostapdConfigGlobs = []string{"/etc/hostapd/*.conf"}
+	dnsmasqConfigGlobs = []string{"/etc/dnsmasq.conf", "/etc/dnsmasq.d/*.conf"}
+)
+
+func readDeclared(globs []string, key string, sep byte) string {
+	var found string
+	for _, glob := range globs {
+		matches, err := filepath.Glob(glob)
+		if err != nil {
+			continue
+		}
+		sort.Strings(matches)
+		for _, path := range matches {
+			text, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			if v := DeclaredSetting(string(text), key, sep); v != "" {
+				found = v
+			}
+		}
+	}
+	return found
 }

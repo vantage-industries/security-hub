@@ -33,6 +33,7 @@ type Config struct {
 	Secrets     SecretsConfig `mapstructure:"secrets"`
 	System      SystemConfig  `mapstructure:"system"`
 	Network     NetworkConfig `mapstructure:"network"`
+	SourceFile  string        `mapstructure:"-"`
 }
 
 type SystemConfig struct {
@@ -73,6 +74,7 @@ type SystemPathsConfig struct {
 	SuricataEve         string `mapstructure:"suricata_eve"`
 	DnsmasqLog          string `mapstructure:"dnsmasq_log"`
 	DnsmasqReservations string `mapstructure:"dnsmasq_reservations"`
+	DnsmasqPID          string `mapstructure:"dnsmasq_pid"`
 	HostapdControl      string `mapstructure:"hostapd_control"`
 	HostapdPSKFile      string `mapstructure:"hostapd_psk_file"`
 }
@@ -196,6 +198,7 @@ func Load(paths ...string) (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
+	cfg.SourceFile = v.ConfigFileUsed()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -241,6 +244,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("system.observe_interval_seconds", 15)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
 	v.SetDefault("system.paths.dnsmasq_reservations", "/var/lib/securityhub/dnsmasq-reservations")
+	v.SetDefault("system.paths.dnsmasq_pid", "/run/dnsmasq.pid")
 	v.SetDefault("system.paths.suricata_eve", "/var/log/suricata/eve.json")
 	v.SetDefault("system.paths.dnsmasq_log", "/var/log/dnsmasq.log")
 	v.SetDefault("system.paths.hostapd_control", "/var/run/hostapd")

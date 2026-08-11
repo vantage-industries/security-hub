@@ -149,7 +149,7 @@ func TestMissingReportsAbsentBinaries(t *testing.T) {
 }
 
 // A present-but-unrunnable path is the failure mode that reads as success: the probed appliance
-// carried a /usr/sbin/nft that existed and could not be executed, and a bare existence check
+// carried a /usr/sbin/ipset that existed and could not be executed, and a bare existence check
 // reported the capability as available right up until something tried to use it.
 func TestMissingReportsPresentButUnrunnablePaths(t *testing.T) {
 	dir := t.TempDir()
@@ -203,15 +203,15 @@ func TestBoundedBufferTruncates(t *testing.T) {
 
 func TestScriptedMatchesFullCommandThenPath(t *testing.T) {
 	s := NewScripted().
-		Respond("/usr/sbin/ipset list sh_window", "specific").
-		Respond("/usr/sbin/ipset", "fallback")
+		Respond("/usr/sbin/nft list set inet securityhub win5", "specific").
+		Respond("/usr/sbin/nft", "fallback")
 
 	ctx := context.Background()
-	res, _ := s.Run(ctx, Command{Path: "/usr/sbin/ipset", Args: []string{"list", "sh_window"}})
+	res, _ := s.Run(ctx, Command{Path: "/usr/sbin/nft", Args: []string{"list", "set", "inet", "securityhub", "win5"}})
 	if res.Stdout != "specific" {
 		t.Fatalf("full-key lookup failed: %q", res.Stdout)
 	}
-	res, _ = s.Run(ctx, Command{Path: "/usr/sbin/ipset", Args: []string{"version"}})
+	res, _ = s.Run(ctx, Command{Path: "/usr/sbin/nft", Args: []string{"version"}})
 	if res.Stdout != "fallback" {
 		t.Fatalf("path fallback failed: %q", res.Stdout)
 	}
@@ -222,8 +222,8 @@ func TestScriptedMatchesFullCommandThenPath(t *testing.T) {
 
 func TestScriptedReturnsRegisteredError(t *testing.T) {
 	sentinel := errors.New("boom")
-	s := NewScripted().Fail("/usr/sbin/ipset", sentinel)
-	if _, err := s.Run(context.Background(), Command{Path: "/usr/sbin/ipset"}); !errors.Is(err, sentinel) {
+	s := NewScripted().Fail("/usr/sbin/nft", sentinel)
+	if _, err := s.Run(context.Background(), Command{Path: "/usr/sbin/nft"}); !errors.Is(err, sentinel) {
 		t.Fatalf("want sentinel, got %v", err)
 	}
 }

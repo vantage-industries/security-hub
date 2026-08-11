@@ -31,8 +31,8 @@ func TestParseCapEff(t *testing.T) {
 	if !HasCapability(mask, CapNetAdmin) {
 		t.Error("cap_net_admin (bit 12) should be set")
 	}
-	if HasCapability(mask, CapNetRaw) {
-		t.Error("cap_net_raw (bit 13) should not be set")
+	if HasCapability(mask, CapKill) {
+		t.Error("cap_kill (bit 5) should not be set")
 	}
 	if !HasCapability(mask, CapSysBoot) {
 		t.Error("cap_sys_boot (bit 22) should be set")
@@ -161,10 +161,10 @@ func TestBuildPreflightChecksReadyPath(t *testing.T) {
 		SuricataEve:    "/var/log/suricata/eve.json",
 		HostapdControl: "/var/run/hostapd",
 	}
-	allowed := []string{"/usr/sbin/hostapd_cli", "/usr/sbin/ipset", "/usr/sbin/nft"}
+	allowed := []string{"/usr/sbin/hostapd_cli", "/usr/sbin/iptables", "/usr/sbin/nft"}
 	checks := BuildPreflightChecks(
 		allowed,
-		[]string{"/usr/sbin/nft"}, // the probed image: only nft absent
+		[]string{"/usr/sbin/iptables"}, // the probed image: nft shipped, iptables retired
 		map[string]bool{"nf_tables": true, "x_tables": true},
 		1<<CapNetAdmin|1<<CapSysBoot, nil,
 		paths,
@@ -182,21 +182,22 @@ func TestBuildPreflightChecksReadyPath(t *testing.T) {
 		byName[c.Name] = struct{ ok, optional bool }{c.OK, c.Optional}
 	}
 
-	if got := byName["/usr/sbin/nft"]; got.ok || !got.optional {
-		t.Errorf("nft: got ok=%v optional=%v, want a failing optional check", got.ok, got.optional)
+	if got := byName["/usr/sbin/iptables"]; got.ok || !got.optional {
+		t.Errorf("iptables: got ok=%v optional=%v, want a failing optional check", got.ok, got.optional)
+	}
+	// nft carries every firewall write; a missing one must block the report, not degrade it.
+	if got := byName["/usr/sbin/nft"]; !got.ok || got.optional {
+		t.Errorf("nft: got ok=%v optional=%v, want a passing required check", got.ok, got.optional)
 	}
 	if got := byName["/usr/sbin/hostapd_cli"]; !got.ok || got.optional {
 		t.Errorf("hostapd_cli: got ok=%v optional=%v, want a passing required check", got.ok, got.optional)
-	}
-	if got := byName["cap:net_raw"]; got.ok {
-		t.Error("cap:net_raw should fail with this mask")
 	}
 	if got := byName["path:"+paths.SuricataEve]; !got.ok {
 		t.Error("existing suricata path should pass")
 	}
 
-	// The exact state of the probed hub — nft missing, everything else present — must still
-	// count as Ready: nothing non-optional failed.
+	// The exact state of the probed hub — only the retired iptables missing — must still count
+	// as Ready: nothing non-optional failed.
 	report := systemReportFrom(checks)
 	if !report.Ready {
 		t.Errorf("report should be Ready when only optional checks fail: %+v", checks)

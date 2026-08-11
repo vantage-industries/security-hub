@@ -150,7 +150,9 @@ func TestFailedTransactionTouchesNoKernelState(t *testing.T) {
 	apSpy := &countingHostapd{HostapdManager: deps.Hostapd}
 	deps.Firewall = fwSpy
 	deps.Hostapd = apSpy
-	svc := service.NewClassificationService(deps, startReconciler(t, deps))
+
+	rec := service.NewFirewallReconciler(deps, service.ReconcilerConfig{Wait: 2 * time.Second})
+	svc := service.NewClassificationService(deps, rec)
 
 	// Exhaust the guest VLAN: a one-address pool whose only address is already leased.
 	guest := models.VLAN{

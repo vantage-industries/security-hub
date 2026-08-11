@@ -1,6 +1,6 @@
 [Unit]
 Description=SecurityHub API
-Documentation=https://github.com/wegrzynm/security-hub
+Documentation=https://github.com/vantage-industries/security-hub
 After=network-online.target systemd-networkd.service dnsmasq.service
 Wants=network-online.target
 Conflicts=vantageos-router.service
@@ -14,8 +14,8 @@ Restart=on-failure
 RestartSec=5s
 User=securityhub
 Group=securityhub
-AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_BOOT
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_BOOT
+AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_BOOT CAP_KILL
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_BOOT CAP_KILL
 NoNewPrivileges=yes
 StateDirectory=securityhub
 ReadWritePaths=/var/lib/securityhub /tmp

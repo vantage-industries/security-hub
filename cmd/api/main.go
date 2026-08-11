@@ -186,7 +186,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	slog.Info("system backend resolved", "backend", cfg.System.Backend)
+
+	slog.Info("system backend resolved",
+		"backend", cfg.System.Backend,
+		"hostapd_psk_file", cfg.System.Paths.HostapdPSKFile,
+		"dnsmasq_reservations", cfg.System.Paths.DnsmasqReservations,
+		"dnsmasq_leases", cfg.System.Paths.DnsmasqLeases,
+		"hostapd_control", cfg.System.Paths.HostapdControl,
+		"config_file", cfg.SourceFile)
 
 	if err := checkSecrets(sys.Secrets); err != nil {
 		return err

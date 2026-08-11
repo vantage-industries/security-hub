@@ -12,7 +12,6 @@ import (
 
 var Binaries = []string{
 	"/usr/sbin/hostapd_cli", // station table, PSK reload
-	"/usr/sbin/ipset",       // absent on this image; windows use nft sets — SYSTEM-INTEGRATION §3
 	"/usr/sbin/iptables",    // present today; superseded by nft
 	"/usr/sbin/nft",         // ruleset apply, rollback and the timed-access sets
 	"/usr/bin/dnsmasq",      // --test only; the daemon itself is signalled, not executed
@@ -40,11 +39,13 @@ func newLinux(opts Options) (system.Set, error) {
 
 		DnsmasqReservations: opts.Paths.DnsmasqReservations,
 		DnsmasqLog:          opts.Paths.DnsmasqLog,
+		HostapdPSKFile:      opts.Paths.HostapdPSKFile,
 	})
 	set.Control = linux.NewController(run, opts.Hostname, opts.DBPath, opts.Version)
 
 	set.Hostapd = linux.NewHostapd(run, opts.Paths.HostapdControl, opts.HostapdInterface, opts.Paths.HostapdPSKFile)
-	set.DHCP = linux.NewDHCP(opts.DB, run, opts.Paths.DnsmasqLeases, opts.Paths.DnsmasqReservations)
+	set.DHCP = linux.NewDHCP(opts.DB, run,
+		opts.Paths.DnsmasqLeases, opts.Paths.DnsmasqReservations, opts.Paths.DnsmasqPID)
 	set.Suricata = linux.NewSuricata(run, opts.Paths.SuricataEve)
 	set.Resolver = linux.NewResolverLog(opts.Paths.DnsmasqLog)
 	set.Windows = linux.NewNftWindows(run, opts.DB, opts.NftFamily, opts.NftTable)

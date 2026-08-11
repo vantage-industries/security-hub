@@ -9,6 +9,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strconv"
+	"strings"
+	"syscall"
 
 	"security-hub/internal/system"
 	"security-hub/internal/system/runner"
@@ -39,11 +42,42 @@ func (d *DHCP) SyncReservations(ctx context.Context, reservations []system.Reser
 	}
 	slog.InfoContext(ctx, "dhcp: reservations rendered", "count", len(reservations), "path", d.reservationPath)
 
+	if err := d.signalDnsmasq(ctx); err != nil {
+		return fmt.Errorf("signal dnsmasq to re-read reservations: %w", err)
+	}
+	return nil
+}
+
+func (d *DHCP) signalDnsmasq(ctx context.Context) error {
+	direct := d.signalPID()
+	if direct == nil {
+		return nil
+	}
+
 	if _, err := d.run.Run(ctx, runner.Command{
 		Path: systemctlPath,
 		Args: []string{"kill", "-s", "HUP", dnsmasqUnit},
 	}); err != nil {
-		return fmt.Errorf("signal dnsmasq to re-read reservations: %w", err)
+		return fmt.Errorf("%w (pidfile route: %v)", err, direct)
+	}
+	return nil
+}
+
+func (d *DHCP) signalPID() error {
+	if d.pidPath == "" {
+		return errors.New("no pidfile configured (system.paths.dnsmasq_pid)")
+	}
+
+	raw, err := os.ReadFile(d.pidPath)
+	if err != nil {
+		return fmt.Errorf("read dnsmasq pidfile %s: %w", d.pidPath, err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 1 {
+		return fmt.Errorf("dnsmasq pidfile %s holds %q, not a pid", d.pidPath, strings.TrimSpace(string(raw)))
+	}
+	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
+		return fmt.Errorf("SIGHUP pid %d: %w", pid, err)
 	}
 	return nil
 }
