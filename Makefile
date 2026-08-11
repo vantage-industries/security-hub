@@ -59,12 +59,11 @@ install-arm: arm
 	ssh root@$(HUB) 'mv $(INSTALL_PATH).new $(INSTALL_PATH) && chmod 0755 $(INSTALL_PATH)'
 	ssh root@$(HUB) 'mkdir -p /etc/securityhub'
 	scp -O deploy/vantageos-api.service root@$(HUB):/etc/systemd/system/
-	scp -O deploy/securityhub-polkit.rules root@$(HUB):/etc/polkit-1/rules.d/49-securityhub.rules
 	scp -O deploy/securityhub-tmpfiles.conf root@$(HUB):/etc/tmpfiles.d/securityhub.conf
 	@echo
 	@echo "Copied (config untouched). On the hub, as root:"
 	@echo "  systemd-tmpfiles --create"
-	@echo "  systemctl daemon-reload && systemctl restart polkit"
+	@echo "  systemctl daemon-reload"
 	@echo "  systemctl restart vantageos-api.service"
 
 install-config:

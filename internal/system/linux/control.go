@@ -62,10 +62,25 @@ func (c *Controller) Info(ctx context.Context) (system.HostInfo, error) {
 	return info, nil
 }
 
+// Reboot tries systemd's orderly shutdown, then the syscall. On VantageOS the second one is the
+// path that runs: `systemctl reboot` is a D-Bus call to logind, which authorises through polkit,
+// and this image ships none by decision — so systemd denies every non-root caller with "Access
+// denied". CAP_SYS_BOOT, which the unit already grants, authorises the syscall instead.
+//
+// systemd is still tried first because it is the only one that stops services and unmounts
+// filesystems; LINUX_REBOOT_CMD_RESTART does neither, which is what the Sync() is for.
 func (c *Controller) Reboot(ctx context.Context) error {
 	syscall.Sync()
-	if _, err := c.run.Run(ctx, runner.Command{Path: systemctlPath, Args: []string{"reboot"}}); err != nil {
-		return fmt.Errorf("reboot: %w", err)
+	_, err := c.run.Run(ctx, runner.Command{Path: systemctlPath, Args: []string{"reboot"}})
+	if err == nil {
+		return nil
+	}
+
+	slog.WarnContext(ctx, "reboot: systemd refused; falling back to the reboot syscall",
+		"error", err)
+	syscall.Sync()
+	if rebootErr := syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART); rebootErr != nil {
+		return fmt.Errorf("reboot: systemd said %v; the syscall said %w", err, rebootErr)
 	}
 	return nil
 }

@@ -67,6 +67,9 @@ func BuildPreflightChecks(
 			CapNetAdmin: "required for firewall and ipset writes (Steps 6+)",
 			CapNetRaw:   "raw sockets, only if a future probe needs one",
 			CapSysBoot:  "required for POST /system/reboot and factory reset",
+			CapKill: "not granted, and this image ships no polkit: the DHCP reservation file " +
+				"is written but dnsmasq is never signalled to re-read it, so a static IP takes " +
+				"effect only after dnsmasq restarts",
 		}
 		bits := make([]uint, 0, len(CapabilityNames))
 		for bit := range CapabilityNames {

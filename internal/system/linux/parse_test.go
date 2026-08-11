@@ -203,6 +203,41 @@ func TestBuildPreflightChecksReadyPath(t *testing.T) {
 	}
 }
 
+// VantageOS ships no polkit, so systemd refuses `systemctl kill -s HUP dnsmasq` from the
+// securityhub user and dnsmasq — running as nobody — cannot be signalled directly without
+// CAP_KILL. The reservation file is still written, so a static IP reads as applied everywhere
+// while doing nothing until dnsmasq restarts. The check exists so that degradation is visible on
+// GET /system/status rather than found by an operator.
+func TestBuildPreflightChecksNamesTheUnsignallableDnsmasq(t *testing.T) {
+	checks := BuildPreflightChecks(nil, nil, nil, 1<<CapNetAdmin|1<<CapSysBoot, nil, Paths{}, nil)
+
+	var found bool
+	for _, c := range checks {
+		if c.Name != "cap:kill" {
+			continue
+		}
+		found = true
+		if c.OK {
+			t.Error("cap:kill reported OK with a mask that does not hold it")
+		}
+		if !c.Optional {
+			t.Error("cap:kill must stay optional: one feature degrades, the backend still works")
+		}
+		if !strings.Contains(c.Detail, "dnsmasq") {
+			t.Errorf("cap:kill detail does not name the consequence: %q", c.Detail)
+		}
+	}
+	if !found {
+		t.Fatalf("no cap:kill check was produced: %+v", checks)
+	}
+
+	// It is a warning, not a readiness failure — a permanently unready appliance is one nobody
+	// looks at.
+	if report := systemReportFrom(checks); !report.Ready {
+		t.Error("a missing CAP_KILL must not clear Ready")
+	}
+}
+
 func TestBuildPreflightChecksMissingPathClearsReady(t *testing.T) {
 	paths := Paths{DnsmasqLeases: "/nonexistent/dnsmasq.leases"}
 	checks := BuildPreflightChecks(nil, nil, nil, 0, nil, paths, map[string]bool{})

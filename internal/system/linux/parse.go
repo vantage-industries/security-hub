@@ -7,12 +7,14 @@ import (
 )
 
 const (
+	CapKill     = 5  // signalling a process owned by another user — dnsmasq runs as nobody
 	CapNetAdmin = 12 // firewall, ipset, interface administration (Steps 6+)
 	CapNetRaw   = 13 // raw sockets, if a probe ever needs one
 	CapSysBoot  = 22 // reboot(2) — POST /system/reboot and factory reset
 )
 
 var CapabilityNames = map[uint]string{
+	CapKill:     "kill",
 	CapNetAdmin: "net_admin",
 	CapNetRaw:   "net_raw",
 	CapSysBoot:  "sys_boot",
