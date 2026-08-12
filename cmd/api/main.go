@@ -18,6 +18,7 @@ import (
 	"security-hub/internal/database"
 	"security-hub/internal/handlers"
 	"security-hub/internal/middleware"
+	"security-hub/internal/models"
 	"security-hub/internal/seed"
 	"security-hub/internal/server"
 	"security-hub/internal/service"
@@ -226,6 +227,14 @@ func run() error {
 	})
 
 	classification := service.NewClassificationService(deps, rec)
+	alerts := service.NewAlertService(deps, classification)
+	ids := service.NewIDSObserver(deps, alerts, service.IDSConfig{
+		Interval:           cfg.IDS.PollInterval(),
+		Lookback:           cfg.IDS.Lookback(),
+		MaxEvents:          cfg.IDS.MaxEventsPerPass,
+		AutoQuarantine:     cfg.IDS.AutoQuarantine,
+		QuarantineSeverity: models.Severity(cfg.IDS.QuarantineAtOr),
+	})
 	authSvc := service.NewAuthService(deps, sessions, totp, cfg.Auth)
 	setupSvc := service.NewSetupService(deps, cfg.Auth)
 
@@ -238,12 +247,12 @@ func run() error {
 		Classification: classification,
 		Onboarding:     service.NewOnboardingService(deps, classification),
 		Firewall:       service.NewFirewallService(deps, rec),
-		Alert:          service.NewAlertService(deps, classification),
+		Alert:          alerts,
 		DNS:            service.NewDNSService(deps),
 		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
 		System: service.NewSystemService(deps, cfg.Database.Path, version).
-			WithObserver(obs),
+			WithObserver(obs).WithIDSObserver(ids),
 	}
 
 	token, err := setupSvc.EnsureSetupToken(context.Background())
@@ -257,11 +266,11 @@ func run() error {
 		return err
 	}
 
-	return serve(srv, cfg, rec, obs)
+	return serve(srv, cfg, rec, obs, ids)
 }
 
 func serve(srv *server.Server, cfg *config.Config,
-	rec *service.FirewallReconciler, obs *service.DeviceObserver,
+	rec *service.FirewallReconciler, obs *service.DeviceObserver, ids *service.IDSObserver,
 ) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -271,6 +280,10 @@ func serve(srv *server.Server, cfg *config.Config,
 	}
 
 	if err := obs.Start(ctx); err != nil {
+		return err
+	}
+
+	if err := ids.Start(ctx); err != nil {
 		return err
 	}
 
@@ -299,10 +312,11 @@ func serve(srv *server.Server, cfg *config.Config,
 	if err := rec.Stop(shutdownCtx); err != nil {
 		slog.Warn("reconciler did not stop cleanly", "error", err)
 	}
-	// An interrupted observation pass loses nothing: it records facts that are still true, and
-	// the next boot's first pass reads them again.
 	if err := obs.Stop(shutdownCtx); err != nil {
 		slog.Warn("observer did not stop cleanly", "error", err)
+	}
+	if err := ids.Stop(shutdownCtx); err != nil {
+		slog.Warn("ids observer did not stop cleanly", "error", err)
 	}
 	slog.Info("graceful shutdown complete")
 	return nil

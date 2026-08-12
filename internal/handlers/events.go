@@ -673,6 +673,11 @@ func (h *EventsHandler) VerifyAudit(c echo.Context) error {
 // @Description	`observation` is the loop behind every device's `last_seen` and `ip_address`. If `running` is false
 // @Description	or `error` is set, the API's picture of which devices are connected is stale — the appliance keeps
 // @Description	routing and filtering regardless.
+// @Description
+// @Description	`detection` is the loop behind every alert, plus what the IDS reports about itself. Read
+// @Description	`rules_loaded` before trusting an empty alert list: an engine wired into the netfilter queue with
+// @Description	zero rules inspects every packet against nothing and stays silent, which is indistinguishable
+// @Description	from a quiet network. The `suricata:rules` preflight check reports the same thing as a verdict.
 // @Tags			system
 // @Produce		json
 // @Success		200	{object}	dto.SystemStatus

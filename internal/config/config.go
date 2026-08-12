@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,8 +34,27 @@ type Config struct {
 	Secrets     SecretsConfig `mapstructure:"secrets"`
 	System      SystemConfig  `mapstructure:"system"`
 	Network     NetworkConfig `mapstructure:"network"`
+	IDS         IDSConfig     `mapstructure:"ids"`
 	SourceFile  string        `mapstructure:"-"`
 }
+
+type IDSConfig struct {
+	PollSeconds      int    `mapstructure:"poll_seconds"`
+	LookbackSeconds  int    `mapstructure:"lookback_seconds"`
+	MaxEventsPerPass int    `mapstructure:"max_events_per_pass"`
+	AutoQuarantine   bool   `mapstructure:"auto_quarantine"`
+	QuarantineAtOr   string `mapstructure:"auto_quarantine_severity"`
+}
+
+func (c IDSConfig) PollInterval() time.Duration {
+	return time.Duration(c.PollSeconds) * time.Second
+}
+
+func (c IDSConfig) Lookback() time.Duration {
+	return time.Duration(c.LookbackSeconds) * time.Second
+}
+
+var severities = []string{"info", "low", "medium", "high", "critical"}
 
 type SystemConfig struct {
 	Backend          string            `mapstructure:"backend"`
@@ -256,6 +276,13 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("network.management_vlan", 10)
 	v.SetDefault("network.management_ports", []int{22, 443})
 	v.SetDefault("network.ids_queue", 0)
+
+	v.SetDefault("ids.poll_seconds", 15)
+	v.SetDefault("ids.lookback_seconds", 300)
+	v.SetDefault("ids.max_events_per_pass", 500)
+	v.SetDefault("ids.auto_quarantine", true)
+	v.SetDefault("ids.auto_quarantine_severity", "critical")
+
 	v.SetDefault("secrets.device_key", placeholderDeviceKey)
 }
 
@@ -329,6 +356,22 @@ func (c *Config) Validate() error {
 	}
 	if c.System.ObserveIntervalSeconds < 1 {
 		errs = append(errs, errors.New("system.observe_interval_seconds must be at least 1"))
+	}
+
+	if c.IDS.PollSeconds < 1 {
+		errs = append(errs, errors.New("ids.poll_seconds must be at least 1"))
+	}
+	if c.IDS.MaxEventsPerPass < 1 {
+		errs = append(errs, errors.New("ids.max_events_per_pass must be at least 1"))
+	}
+	if c.IDS.Lookback() <= c.IDS.PollInterval() {
+		errs = append(errs, fmt.Errorf(
+			"ids.lookback_seconds (%d) must exceed ids.poll_seconds (%d), or a late pass skips events",
+			c.IDS.LookbackSeconds, c.IDS.PollSeconds))
+	}
+	if !slices.Contains(severities, c.IDS.QuarantineAtOr) {
+		errs = append(errs, fmt.Errorf("ids.auto_quarantine_severity must be one of %s, got %q",
+			strings.Join(severities, ", "), c.IDS.QuarantineAtOr))
 	}
 
 	if c.System.HostapdInterface != "" && !ifaceName.MatchString(c.System.HostapdInterface) {

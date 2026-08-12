@@ -69,5 +69,12 @@ network:
     - 443
   ids_queue: 0
 
+ids:
+  poll_seconds: 15
+  lookback_seconds: 300
+  max_events_per_pass: 500
+  auto_quarantine: true
+  auto_quarantine_severity: critical
+
 secrets:
   device_key: "CHANGE-ME-development-only-device-key"

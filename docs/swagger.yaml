@@ -305,6 +305,37 @@ definitions:
       size_bytes:
         type: integer
     type: object
+  Detection:
+    properties:
+      alerts_recorded:
+        type: integer
+      at:
+        type: string
+      duplicates:
+        type: integer
+      error:
+        type: string
+      events_read:
+        type: integer
+      ignored:
+        type: integer
+      packets_captured:
+        type: integer
+      packets_dropped:
+        type: integer
+      quarantined:
+        type: integer
+      rules_failed:
+        type: integer
+      rules_loaded:
+        type: integer
+      running:
+        type: boolean
+      stats_available:
+        type: boolean
+      unattributed:
+        type: integer
+    type: object
   DeviationsResponse:
     properties:
       added:
@@ -353,9 +384,6 @@ definitions:
       is_connected:
         type: boolean
       is_static_ip:
-        description: |-
-          IsStaticIP means the reservation is in effect: the address held is the address reserved.
-          ReservedIP is the intent, and the two differ until the device takes up its next lease.
         type: boolean
       last_seen:
         type: string
@@ -1117,6 +1145,8 @@ definitions:
         $ref: '#/definitions/Counts'
       database:
         $ref: '#/definitions/DatabaseStatus'
+      detection:
+        $ref: '#/definitions/Detection'
       firewall:
         $ref: '#/definitions/FirewallStatus'
       host:
@@ -1322,10 +1352,6 @@ definitions:
       radio:
         $ref: '#/definitions/WiFiRadio'
       read_only_fields:
-        description: |-
-          The radio half of this object is reported, not configured: hostapd has no conf.d and its
-          config belongs to the image. read_only_fields names the fields PATCH refuses, so the UI can
-          render them as facts instead of inputs.
         items:
           type: string
         type: array
@@ -4014,6 +4040,11 @@ paths:
         `observation` is the loop behind every device's `last_seen` and `ip_address`. If `running` is false
         or `error` is set, the API's picture of which devices are connected is stale — the appliance keeps
         routing and filtering regardless.
+
+        `detection` is the loop behind every alert, plus what the IDS reports about itself. Read
+        `rules_loaded` before trusting an empty alert list: an engine wired into the netfilter queue with
+        zero rules inspects every packet against nothing and stays silent, which is indistinguishable
+        from a quiet network. The `suricata:rules` preflight check reports the same thing as a verdict.
       produces:
       - application/json
       responses:
