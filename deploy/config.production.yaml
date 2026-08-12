@@ -64,6 +64,8 @@ network:
   dns_interception: true
   management_interfaces:
     - tailscale0
+    ##FOR TEST:
+    - eth0
   management_vlan: 10
   management_ports:
     - 22

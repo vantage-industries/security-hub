@@ -3,13 +3,22 @@ Description=SecurityHub API
 Documentation=https://github.com/vantage-industries/security-hub
 After=network-online.target systemd-networkd.service dnsmasq.service
 Wants=network-online.target
-Conflicts=vantageos-router.service
+After=vantageos-router.service
+Requires=security-hub-keygen.service
+After=security-hub-keygen.service
 
 [Service]
 Type=exec
 WorkingDirectory=/etc/securityhub
 Environment=SECURITYHUB_DATABASE_PATH=/var/lib/securityhub/securityhub.db
-ExecStart=/usr/bin/security_hub
+ExecStart=/usr/bin/security-hub-api
+ExecStartPre=+/bin/chgrp securityhub /etc/hostapd
+ExecStartPre=+/bin/chmod 0775 /etc/hostapd
+ExecStartPre=+/bin/chgrp securityhub /etc/hostapd/wpa_psk
+ExecStartPre=+/bin/chmod 0660 /etc/hostapd/wpa_psk
+ExecStartPre=+/bin/chgrp securityhub /etc/dnsmasq.d
+ExecStartPre=+/bin/chmod 0775 /etc/dnsmasq.d
+EnvironmentFile=-/etc/securityhub/device_key.env
 Restart=on-failure
 RestartSec=5s
 User=securityhub
@@ -18,7 +27,7 @@ AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_BOOT CAP_KILL
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_BOOT CAP_KILL
 NoNewPrivileges=yes
 StateDirectory=securityhub
-ReadWritePaths=/var/lib/securityhub /tmp
+ReadWritePaths=/var/lib/securityhub /tmp /etc/dnsmasq.d /etc/hostapd /run/hostapd
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=no
