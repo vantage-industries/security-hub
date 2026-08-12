@@ -86,6 +86,14 @@ func (s Severity) Valid() bool {
 	return false
 }
 
+var severityRank = map[Severity]int{
+	SeverityInfo: 0, SeverityLow: 1, SeverityMedium: 2, SeverityHigh: 3, SeverityCritical: 4,
+}
+
+func (s Severity) AtLeast(threshold Severity) bool {
+	return severityRank[s] >= severityRank[threshold]
+}
+
 // TODO(migrations): promote the invariant to a CHECK constraint once versioned migrations land.
 type RuleScope string
 

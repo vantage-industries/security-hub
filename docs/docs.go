@@ -3750,7 +3750,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Requires ` + "`" + `system:read` + "`" + `. Aggregates the database, the detection and radio services, the headline\ncounts, the last applied firewall generation and the last device-observation pass.\n\nA degraded subsystem is reported as a field rather than raised as an error: a status endpoint that\nfails when something is wrong is useless exactly when it is needed.\n\n` + "`" + `observation` + "`" + ` is the loop behind every device's ` + "`" + `last_seen` + "`" + ` and ` + "`" + `ip_address` + "`" + `. If ` + "`" + `running` + "`" + ` is false\nor ` + "`" + `error` + "`" + ` is set, the API's picture of which devices are connected is stale — the appliance keeps\nrouting and filtering regardless.",
+                "description": "Requires ` + "`" + `system:read` + "`" + `. Aggregates the database, the detection and radio services, the headline\ncounts, the last applied firewall generation and the last device-observation pass.\n\nA degraded subsystem is reported as a field rather than raised as an error: a status endpoint that\nfails when something is wrong is useless exactly when it is needed.\n\n` + "`" + `observation` + "`" + ` is the loop behind every device's ` + "`" + `last_seen` + "`" + ` and ` + "`" + `ip_address` + "`" + `. If ` + "`" + `running` + "`" + ` is false\nor ` + "`" + `error` + "`" + ` is set, the API's picture of which devices are connected is stale — the appliance keeps\nrouting and filtering regardless.\n\n` + "`" + `detection` + "`" + ` is the loop behind every alert, plus what the IDS reports about itself. Read\n` + "`" + `rules_loaded` + "`" + ` before trusting an empty alert list: an engine wired into the netfilter queue with\nzero rules inspects every packet against nothing and stays silent, which is indistinguishable\nfrom a quiet network. The ` + "`" + `suricata:rules` + "`" + ` preflight check reports the same thing as a verdict.",
                 "produces": [
                     "application/json"
                 ],
@@ -5051,6 +5051,53 @@ const docTemplate = `{
                 }
             }
         },
+        "Detection": {
+            "type": "object",
+            "properties": {
+                "alerts_recorded": {
+                    "type": "integer"
+                },
+                "at": {
+                    "type": "string"
+                },
+                "duplicates": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "events_read": {
+                    "type": "integer"
+                },
+                "ignored": {
+                    "type": "integer"
+                },
+                "packets_captured": {
+                    "type": "integer"
+                },
+                "packets_dropped": {
+                    "type": "integer"
+                },
+                "quarantined": {
+                    "type": "integer"
+                },
+                "rules_failed": {
+                    "type": "integer"
+                },
+                "rules_loaded": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "stats_available": {
+                    "type": "boolean"
+                },
+                "unattributed": {
+                    "type": "integer"
+                }
+            }
+        },
         "DeviationsResponse": {
             "type": "object",
             "properties": {
@@ -5123,7 +5170,6 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "is_static_ip": {
-                    "description": "IsStaticIP means the reservation is in effect: the address held is the address reserved.\nReservedIP is the intent, and the two differ until the device takes up its next lease.",
                     "type": "boolean"
                 },
                 "last_seen": {
@@ -6278,6 +6324,9 @@ const docTemplate = `{
                 "database": {
                     "$ref": "#/definitions/DatabaseStatus"
                 },
+                "detection": {
+                    "$ref": "#/definitions/Detection"
+                },
                 "firewall": {
                     "$ref": "#/definitions/FirewallStatus"
                 },
@@ -6579,7 +6628,6 @@ const docTemplate = `{
                     "$ref": "#/definitions/WiFiRadio"
                 },
                 "read_only_fields": {
-                    "description": "The radio half of this object is reported, not configured: hostapd has no conf.d and its\nconfig belongs to the image. read_only_fields names the fields PATCH refuses, so the UI can\nrender them as facts instead of inputs.",
                     "type": "array",
                     "items": {
                         "type": "string"

@@ -82,6 +82,32 @@ func RefreshLease(db *gorm.DB, id uint, mac string, ends *time.Time) error {
 	return translate(db.Model(&models.IPLease{}).Where("id = ?", id).Updates(updates).Error)
 }
 
+func DevicesByCurrentLeaseIP(db *gorm.DB, ips []string) (map[string]string, error) {
+	wanted := make(map[string]bool, len(ips))
+	unique := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		if ip == "" || wanted[ip] {
+			continue
+		}
+		wanted[ip] = true
+		unique = append(unique, ip)
+	}
+	if len(unique) == 0 {
+		return nil, nil
+	}
+
+	var leases []models.IPLease
+	if err := db.Scopes(CurrentLease).Where("ip_address IN ?", unique).Find(&leases).Error; err != nil {
+		return nil, translate(err)
+	}
+
+	out := make(map[string]string, len(leases))
+	for _, l := range leases {
+		out[l.IPAddress] = l.DeviceID
+	}
+	return out, nil
+}
+
 func DeviceForMAC(db *gorm.DB, mac string) (models.Device, error) {
 	var device models.Device
 	err := db.Joins("JOIN device_macs ON device_macs.device_id = devices.id").

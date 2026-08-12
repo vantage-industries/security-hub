@@ -72,6 +72,13 @@ network:
     - 443
   ids_queue: 0
 
+ids:
+  poll_seconds: 15
+  lookback_seconds: 300
+  max_events_per_pass: 500
+  auto_quarantine: true
+  auto_quarantine_severity: critical
+
 secrets:
   # Set on the appliance, once, and never rotated: it derives the AES key that encrypts TOTP
   # secrets at rest, so a new value makes every enrolled authenticator undecryptable. Generate

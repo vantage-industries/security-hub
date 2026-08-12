@@ -88,8 +88,45 @@ type SystemStatus struct {
 	Counts        Counts         `json:"counts"`
 	Firewall      FirewallStatus `json:"firewall"`
 	Observation   Observation    `json:"observation"`
+	Detection     Detection      `json:"detection"`
 	Preflight     Preflight      `json:"preflight"`
 	Host          HostInfo       `json:"host"`
+}
+
+type Detection struct {
+	Running        bool    `json:"running"`
+	At             *string `json:"at"`
+	Error          string  `json:"error,omitempty"`
+	EventsRead     int     `json:"events_read"`
+	AlertsRecorded int     `json:"alerts_recorded"`
+	Duplicates     int     `json:"duplicates"`
+	Unattributed   int     `json:"unattributed"`
+	Ignored        int     `json:"ignored"`
+	Quarantined    int     `json:"quarantined"`
+
+	StatsAvailable  bool   `json:"stats_available"`
+	RulesLoaded     int    `json:"rules_loaded"`
+	RulesFailed     int    `json:"rules_failed"`
+	PacketsCaptured uint64 `json:"packets_captured"`
+	PacketsDropped  uint64 `json:"packets_dropped"`
+}
+
+func NewDetection(s service.DetectionStatus) Detection {
+	out := Detection{
+		Running: s.Running, Error: s.Error,
+		EventsRead: s.Last.EventsRead, AlertsRecorded: s.Last.AlertsRecorded,
+		Duplicates: s.Last.Duplicates, Unattributed: s.Last.Unattributed,
+		Ignored: s.Last.Ignored, Quarantined: s.Last.Quarantined,
+
+		StatsAvailable: s.Stats.Available, RulesLoaded: s.Stats.RulesLoaded,
+		RulesFailed:     s.Stats.RulesFailed,
+		PacketsCaptured: s.Stats.PacketsCaptured, PacketsDropped: s.Stats.PacketsDropped,
+	}
+	if !s.Last.At.IsZero() {
+		at := Timestamp(s.Last.At)
+		out.At = &at
+	}
+	return out
 }
 
 type Observation struct {
@@ -211,6 +248,7 @@ func NewSystemStatus(s service.Status) SystemStatus {
 			AppliedAt:      TimestampPtr(s.Firewall.AppliedAt),
 		},
 		Observation: NewObservation(s.Observation),
+		Detection:   NewDetection(s.Detection),
 		Preflight:   NewPreflight(s.Preflight),
 		Host: HostInfo{
 			Version:        s.Host.Version,

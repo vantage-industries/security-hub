@@ -52,7 +52,23 @@ func (s *Suricata) Status(ctx context.Context) (system.ServiceStatus, error) {
 	return status, nil
 }
 
+func (s *Suricata) Stats(ctx context.Context) (system.IDSStats, error) {
+	raw, err := s.tail()
+	if err != nil {
+		return system.IDSStats{}, err
+	}
+	return ParseEveStats(raw), nil
+}
+
 func (s *Suricata) RecentEvents(ctx context.Context, since time.Time, limit int) ([]system.RawEvent, error) {
+	raw, err := s.tail()
+	if err != nil {
+		return nil, err
+	}
+	return ParseEveTail(raw, since, limit), nil
+}
+
+func (s *Suricata) tail() ([]byte, error) {
 	f, err := os.Open(s.evePath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -75,6 +91,5 @@ func (s *Suricata) RecentEvents(ctx context.Context, since time.Time, limit int)
 	if _, err := f.ReadAt(raw, offset); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("read eve log %s: %w", s.evePath, err)
 	}
-
-	return ParseEveTail(raw, since, limit), nil
+	return raw, nil
 }

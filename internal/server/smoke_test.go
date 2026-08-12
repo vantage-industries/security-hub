@@ -515,6 +515,12 @@ func TestWiFiAndSystemEndpoints(t *testing.T) {
 		if res.str(t, "host.hostname") == "" {
 			t.Error("status reports no host info")
 		}
+		if !res.boolAt(t, "detection.stats_available") {
+			t.Error("status reports no IDS stats, so an empty alert list cannot be interpreted")
+		}
+		if res.num(t, "detection.rules_loaded") == 0 {
+			t.Error("status reports 0 rules loaded against a mock engine that has a ruleset")
+		}
 	})
 
 	t.Run("healthz reveals nothing", func(t *testing.T) {

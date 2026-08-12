@@ -95,8 +95,20 @@ type DHCPManager interface {
 	ActiveLeases(ctx context.Context) ([]Lease, error)
 }
 
+type IDSStats struct {
+	At              time.Time
+	Available       bool
+	RulesLoaded     int
+	RulesFailed     int
+	Alerts          uint64
+	PacketsCaptured uint64
+	PacketsDropped  uint64
+	Uptime          time.Duration
+}
+
 type SuricataReader interface {
 	Status(ctx context.Context) (ServiceStatus, error)
+	Stats(ctx context.Context) (IDSStats, error)
 	RecentEvents(ctx context.Context, since time.Time, limit int) ([]RawEvent, error)
 }
 

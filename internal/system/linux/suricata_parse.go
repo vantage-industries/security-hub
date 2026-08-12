@@ -55,6 +55,71 @@ type eveHeader struct {
 	EventType string `json:"event_type"`
 }
 
+type eveStatsRecord struct {
+	Timestamp string `json:"timestamp"`
+	EventType string `json:"event_type"`
+	Stats     struct {
+		Uptime  int64 `json:"uptime"`
+		Capture struct {
+			KernelPackets uint64 `json:"kernel_packets"`
+			KernelDrops   uint64 `json:"kernel_drops"`
+		} `json:"capture"`
+		Detect struct {
+			Alert       uint64 `json:"alert"`
+			RulesLoaded int    `json:"rules_loaded"`
+			RulesFailed int    `json:"rules_failed"`
+			Engines     []struct {
+				RulesLoaded int `json:"rules_loaded"`
+				RulesFailed int `json:"rules_failed"`
+			} `json:"engines"`
+		} `json:"detect"`
+	} `json:"stats"`
+}
+
+func ParseEveStats(raw []byte) system.IDSStats {
+	var out system.IDSStats
+
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] != '{' || !strings.Contains(line, `"stats"`) {
+			continue
+		}
+		var rec eveStatsRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil || rec.EventType != "stats" {
+			continue
+		}
+
+		stats := system.IDSStats{
+			Available:       true,
+			RulesLoaded:     rec.Stats.Detect.RulesLoaded,
+			RulesFailed:     rec.Stats.Detect.RulesFailed,
+			Alerts:          rec.Stats.Detect.Alert,
+			PacketsCaptured: rec.Stats.Capture.KernelPackets,
+			PacketsDropped:  rec.Stats.Capture.KernelDrops,
+			Uptime:          time.Duration(rec.Stats.Uptime) * time.Second,
+		}
+		for _, engine := range rec.Stats.Detect.Engines {
+			stats.RulesLoaded += engine.RulesLoaded
+			stats.RulesFailed += engine.RulesFailed
+		}
+		if ts, ok := parseEveTimestamp(rec.Timestamp); ok {
+			stats.At = ts
+		}
+		out = stats
+	}
+	return out
+}
+
+func parseEveTimestamp(value string) (time.Time, bool) {
+	ts, err := time.Parse(eveTimestampLayout, value)
+	if err != nil {
+		if ts, err = time.Parse(time.RFC3339, value); err != nil {
+			return time.Time{}, false
+		}
+	}
+	return ts.UTC(), true
+}
+
 func ParseEveTail(raw []byte, since time.Time, limit int) []system.RawEvent {
 	lines := strings.Split(string(raw), "\n")
 	if len(lines) > 0 && len(lines[0]) > 0 && lines[0][0] != '{' {
@@ -71,13 +136,10 @@ func ParseEveTail(raw []byte, since time.Time, limit int) []system.RawEvent {
 		if err := json.Unmarshal([]byte(line), &hdr); err != nil {
 			continue
 		}
-		ts, err := time.Parse(eveTimestampLayout, hdr.Timestamp)
-		if err != nil {
-			if ts, err = time.Parse(time.RFC3339, hdr.Timestamp); err != nil {
-				continue
-			}
+		ts, ok := parseEveTimestamp(hdr.Timestamp)
+		if !ok {
+			continue
 		}
-		ts = ts.UTC()
 		if !ts.After(since) {
 			continue
 		}

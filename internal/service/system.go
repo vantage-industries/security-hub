@@ -23,6 +23,7 @@ type SystemService struct {
 	started time.Time
 
 	observer *DeviceObserver
+	ids      *IDSObserver
 }
 
 func NewSystemService(deps Deps, dbPath, version string) *SystemService {
@@ -34,6 +35,11 @@ func (s *SystemService) WithObserver(obs *DeviceObserver) *SystemService {
 	return s
 }
 
+func (s *SystemService) WithIDSObserver(ids *IDSObserver) *SystemService {
+	s.ids = ids
+	return s
+}
+
 type Status struct {
 	Version       string
 	UptimeSeconds int64
@@ -42,6 +48,7 @@ type Status struct {
 	Counts        Counts
 	Firewall      FirewallStatus
 	Observation   ObservationStatus
+	Detection     DetectionStatus
 	Preflight     system.PreflightReport
 	Host          system.HostInfo
 }
@@ -50,6 +57,13 @@ type ObservationStatus struct {
 	Running bool
 	Last    Observation
 	Error   string
+}
+
+type DetectionStatus struct {
+	Running bool
+	Last    Ingestion
+	Error   string
+	Stats   system.IDSStats
 }
 
 type DatabaseStatus struct {
@@ -126,6 +140,16 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 		}
 	}
 
+	if s.ids != nil {
+		last, idsErr := s.ids.Last()
+		status.Detection = DetectionStatus{
+			Running: !last.At.IsZero(), Last: last, Error: idsErr,
+		}
+	}
+	if stats, err := s.deps.Suricata.Stats(ctx); err == nil {
+		status.Detection.Stats = stats
+	}
+
 	if info, err := s.deps.Control.Info(ctx); err == nil {
 		status.Host = info
 	}
@@ -142,10 +166,33 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 		}
 		status.Preflight.Finalize(nowUTC())
 	}
-	status.Preflight.Checks = append(status.Preflight.Checks, s.radioCheck(ctx))
+	status.Preflight.Checks = append(status.Preflight.Checks,
+		s.radioCheck(ctx), idsRulesCheck(status.Services.Suricata, status.Detection.Stats))
 	status.Preflight.Finalize(nowUTC())
 
 	return status, nil
+}
+
+func idsRulesCheck(service system.ServiceStatus, stats system.IDSStats) system.PreflightCheck {
+	check := system.PreflightCheck{Name: "suricata:rules", Kind: "ids", Optional: true}
+
+	switch {
+	case !service.Running:
+		check.Detail = "suricata is not running, so no traffic is being inspected"
+	case !stats.Available:
+		check.Detail = "suricata is running, but its log carries no stats record — whether it has " +
+			"a ruleset cannot be established here"
+	case stats.RulesLoaded == 0:
+		check.Detail = "suricata is running with 0 rules loaded: every inspected segment is being " +
+			"inspected against nothing, and the alert surface will stay empty however the network behaves"
+	default:
+		check.OK = true
+		check.Detail = fmt.Sprintf("%d rules loaded", stats.RulesLoaded)
+		if stats.RulesFailed > 0 {
+			check.Detail += fmt.Sprintf(", %d failed to load", stats.RulesFailed)
+		}
+	}
+	return check
 }
 
 func (s *SystemService) radioCheck(ctx context.Context) system.PreflightCheck {

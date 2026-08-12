@@ -175,3 +175,63 @@ func TestParseEveTailEmpty(t *testing.T) {
 		t.Errorf("nil input should yield no events, got %d", len(events))
 	}
 }
+
+const eveStatsFixture = `{"timestamp":"2026-08-07T18:22:11.004512+0000","event_type":"stats","stats":{"uptime":86234,"capture":{"kernel_packets":184023,"kernel_drops":17},"decoder":{"pkts":184023,"bytes":98234011},"detect":{"alert":42,"engines":[{"id":0,"last_reload":"2026-08-07T00:00:02.000000+0000","rules_loaded":24817,"rules_failed":3}]}}}`
+
+func TestParseEveStatsReadsTheEngineCounters(t *testing.T) {
+	stats := ParseEveStats([]byte(eveStatsFixture))
+	if !stats.Available {
+		t.Fatal("a stats record was present but reported unavailable")
+	}
+	if stats.RulesLoaded != 24817 {
+		t.Errorf("rules_loaded = %d, want 24817", stats.RulesLoaded)
+	}
+	if stats.RulesFailed != 3 {
+		t.Errorf("rules_failed = %d, want 3", stats.RulesFailed)
+	}
+	if stats.Alerts != 42 {
+		t.Errorf("alerts = %d, want 42", stats.Alerts)
+	}
+	if stats.PacketsCaptured != 184023 || stats.PacketsDropped != 17 {
+		t.Errorf("capture = %d packets, %d drops", stats.PacketsCaptured, stats.PacketsDropped)
+	}
+	if stats.Uptime != 86234*time.Second {
+		t.Errorf("uptime = %v", stats.Uptime)
+	}
+}
+
+func TestParseEveStatsDistinguishesZeroRulesFromNoRecord(t *testing.T) {
+	zero := `{"timestamp":"2026-08-07T18:22:11.004512+0000","event_type":"stats","stats":{"uptime":12,"detect":{"alert":0,"engines":[{"id":0,"rules_loaded":0,"rules_failed":0}]}}}`
+	stats := ParseEveStats([]byte(zero))
+	if !stats.Available {
+		t.Error("a zero-rules engine reported no stats at all")
+	}
+	if stats.RulesLoaded != 0 {
+		t.Errorf("rules_loaded = %d, want 0", stats.RulesLoaded)
+	}
+
+	absent := ParseEveStats([]byte(eveAlertOnlyFixture))
+	if absent.Available {
+		t.Error("a log with no stats record reported stats as available")
+	}
+}
+
+const eveAlertOnlyFixture = `{"timestamp":"2026-08-07T18:22:10.000000+0000","event_type":"alert","src_ip":"192.168.50.5","alert":{"signature_id":1,"signature":"x","severity":1}}`
+
+func TestParseEveStatsPrefersTheNewestRecord(t *testing.T) {
+	older := `{"timestamp":"2026-08-07T18:00:00.000000+0000","event_type":"stats","stats":{"detect":{"engines":[{"rules_loaded":0}]}}}`
+	newer := `{"timestamp":"2026-08-07T18:22:11.000000+0000","event_type":"stats","stats":{"detect":{"engines":[{"rules_loaded":24817}]}}}`
+
+	stats := ParseEveStats([]byte(older + "\n" + newer + "\n"))
+	if stats.RulesLoaded != 24817 {
+		t.Errorf("rules_loaded = %d, want the newest record's 24817", stats.RulesLoaded)
+	}
+}
+
+func TestParseEveStatsReadsTheFlatLayout(t *testing.T) {
+	flat := `{"timestamp":"2026-08-07T18:22:11.000000+0000","event_type":"stats","stats":{"detect":{"rules_loaded":1200,"rules_failed":1}}}`
+	stats := ParseEveStats([]byte(flat))
+	if stats.RulesLoaded != 1200 || stats.RulesFailed != 1 {
+		t.Errorf("flat layout gave %d loaded / %d failed", stats.RulesLoaded, stats.RulesFailed)
+	}
+}

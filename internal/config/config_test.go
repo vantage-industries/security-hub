@@ -23,6 +23,10 @@ func valid() *Config {
 		System: SystemConfig{
 			ReconcileWaitMS: 2000, ReconcileIntervalSeconds: 30, ObserveIntervalSeconds: 15,
 		},
+		IDS: IDSConfig{
+			PollSeconds: 15, LookbackSeconds: 300, MaxEventsPerPass: 500,
+			AutoQuarantine: true, QuarantineAtOr: "critical",
+		},
 		Secrets: SecretsConfig{DeviceKey: "a-real-unique-key"},
 	}
 }
@@ -85,6 +89,16 @@ func TestValidate(t *testing.T) {
 			name:    "out-of-range port is rejected",
 			mutate:  func(c *Config) { c.Server.Port = 70000 },
 			wantErr: "server.port",
+		},
+		{
+			name:    "an ids lookback shorter than the poll interval is rejected",
+			mutate:  func(c *Config) { c.IDS.LookbackSeconds = 10; c.IDS.PollSeconds = 15 },
+			wantErr: "must exceed",
+		},
+		{
+			name:    "an unknown auto-quarantine severity is rejected",
+			mutate:  func(c *Config) { c.IDS.QuarantineAtOr = "urgent" },
+			wantErr: "auto_quarantine_severity",
 		},
 	}
 
