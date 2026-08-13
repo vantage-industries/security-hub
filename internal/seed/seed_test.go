@@ -263,25 +263,28 @@ func TestMigrateOnboardingSSID(t *testing.T) {
 	if err := db.First(&settings, models.WiFiSettingsID).Error; err != nil {
 		t.Fatalf("load seeded wifi settings: %v", err)
 	}
-	if settings.SSID != "VantageOS-Setup" {
+	if settings.SSID != "VantageOS" {
 		t.Errorf("the seed writes SSID %q; it must be the network the appliance broadcasts",
 			settings.SSID)
 	}
 
-	// Wind it back to the placeholder a database written before the radios were probed carries.
-	if err := db.Model(&settings).Update("SSID", "SecurityHub").Error; err != nil {
-		t.Fatalf("wind back ssid: %v", err)
-	}
+	// Every superseded default, oldest first: a database written before the radios were probed
+	// carries the first, one written between then and the rename carries the second.
+	for _, stale := range []string{"SecurityHub", "VantageOS-Setup"} {
+		if err := db.Model(&settings).Update("SSID", stale).Error; err != nil {
+			t.Fatalf("wind back ssid to %q: %v", stale, err)
+		}
 
-	if err := seed.MigrateOnboardingSSID(context.Background(), db); err != nil {
-		t.Fatalf("MigrateOnboardingSSID: %v", err)
-	}
+		if err := seed.MigrateOnboardingSSID(context.Background(), db); err != nil {
+			t.Fatalf("MigrateOnboardingSSID from %q: %v", stale, err)
+		}
 
-	if err := db.First(&settings, models.WiFiSettingsID).Error; err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if settings.SSID != "VantageOS-Setup" {
-		t.Errorf("SSID = %q after the migration, want VantageOS-Setup", settings.SSID)
+		if err := db.First(&settings, models.WiFiSettingsID).Error; err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		if settings.SSID != "VantageOS" {
+			t.Errorf("SSID = %q after migrating from %q, want VantageOS", settings.SSID, stale)
+		}
 	}
 }
 
@@ -307,5 +310,30 @@ func TestMigrateOnboardingSSIDLeavesADeliberateNameAlone(t *testing.T) {
 	}
 	if settings.SSID != "Kowalski-Home" {
 		t.Errorf("SSID = %q; the migration overwrote an operator's own name", settings.SSID)
+	}
+}
+
+// The guest SSID carries no per-device PSK, so a device row in VID 20 describes an identity that
+// cannot exist. Seeding one also made GET /wifi/guest/clients hide the very lease it demonstrates,
+// since a lease an enrolled device claims is excluded from that list.
+func TestSeedPlacesNoDeviceInTheGuestSegment(t *testing.T) {
+	db := seededDB(t)
+
+	var devices []models.Device
+	if err := db.Where("vlan_id = ?", models.VLANGuest).Find(&devices).Error; err != nil {
+		t.Fatalf("load guest devices: %v", err)
+	}
+	if len(devices) != 0 {
+		t.Errorf("%d device(s) seeded into the guest segment", len(devices))
+	}
+
+	// The guest alert survives the removal with no device attached: the IDS sees guest traffic it
+	// cannot attribute, and dropping the row would have hidden that case from the UI.
+	var unattributed int64
+	if err := db.Model(&models.Alert{}).Where("device_id IS NULL").Count(&unattributed).Error; err != nil {
+		t.Fatalf("count unattributed alerts: %v", err)
+	}
+	if unattributed == 0 {
+		t.Error("no alert is unattributed; the guest-traffic case is not represented")
 	}
 }

@@ -126,7 +126,7 @@ func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
 			ManagementInterfaces:    []string{"tailscale0"},
 			ManagementVLANInterface: "br-vlan10", ManagementPorts: []int{22, 443},
 		}),
-		DHCP:      mock.NewDHCPManager(db),
+		DHCP:      mock.NewDHCPManager(db, mock.WithDemoGuests()),
 		Windows:   mock.NewInternetWindowManager(),
 		OUI:       mock.NewOUIResolver(db),
 		Suricata:  mock.NewSuricataReader(),

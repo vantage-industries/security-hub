@@ -547,6 +547,36 @@ definitions:
         description: applied|pending|failed
         type: string
     type: object
+  GuestClient:
+    properties:
+      hostname:
+        type: string
+      ip_address:
+        type: string
+      is_randomized_mac:
+        type: boolean
+      is_static:
+        type: boolean
+      lease_end:
+        type: string
+      lease_start:
+        type: string
+      mac:
+        type: string
+      vendor:
+        type: string
+    type: object
+  GuestCredential:
+    properties:
+      config_path:
+        type: string
+      passphrase:
+        type: string
+      ssid:
+        type: string
+      wifi_qr_payload:
+        type: string
+    type: object
   HostInfo:
     properties:
       booted_at:
@@ -707,6 +737,19 @@ definitions:
       data:
         items:
           $ref: '#/definitions/Fingerprint'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_GuestClient:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/GuestClient'
         type: array
       limit:
         type: integer
@@ -1343,6 +1386,8 @@ definitions:
         type: integer
       device_psk_length:
         type: integer
+      guest_radio:
+        $ref: '#/definitions/WiFiRadio'
       min_psk_entropy:
         type: integer
       pmf_enabled:
@@ -4606,6 +4651,72 @@ paths:
       summary: List the devices in a segment
       tags:
       - vlans
+  /wifi/guest/clients:
+    get:
+      description: |-
+        Requires `wifi:read`. Visitors on the guest SSID, read live from dnsmasq's leases.
+
+        These are deliberately not devices and never will be. The guest SSID carries no per-device PSK,
+        so there is no credential to anchor an identity to, and a row keyed on a MAC is exactly the
+        identity MAC randomisation defeats. Nothing here can be classified, enrolled or given a rule;
+        the whole segment is governed by the `guest_internet_only` profile.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_GuestClient'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List the clients on the guest network
+      tags:
+      - wifi
+  /wifi/guest/credential:
+    get:
+      description: |-
+        Requires `wifi:guest_secret:read` — held by operator and above, deliberately not by viewer:
+        revealing this hands out network access.
+
+        The guest passphrase is shared and printed, not per-device, and it is read out of hostapd's own
+        config. There is no rotation endpoint and there should not be one: the config belongs to the image,
+        and reloading it restarts a hostapd process that also serves the per-device-PSK BSS, dropping every
+        enrolled device off the network.
+
+        Each reveal appends a `wifi.guest_credential_read` audit entry naming the actor. The passphrase
+        appears in this response only — never in a log line and never in the audit details.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/GuestCredential'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: guest_secret_unreadable
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Reveal the guest network passphrase
+      tags:
+      - wifi
   /wifi/settings:
     get:
       description: |-

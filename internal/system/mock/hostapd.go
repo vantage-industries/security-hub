@@ -71,6 +71,26 @@ func (m *HostapdManager) RadioSettings(ctx context.Context) (system.RadioSetting
 	return settings, nil
 }
 
+func (m *HostapdManager) GuestRadioSettings(ctx context.Context) (system.RadioSettings, error) {
+	return system.RadioSettings{
+		Interface: "wlan0", ConfigPath: "mock", Readable: true,
+		SSID: mockGuestSSID, SecurityMode: "wpa2", PMFEnabled: true,
+		Channel: 6, Band: "2_4",
+	}, nil
+}
+
+func (m *HostapdManager) GuestCredential(ctx context.Context) (system.GuestCredential, error) {
+	return system.GuestCredential{
+		Interface: "wlan0", ConfigPath: "mock", Readable: true,
+		SSID: mockGuestSSID, Passphrase: mockGuestPassphrase,
+	}, nil
+}
+
+const (
+	mockGuestSSID       = "VantageOS-Guest"
+	mockGuestPassphrase = "mock-guest-passphrase"
+)
+
 func (m *HostapdManager) Deauthenticate(ctx context.Context, mac string) error {
 	// TODO(system): hostapd_cli deauthenticate <mac>.
 	m.mu.Lock()

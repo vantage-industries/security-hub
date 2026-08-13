@@ -44,8 +44,9 @@ const (
 	PermDNSTrust Permission = "dns:trust"
 	PermDNSBlock Permission = "dns:block"
 
-	PermWiFiRead   Permission = "wifi:read"
-	PermWiFiUpdate Permission = "wifi:update"
+	PermWiFiRead            Permission = "wifi:read"
+	PermWiFiUpdate          Permission = "wifi:update"
+	PermWiFiGuestSecretRead Permission = "wifi:guest_secret:read"
 
 	PermSystemRead         Permission = "system:read"
 	PermSystemReboot       Permission = "system:reboot"
@@ -80,6 +81,7 @@ var operatorPermissions = []Permission{
 	PermQuarantineRelease,
 	PermDNSTrust,
 	PermDNSBlock,
+	PermWiFiGuestSecretRead,
 }
 
 var adminPermissions = []Permission{

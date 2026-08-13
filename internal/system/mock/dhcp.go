@@ -15,16 +15,36 @@ import (
 )
 
 type DHCPManager struct {
-	db *gorm.DB
+	db         *gorm.DB
+	demoGuests bool
 
 	mu           sync.Mutex
 	reservations []system.Reservation
 }
 
+type DHCPOption func(*DHCPManager)
+
+func WithDemoGuests() DHCPOption {
+	return func(m *DHCPManager) { m.demoGuests = true }
+}
+
+var demoGuestLeases = []system.Lease{
+	{MAC: "7811dcaabb01", IPAddress: "192.168.20.30", VLANID: models.VLANGuest,
+		Hostname: "redmi-note"},
+	{MAC: "9e4c11f0a2b7", IPAddress: "192.168.20.41", VLANID: models.VLANGuest,
+		Hostname: "visitor-laptop"},
+}
+
 // NewDHCPManager builds a DHCPManager. Like the hostapd mock it takes the database, because
 // ActiveLeases now feeds the device observer and a lease table that disagrees with the devices it
 // describes would produce phantom address churn rather than a quiet appliance.
-func NewDHCPManager(db *gorm.DB) *DHCPManager { return &DHCPManager{db: db} }
+func NewDHCPManager(db *gorm.DB, opts ...DHCPOption) *DHCPManager {
+	m := &DHCPManager{db: db}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
 
 var _ system.DHCPManager = (*DHCPManager)(nil)
 
@@ -62,7 +82,7 @@ func (m *DHCPManager) Reservations() []system.Reservation {
 func (m *DHCPManager) ActiveLeases(ctx context.Context) ([]system.Lease, error) {
 	// TODO(system): parse dnsmasq's lease file (/var/lib/misc/dnsmasq.leases) for the real table.
 	if m.db == nil {
-		return []system.Lease{}, nil
+		return m.withDemoGuests(nil), nil
 	}
 
 	var rows []struct {
@@ -101,5 +121,20 @@ func (m *DHCPManager) ActiveLeases(ctx context.Context) ([]system.Lease, error) 
 			Hostname: row.Hostname, Starts: row.LeaseStart, Ends: ends, IsStatic: row.IsStatic,
 		})
 	}
-	return leases, nil
+	return m.withDemoGuests(leases), nil
+}
+
+func (m *DHCPManager) withDemoGuests(leases []system.Lease) []system.Lease {
+	if leases == nil {
+		leases = []system.Lease{}
+	}
+	if !m.demoGuests {
+		return leases
+	}
+	now := time.Now().UTC()
+	for _, guest := range demoGuestLeases {
+		guest.Starts, guest.Ends = now.Add(-90*time.Minute), now.Add(10*time.Hour+30*time.Minute)
+		leases = append(leases, guest)
+	}
+	return leases
 }

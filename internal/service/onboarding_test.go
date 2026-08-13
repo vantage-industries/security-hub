@@ -81,7 +81,7 @@ func TestRejectReleasesTheMACSoTheDeviceCanBeEnrolledAgain(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
 	settings := models.WiFiSettings{
-		ID: models.WiFiSettingsID, SSID: "VantageOS-Setup", SecurityMode: "wpa2_wpa3_mixed",
+		ID: models.WiFiSettingsID, SSID: "VantageOS", SecurityMode: "wpa2_wpa3_mixed",
 		PMFEnabled: true, MinPSKEntropy: 20, Channel: 6, Band: "dual",
 	}
 	if err := db.Create(&settings).Error; err != nil {

@@ -41,6 +41,7 @@ audit:
 system:
   backend: linux
   hostapd_interface: wlan1
+  hostapd_guest_interface: wlan0
   nft_family: inet
   nft_table: securityhub
   retire_nft_family: ip

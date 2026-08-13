@@ -20,6 +20,7 @@ type Options struct {
 	DBPath                          string
 	Version                         string
 	HostapdInterface                string
+	HostapdGuestInterface           string
 	NftFamily                       string
 	NftTable                        string
 	ManagementVLANInterface         string
@@ -55,7 +56,7 @@ func MockSet(opts Options) system.Set {
 	return system.Set{
 		Hostapd:   mock.NewHostapdManager(opts.DB),
 		Firewall:  mock.NewFirewallRenderer(opts.DB, FirewallOptionsFrom(opts)),
-		DHCP:      mock.NewDHCPManager(opts.DB),
+		DHCP:      mock.NewDHCPManager(opts.DB, mock.WithDemoGuests()),
 		Windows:   mock.NewInternetWindowManager(),
 		OUI:       mock.NewOUIResolver(opts.DB),
 		Suricata:  mock.NewSuricataReader(),

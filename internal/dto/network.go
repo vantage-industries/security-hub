@@ -3,6 +3,7 @@ package dto
 import (
 	"security-hub/internal/models"
 	"security-hub/internal/service"
+	"security-hub/internal/system"
 )
 
 type VLAN struct {
@@ -272,6 +273,7 @@ type WiFiSettings struct {
 	UpdatedAt       string     `json:"updated_at"`
 	ReadOnlyFields  []string   `json:"read_only_fields"`
 	Radio           *WiFiRadio `json:"radio"`
+	GuestRadio      *WiFiRadio `json:"guest_radio"`
 }
 
 type WiFiRadio struct {
@@ -306,13 +308,65 @@ func NewWiFiReport(r service.WiFiReport) WiFiSettings {
 	if divergent == nil {
 		divergent = []string{}
 	}
-	out.Radio = &WiFiRadio{
-		Interface: r.Radio.Interface, ConfigPath: r.Radio.ConfigPath,
-		Readable: r.Radio.Readable, Unreadable: r.Radio.Unreadable,
-		SSID: r.Radio.SSID, SecurityMode: r.Radio.SecurityMode,
-		PMFEnabled: r.Radio.PMFEnabled, PMFRequired: r.Radio.PMFRequired,
-		Channel: r.Radio.Channel, Band: r.Radio.Band,
-		InSync: r.Radio.Readable && len(r.Divergent) == 0, Divergent: divergent,
+	out.Radio = newWiFiRadio(r.Radio)
+	out.Radio.InSync, out.Radio.Divergent = r.Radio.Readable && len(r.Divergent) == 0, divergent
+
+	out.GuestRadio = newWiFiRadio(r.GuestRadio)
+	out.GuestRadio.InSync, out.GuestRadio.Divergent = r.GuestRadio.Readable, []string{}
+	return out
+}
+
+func newWiFiRadio(r system.RadioSettings) *WiFiRadio {
+	return &WiFiRadio{
+		Interface: r.Interface, ConfigPath: r.ConfigPath,
+		Readable: r.Readable, Unreadable: r.Unreadable,
+		SSID: r.SSID, SecurityMode: r.SecurityMode,
+		PMFEnabled: r.PMFEnabled, PMFRequired: r.PMFRequired,
+		Channel: r.Channel, Band: r.Band,
+	}
+}
+
+type GuestCredential struct {
+	SSID       string `json:"ssid"`
+	Passphrase string `json:"passphrase"`
+	QRPayload  string `json:"wifi_qr_payload"`
+	ConfigPath string `json:"config_path,omitempty"`
+}
+
+func NewGuestCredential(c service.GuestCredentialResult) GuestCredential {
+	return GuestCredential{
+		SSID: c.SSID, Passphrase: c.Passphrase,
+		QRPayload: c.QRPayload, ConfigPath: c.ConfigPath,
+	}
+}
+
+type GuestClient struct {
+	MAC        string `json:"mac"`
+	IPAddress  string `json:"ip_address"`
+	Hostname   string `json:"hostname,omitempty"`
+	Vendor     string `json:"vendor,omitempty"`
+	Randomized bool   `json:"is_randomized_mac"`
+	LeaseStart string `json:"lease_start"`
+	LeaseEnd   string `json:"lease_end,omitempty"`
+	IsStatic   bool   `json:"is_static"`
+}
+
+func NewGuestClient(c service.GuestClient) GuestClient {
+	out := GuestClient{
+		MAC: models.FormatMAC(c.MAC), IPAddress: c.IPAddress, Hostname: c.Hostname,
+		Vendor: c.Vendor, Randomized: c.Randomized, IsStatic: c.IsStatic,
+		LeaseStart: Timestamp(c.LeaseStart),
+	}
+	if !c.LeaseEnd.IsZero() {
+		out.LeaseEnd = Timestamp(c.LeaseEnd)
+	}
+	return out
+}
+
+func NewGuestClients(cs []service.GuestClient) []GuestClient {
+	out := make([]GuestClient, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, NewGuestClient(c))
 	}
 	return out
 }

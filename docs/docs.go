@@ -4567,6 +4567,86 @@ const docTemplate = `{
                 }
             }
         },
+        "/wifi/guest/clients": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `wifi:read` + "`" + `. Visitors on the guest SSID, read live from dnsmasq's leases.\n\nThese are deliberately not devices and never will be. The guest SSID carries no per-device PSK,\nso there is no credential to anchor an identity to, and a row keyed on a MAC is exactly the\nidentity MAC randomisation defeats. Nothing here can be classified, enrolled or given a rule;\nthe whole segment is governed by the ` + "`" + `guest_internet_only` + "`" + ` profile.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wifi"
+                ],
+                "summary": "List the clients on the guest network",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ListResponse-security-hub_internal_dto_GuestClient"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/wifi/guest/credential": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `wifi:guest_secret:read` + "`" + ` — held by operator and above, deliberately not by viewer:\nrevealing this hands out network access.\n\nThe guest passphrase is shared and printed, not per-device, and it is read out of hostapd's own\nconfig. There is no rotation endpoint and there should not be one: the config belongs to the image,\nand reloading it restarts a hostapd process that also serves the per-device-PSK BSS, dropping every\nenrolled device off the network.\n\nEach reveal appends a ` + "`" + `wifi.guest_credential_read` + "`" + ` audit entry naming the actor. The passphrase\nappears in this response only — never in a log line and never in the audit details.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wifi"
+                ],
+                "summary": "Reveal the guest network passphrase",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/GuestCredential"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "guest_secret_unreadable",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/wifi/settings": {
             "get": {
                 "security": [
@@ -5417,6 +5497,52 @@ const docTemplate = `{
                 }
             }
         },
+        "GuestClient": {
+            "type": "object",
+            "properties": {
+                "hostname": {
+                    "type": "string"
+                },
+                "ip_address": {
+                    "type": "string"
+                },
+                "is_randomized_mac": {
+                    "type": "boolean"
+                },
+                "is_static": {
+                    "type": "boolean"
+                },
+                "lease_end": {
+                    "type": "string"
+                },
+                "lease_start": {
+                    "type": "string"
+                },
+                "mac": {
+                    "type": "string"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
+        "GuestCredential": {
+            "type": "object",
+            "properties": {
+                "config_path": {
+                    "type": "string"
+                },
+                "passphrase": {
+                    "type": "string"
+                },
+                "ssid": {
+                    "type": "string"
+                },
+                "wifi_qr_payload": {
+                    "type": "string"
+                }
+            }
+        },
         "HostInfo": {
             "type": "object",
             "properties": {
@@ -5660,6 +5786,26 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/Fingerprint"
+                    }
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "ListResponse-security-hub_internal_dto_GuestClient": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GuestClient"
                     }
                 },
                 "limit": {
@@ -6614,6 +6760,9 @@ const docTemplate = `{
                 },
                 "device_psk_length": {
                     "type": "integer"
+                },
+                "guest_radio": {
+                    "$ref": "#/definitions/WiFiRadio"
                 },
                 "min_psk_entropy": {
                     "type": "integer"

@@ -174,9 +174,10 @@ func run() error {
 		DBPath:    cfg.Database.Path,
 		Version:   version,
 
-		HostapdInterface: cfg.System.HostapdInterface,
-		NftFamily:        cfg.System.NftFamily,
-		NftTable:         cfg.System.NftTable,
+		HostapdInterface:      cfg.System.HostapdInterface,
+		HostapdGuestInterface: cfg.System.HostapdGuestInterface,
+		NftFamily:             cfg.System.NftFamily,
+		NftTable:              cfg.System.NftTable,
 
 		ManagementVLANInterface: managementIface,
 		FirewallGenerationDir:   cfg.System.FirewallGenerationDir,
@@ -198,6 +199,11 @@ func run() error {
 
 	if err := checkSecrets(sys.Secrets); err != nil {
 		return err
+	}
+
+	if err := service.AdoptRadioSettings(context.Background(), db, sys.Hostapd); err != nil {
+		slog.Warn("could not reconcile the recorded radio settings with hostapd's config",
+			"error", err)
 	}
 
 	deps := service.Deps{

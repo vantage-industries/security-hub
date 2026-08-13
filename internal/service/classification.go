@@ -17,9 +17,12 @@ import (
 )
 
 var (
-	ErrDeviceNotFound  = errors.New("device not found")
-	ErrVLANNotFound    = errors.New("vlan not found")
-	ErrVLANNotDeployed = errors.New("vlan is not deployed")
+	ErrDeviceNotFound    = errors.New("device not found")
+	ErrVLANNotFound      = errors.New("vlan not found")
+	ErrVLANNotDeployed   = errors.New("vlan is not deployed")
+	ErrVLANNotAssignable = errors.New(
+		"vlan is not a reclassification target: the guest segment is a separate SSID on its own " +
+			"radio and carries no per-device PSK, so a device cannot be moved into it")
 	ErrInvalidRule     = errors.New("invalid firewall rule")
 	ErrNoAddressesFree = errors.New("no addresses available in the target vlan pool")
 	ErrClassMismatch   = errors.New("classification does not match the target vlan")
@@ -213,6 +216,9 @@ func (s *ClassificationService) resolveTarget(tx *gorm.DB, req ClassifyRequest) 
 	}
 	if !vlan.IsDeployed {
 		return target{}, ErrVLANNotDeployed
+	}
+	if !models.VLANAssignable(req.TargetVLANID) {
+		return target{}, ErrVLANNotAssignable
 	}
 
 	class, ok := models.ClassificationForVLAN(req.TargetVLANID)

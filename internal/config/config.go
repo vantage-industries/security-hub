@@ -57,13 +57,14 @@ func (c IDSConfig) Lookback() time.Duration {
 var severities = []string{"info", "low", "medium", "high", "critical"}
 
 type SystemConfig struct {
-	Backend          string            `mapstructure:"backend"`
-	Paths            SystemPathsConfig `mapstructure:"paths"`
-	HostapdInterface string            `mapstructure:"hostapd_interface"`
-	NftFamily        string            `mapstructure:"nft_family"`
-	NftTable         string            `mapstructure:"nft_table"`
-	RetireNftFamily  string            `mapstructure:"retire_nft_family"`
-	RetireNftTable   string            `mapstructure:"retire_nft_table"`
+	Backend               string            `mapstructure:"backend"`
+	Paths                 SystemPathsConfig `mapstructure:"paths"`
+	HostapdInterface      string            `mapstructure:"hostapd_interface"`
+	HostapdGuestInterface string            `mapstructure:"hostapd_guest_interface"`
+	NftFamily             string            `mapstructure:"nft_family"`
+	NftTable              string            `mapstructure:"nft_table"`
+	RetireNftFamily       string            `mapstructure:"retire_nft_family"`
+	RetireNftTable        string            `mapstructure:"retire_nft_table"`
 
 	FirewallGenerationDir  string `mapstructure:"firewall_generation_dir"`
 	FirewallConfirmSeconds int    `mapstructure:"firewall_confirm_seconds"`
@@ -253,6 +254,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("audit.retention_days", 365)
 	v.SetDefault("system.backend", BackendMock)
 	v.SetDefault("system.hostapd_interface", "wlan1")
+	v.SetDefault("system.hostapd_guest_interface", "wlan0")
 	v.SetDefault("system.nft_family", "inet")
 	v.SetDefault("system.nft_table", "securityhub")
 	v.SetDefault("system.retire_nft_family", "ip")
@@ -377,6 +379,20 @@ func (c *Config) Validate() error {
 	if c.System.HostapdInterface != "" && !ifaceName.MatchString(c.System.HostapdInterface) {
 		errs = append(errs, fmt.Errorf(
 			"system.hostapd_interface %q is not a valid interface name (1-15 chars, [A-Za-z0-9._-])",
+			c.System.HostapdInterface))
+	}
+	if c.System.HostapdGuestInterface != "" &&
+		!ifaceName.MatchString(c.System.HostapdGuestInterface) {
+		errs = append(errs, fmt.Errorf(
+			"system.hostapd_guest_interface %q is not a valid interface name "+
+				"(1-15 chars, [A-Za-z0-9._-])", c.System.HostapdGuestInterface))
+	}
+	if c.System.HostapdGuestInterface != "" &&
+		c.System.HostapdGuestInterface == c.System.HostapdInterface {
+		errs = append(errs, fmt.Errorf(
+			"system.hostapd_guest_interface must differ from system.hostapd_interface (both %q): "+
+				"the guest SSID lives on its own radio, and pointing them at one interface would "+
+				"report the per-device-PSK network's passphrase as the guest one",
 			c.System.HostapdInterface))
 	}
 

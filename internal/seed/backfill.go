@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -131,8 +132,9 @@ func rescope(addr string) string {
 	return currentPrefix + strings.TrimPrefix(addr, legacyPrefix)
 }
 
-const onboardingSSID = "VantageOS-Setup"
-const legacySSID = "SecurityHub"
+const onboardingSSID = "VantageOS"
+
+var legacySSIDs = []string{"SecurityHub", "VantageOS-Setup"}
 
 func MigrateOnboardingSSID(ctx context.Context, db *gorm.DB) error {
 	var settings models.WiFiSettings
@@ -142,16 +144,17 @@ func MigrateOnboardingSSID(ctx context.Context, db *gorm.DB) error {
 		return nil
 	case err != nil:
 		return fmt.Errorf("load wifi settings for ssid migration: %w", err)
-	case settings.SSID != legacySSID:
+	case !slices.Contains(legacySSIDs, settings.SSID):
 		return nil
 	}
 
+	from := settings.SSID
 	if err := db.WithContext(ctx).Model(&settings).
 		Update("SSID", onboardingSSID).Error; err != nil {
 		return fmt.Errorf("migrate onboarding ssid: %w", err)
 	}
-	slog.WarnContext(ctx, "renamed the placeholder onboarding SSID to the one the appliance "+
+	slog.WarnContext(ctx, "renamed the superseded onboarding SSID to the one the appliance "+
 		"broadcasts; enrolment responses were naming a network that does not exist",
-		"from", legacySSID, "to", onboardingSSID)
+		"from", from, "to", onboardingSSID)
 	return nil
 }

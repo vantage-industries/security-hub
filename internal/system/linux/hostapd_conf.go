@@ -7,9 +7,6 @@ import (
 	"security-hub/internal/system"
 )
 
-// SelectHostapdConfig picks the config describing iface. The appliance runs two BSSes on two
-// radios (wlan1 per-device-PSK, wlan0 guest), so a file that declares another interface would
-// report the wrong SSID entirely.
 func SelectHostapdConfig(files map[string]string, iface string) (path, text string) {
 	var only, onlyText string
 	var count int
@@ -18,19 +15,29 @@ func SelectHostapdConfig(files map[string]string, iface string) (path, text stri
 		if only == "" || p < only {
 			only, onlyText = p, t
 		}
-		if iface != "" && DeclaredSetting(t, "interface", '=') == iface {
-			if path == "" || p < path {
-				path, text = p, t
-			}
-		}
 	}
-	if path != "" {
+	if path, text = SelectHostapdConfigStrict(files, iface); path != "" {
 		return path, text
 	}
 	if count == 1 {
 		return only, onlyText
 	}
 	return "", ""
+}
+
+func SelectHostapdConfigStrict(files map[string]string, iface string) (path, text string) {
+	if iface == "" {
+		return "", ""
+	}
+	for p, t := range files {
+		if DeclaredSetting(t, "interface", '=') != iface {
+			continue
+		}
+		if path == "" || p < path {
+			path, text = p, t
+		}
+	}
+	return path, text
 }
 
 func ParseRadioSettings(text string) system.RadioSettings {
@@ -56,6 +63,18 @@ func ParseRadioSettings(text string) system.RadioSettings {
 	return r
 }
 
+func ParsePassphrase(text string) (passphrase, unreadable string) {
+	for _, key := range []string{"wpa_passphrase", "sae_password"} {
+		if v := DeclaredSetting(text, key, '='); v != "" {
+			return v, ""
+		}
+	}
+	if DeclaredSetting(text, "wpa_psk", '=') != "" {
+		return "", "the guest BSS declares wpa_psk, a raw 64-hex key with no passphrase to show"
+	}
+	return "", "the guest hostapd config declares no passphrase"
+}
+
 func bandFromHWMode(mode string, channel int) string {
 	switch mode {
 	case "a":
@@ -63,7 +82,6 @@ func bandFromHWMode(mode string, channel int) string {
 	case "b", "g":
 		return "2_4"
 	}
-	// hw_mode=any leaves the band to the channel it was given.
 	if channel > 14 {
 		return "5"
 	}

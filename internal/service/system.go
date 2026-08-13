@@ -167,7 +167,9 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 		status.Preflight.Finalize(nowUTC())
 	}
 	status.Preflight.Checks = append(status.Preflight.Checks,
-		s.radioCheck(ctx), idsRulesCheck(status.Services.Suricata, status.Detection.Stats))
+		s.radioCheck(ctx),
+		idsRulesCheck(status.Services.Suricata, status.Detection.Stats),
+		idsTrafficCheck(status.Services.Suricata, status.Detection.Stats))
 	status.Preflight.Finalize(nowUTC())
 
 	return status, nil
@@ -191,6 +193,24 @@ func idsRulesCheck(service system.ServiceStatus, stats system.IDSStats) system.P
 		if stats.RulesFailed > 0 {
 			check.Detail += fmt.Sprintf(", %d failed to load", stats.RulesFailed)
 		}
+	}
+	return check
+}
+
+func idsTrafficCheck(service system.ServiceStatus, stats system.IDSStats) system.PreflightCheck {
+	check := system.PreflightCheck{Name: "suricata:traffic", Kind: "ids", Optional: true}
+
+	switch {
+	case !service.Running || !stats.Available:
+		check.Detail = "no engine statistics to read packet counts from"
+	case stats.PacketsCaptured == 0:
+		check.Detail = "the engine has decoded 0 packets: nothing is reaching the netfilter queue, " +
+			"so no rule can fire however many are loaded. Check that the rendered ruleset carries " +
+			"its `queue flags bypass` rules and that an inspected segment has a device on it"
+	default:
+		check.OK = true
+		check.Detail = fmt.Sprintf("%d packets decoded, %d dropped",
+			stats.PacketsCaptured, stats.PacketsDropped)
 	}
 	return check
 }

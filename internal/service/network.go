@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -244,9 +245,10 @@ func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) 
 }
 
 type WiFiReport struct {
-	Recorded  models.WiFiSettings
-	Radio     system.RadioSettings
-	Divergent []string
+	Recorded   models.WiFiSettings
+	Radio      system.RadioSettings
+	GuestRadio system.RadioSettings
+	Divergent  []string
 }
 
 func (s *NetworkService) WiFiReport(ctx context.Context) (WiFiReport, error) {
@@ -255,6 +257,12 @@ func (s *NetworkService) WiFiReport(ctx context.Context) (WiFiReport, error) {
 		return WiFiReport{}, err
 	}
 	report := WiFiReport{Recorded: recorded}
+
+	if guest, err := s.deps.Hostapd.GuestRadioSettings(ctx); err != nil {
+		slog.WarnContext(ctx, "wifi: could not read the guest radio configuration", "error", err)
+	} else {
+		report.GuestRadio = guest
+	}
 
 	radio, err := s.deps.Hostapd.RadioSettings(ctx)
 	if err != nil {
@@ -266,6 +274,55 @@ func (s *NetworkService) WiFiReport(ctx context.Context) (WiFiReport, error) {
 		report.Divergent = RadioDivergence(recorded, radio)
 	}
 	return report, nil
+}
+
+func AdoptRadioSettings(ctx context.Context, db *gorm.DB, ap system.HostapdManager) error {
+	radio, err := ap.RadioSettings(ctx)
+	if err != nil {
+		return fmt.Errorf("read radio settings: %w", err)
+	}
+	if !radio.Readable {
+		return nil
+	}
+
+	settings, err := repository.GetWiFiSettings(db.WithContext(ctx))
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("load wifi settings: %w", err)
+	}
+
+	var adopted []string
+	for _, field := range RadioDivergence(settings, radio) {
+		if !slices.Contains(radioReadOnlyFields, field) {
+			continue
+		}
+		switch field {
+		case "security_mode":
+			settings.SecurityMode = radio.SecurityMode
+		case "pmf_enabled":
+			settings.PMFEnabled = radio.PMFEnabled
+		case "pmf_required":
+			settings.PMFRequired = radio.PMFRequired
+		case "channel":
+			settings.Channel = radio.Channel
+		case "band":
+			settings.Band = radio.Band
+		}
+		adopted = append(adopted, field)
+	}
+	if len(adopted) == 0 {
+		return nil
+	}
+
+	settings.UpdatedAt = nowUTC()
+	if err := repository.UpdateWiFiSettings(db.WithContext(ctx), &settings); err != nil {
+		return fmt.Errorf("adopt radio settings: %w", err)
+	}
+	slog.WarnContext(ctx, "adopted the radio's own values for settings this API does not write; "+
+		"the record had drifted from the image", "fields", adopted, "config", radio.ConfigPath)
+	return nil
 }
 
 func RadioDivergence(recorded models.WiFiSettings, actual system.RadioSettings) []string {

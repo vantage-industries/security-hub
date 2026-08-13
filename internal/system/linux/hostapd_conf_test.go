@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -8,7 +9,7 @@ import (
 const wlan1Conf = `
 interface=wlan1
 driver=nl80211
-ssid=VantageOS-Setup
+ssid=VantageOS
 hw_mode=g
 channel=6
 wpa=2
@@ -31,8 +32,8 @@ ieee80211w=2
 
 func TestParseRadioSettings(t *testing.T) {
 	got := ParseRadioSettings(wlan1Conf)
-	if got.SSID != "VantageOS-Setup" {
-		t.Errorf("ssid = %q, want VantageOS-Setup", got.SSID)
+	if got.SSID != "VantageOS" {
+		t.Errorf("ssid = %q, want VantageOS", got.SSID)
 	}
 	if got.SecurityMode != "wpa2_wpa3_mixed" {
 		t.Errorf("security_mode = %q; WPA-PSK alongside SAE is the mixed mode", got.SecurityMode)
@@ -76,7 +77,7 @@ func TestSelectHostapdConfigPicksTheConfiguredInterface(t *testing.T) {
 	if path != "/etc/hostapd/wlan1.conf" {
 		t.Fatalf("picked %q, want the file declaring interface=wlan1", path)
 	}
-	if ssid := ParseRadioSettings(text).SSID; ssid != "VantageOS-Setup" {
+	if ssid := ParseRadioSettings(text).SSID; ssid != "VantageOS" {
 		t.Errorf("read ssid %q from the wlan1 config", ssid)
 	}
 
@@ -93,5 +94,39 @@ func TestSelectHostapdConfigFallsBackToTheOnlyFile(t *testing.T) {
 	path, text := SelectHostapdConfig(files, "wlan1")
 	if path != "/etc/hostapd/hostapd.conf" || ParseRadioSettings(text).SSID != "Solo" {
 		t.Errorf("a lone config was not used: %q", path)
+	}
+}
+
+// The single-file fallback above must not reach the guest paths: with only the per-device-PSK
+// config present it would report that network's SSID and passphrase as the guest network's.
+func TestSelectHostapdConfigStrictRefusesTheFallback(t *testing.T) {
+	files := map[string]string{"/etc/hostapd/vantageos-hostapd.conf": wlan1Conf}
+	if path, _ := SelectHostapdConfigStrict(files, "wlan0"); path != "" {
+		t.Errorf("picked %q for an interface the file does not declare", path)
+	}
+	if path, _ := SelectHostapdConfigStrict(files, "wlan1"); path == "" {
+		t.Error("a declared interface match was refused")
+	}
+	if path, _ := SelectHostapdConfigStrict(files, ""); path != "" {
+		t.Errorf("an empty interface matched %q", path)
+	}
+}
+
+func TestParsePassphrase(t *testing.T) {
+	if got, _ := ParsePassphrase(wlan0Conf + "wpa_passphrase=printed-on-the-card\n"); got != "printed-on-the-card" {
+		t.Errorf("wpa_passphrase = %q", got)
+	}
+	if got, _ := ParsePassphrase(wlan0Conf + "sae_password=wpa3-guest-key\n"); got != "wpa3-guest-key" {
+		t.Errorf("sae_password = %q", got)
+	}
+
+	// A 64-hex PMK is not something a visitor can type, so it is reported as absent with a reason
+	// rather than printed as if it were the network's password.
+	got, why := ParsePassphrase(wlan0Conf + "wpa_psk=" + strings.Repeat("a", 64) + "\n")
+	if got != "" || why == "" {
+		t.Errorf("wpa_psk was returned as a passphrase: %q (%q)", got, why)
+	}
+	if _, why := ParsePassphrase(wlan0Conf); why == "" {
+		t.Error("a config declaring no key reported no reason")
 	}
 }

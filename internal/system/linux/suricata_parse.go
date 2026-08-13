@@ -64,6 +64,9 @@ type eveStatsRecord struct {
 			KernelPackets uint64 `json:"kernel_packets"`
 			KernelDrops   uint64 `json:"kernel_drops"`
 		} `json:"capture"`
+		Decoder struct {
+			Pkts uint64 `json:"pkts"`
+		} `json:"decoder"`
 		Detect struct {
 			Alert       uint64 `json:"alert"`
 			RulesLoaded int    `json:"rules_loaded"`
@@ -94,9 +97,12 @@ func ParseEveStats(raw []byte) system.IDSStats {
 			RulesLoaded:     rec.Stats.Detect.RulesLoaded,
 			RulesFailed:     rec.Stats.Detect.RulesFailed,
 			Alerts:          rec.Stats.Detect.Alert,
-			PacketsCaptured: rec.Stats.Capture.KernelPackets,
+			PacketsCaptured: rec.Stats.Decoder.Pkts,
 			PacketsDropped:  rec.Stats.Capture.KernelDrops,
 			Uptime:          time.Duration(rec.Stats.Uptime) * time.Second,
+		}
+		if stats.PacketsCaptured == 0 {
+			stats.PacketsCaptured = rec.Stats.Capture.KernelPackets
 		}
 		for _, engine := range rec.Stats.Detect.Engines {
 			stats.RulesLoaded += engine.RulesLoaded

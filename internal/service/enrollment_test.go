@@ -23,7 +23,7 @@ func enrollFixture(t *testing.T) (*gorm.DB, *service.DeviceService, *mock.Hostap
 	seedTopology(t, db)
 
 	settings := models.WiFiSettings{
-		ID: models.WiFiSettingsID, SSID: "VantageOS-Setup", SecurityMode: "wpa2_wpa3_mixed",
+		ID: models.WiFiSettingsID, SSID: "VantageOS", SecurityMode: "wpa2_wpa3_mixed",
 		PMFEnabled: true, MinPSKEntropy: 20, Channel: 6, Band: "dual",
 	}
 	if err := db.Create(&settings).Error; err != nil {
@@ -163,10 +163,10 @@ func TestEnrollBuildsAScannableQRPayload(t *testing.T) {
 		t.Fatalf("Enroll: %v", err)
 	}
 
-	if cred.SSID != "VantageOS-Setup" {
+	if cred.SSID != "VantageOS" {
 		t.Errorf("SSID = %q, want the network the appliance actually broadcasts", cred.SSID)
 	}
-	want := "WIFI:T:WPA;S:VantageOS-Setup;P:" + cred.PSK + ";;"
+	want := "WIFI:T:WPA;S:VantageOS;P:" + cred.PSK + ";;"
 	if cred.QRPayload != want {
 		t.Errorf("QR payload = %q, want %q", cred.QRPayload, want)
 	}
@@ -263,7 +263,7 @@ func TestEnrolledDeviceCanBeApproved(t *testing.T) {
 	db := newServiceDB(t)
 	seedTopology(t, db)
 	if err := db.Create(&models.WiFiSettings{
-		ID: models.WiFiSettingsID, SSID: "VantageOS-Setup",
+		ID: models.WiFiSettingsID, SSID: "VantageOS",
 	}).Error; err != nil {
 		t.Fatalf("seed wifi settings: %v", err)
 	}

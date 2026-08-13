@@ -75,12 +75,24 @@ type RadioSettings struct {
 	Band         string // 2_4|5
 }
 
+type GuestCredential struct {
+	Interface  string
+	ConfigPath string
+	SSID       string
+	Passphrase string
+	Readable   bool
+	Unreadable string
+}
+
 type HostapdManager interface {
 	RegisterPSK(ctx context.Context, deviceID, passphrase string) (pskID string, err error)
 	SyncAssignments(ctx context.Context, assignments []PSKAssignment) error
 	ConnectedStations(ctx context.Context) ([]Station, error)
 	Deauthenticate(ctx context.Context, mac string) error
 	RadioSettings(ctx context.Context) (RadioSettings, error)
+
+	GuestRadioSettings(ctx context.Context) (RadioSettings, error)
+	GuestCredential(ctx context.Context) (GuestCredential, error)
 }
 
 type Reservation struct {

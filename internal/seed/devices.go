@@ -52,10 +52,8 @@ func seedDevices(tx *gorm.DB) (map[string]models.Device, error) {
 			vlan: models.VLANTrusted, mac: "f0272d778899", ip: "192.168.10.14",
 			firstSeen: ago(300 * 24 * time.Hour), classifiedAgo: 299 * 24 * time.Hour},
 
-		// VLAN 20: guest.
-		{key: "guest_phone", name: "Guest Device", vendor: "Xiaomi Communications", model: "Redmi Note",
-			vlan: models.VLANGuest, mac: "7811dcaabb01", ip: "192.168.20.11",
-			firstSeen: ago(3 * 24 * time.Hour), classifiedAgo: 3 * 24 * time.Hour},
+		// VLAN 20 has no devices: the guest SSID carries no per-device PSK, so there is nothing to
+		// anchor a device row to. Guests appear as leases under GET /wifi/guest/clients.
 
 		// VLAN 60: local services.
 		{key: "home_assistant", name: "Home Assistant", vendor: "Raspberry Pi Foundation", model: "Raspberry Pi 4",

@@ -534,6 +534,56 @@ func (h *NetworkHandler) GetWiFi(c echo.Context) error {
 	return c.JSON(http.StatusOK, dto.NewWiFiReport(report))
 }
 
+// @Summary		List the clients on the guest network
+// @Description	Requires `wifi:read`. Visitors on the guest SSID, read live from dnsmasq's leases.
+// @Description
+// @Description	These are deliberately not devices and never will be. The guest SSID carries no per-device PSK,
+// @Description	so there is no credential to anchor an identity to, and a row keyed on a MAC is exactly the
+// @Description	identity MAC randomisation defeats. Nothing here can be classified, enrolled or given a rule;
+// @Description	the whole segment is governed by the `guest_internet_only` profile.
+// @Tags			wifi
+// @Produce		json
+// @Success		200	{object}	dto.ListResponse[dto.GuestClient]
+// @Failure		401	{object}	dto.ErrorResponse	"unauthenticated"
+// @Failure		403	{object}	dto.ErrorResponse	"permission_denied"
+// @Security		CookieAuth
+// @Router			/wifi/guest/clients [get]
+func (h *NetworkHandler) ListGuestClients(c echo.Context) error {
+	clients, err := h.deps.Network.GuestClients(c.Request().Context())
+	if err != nil {
+		return translate(err)
+	}
+	out := dto.NewGuestClients(clients)
+	return c.JSON(http.StatusOK, dto.NewListResponse(out, len(out), len(out), 0))
+}
+
+// @Summary		Reveal the guest network passphrase
+// @Description	Requires `wifi:guest_secret:read` — held by operator and above, deliberately not by viewer:
+// @Description	revealing this hands out network access.
+// @Description
+// @Description	The guest passphrase is shared and printed, not per-device, and it is read out of hostapd's own
+// @Description	config. There is no rotation endpoint and there should not be one: the config belongs to the image,
+// @Description	and reloading it restarts a hostapd process that also serves the per-device-PSK BSS, dropping every
+// @Description	enrolled device off the network.
+// @Description
+// @Description	Each reveal appends a `wifi.guest_credential_read` audit entry naming the actor. The passphrase
+// @Description	appears in this response only — never in a log line and never in the audit details.
+// @Tags			wifi
+// @Produce		json
+// @Success		200	{object}	dto.GuestCredential
+// @Failure		401	{object}	dto.ErrorResponse	"unauthenticated"
+// @Failure		403	{object}	dto.ErrorResponse	"permission_denied"
+// @Failure		404	{object}	dto.ErrorResponse	"guest_secret_unreadable"
+// @Security		CookieAuth
+// @Router			/wifi/guest/credential [get]
+func (h *NetworkHandler) GetGuestCredential(c echo.Context) error {
+	cred, err := h.deps.Network.GuestCredential(c.Request().Context(), actor(c))
+	if err != nil {
+		return translate(err)
+	}
+	return c.JSON(http.StatusOK, dto.NewGuestCredential(cred))
+}
+
 // UpdateWiFi is NOT routed — see registerWiFiRoutes. The swaggo annotations are deliberately
 // absent with it: an endpoint documented but unregistered is the same lie this whole path was
 // fixed for. It survives because the service half it calls is real and tested; wiring it back up

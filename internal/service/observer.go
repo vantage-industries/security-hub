@@ -143,8 +143,7 @@ func (o *DeviceObserver) run(ctx context.Context) {
 }
 
 func (o Observation) Changed() bool {
-	return o.MACsLearned+o.SessionsOpened+o.SessionsClosed+o.LeasesRecorded+
-		o.UnknownStations+o.UnknownLeases > 0
+	return o.MACsLearned+o.SessionsOpened+o.SessionsClosed+o.LeasesRecorded > 0
 }
 
 func (o *DeviceObserver) ObserveOnce(ctx context.Context) (Observation, error) {

@@ -235,3 +235,29 @@ func TestParseEveStatsReadsTheFlatLayout(t *testing.T) {
 		t.Errorf("flat layout gave %d loaded / %d failed", stats.RulesLoaded, stats.RulesFailed)
 	}
 }
+
+// The appliance runs the engine on NFQUEUE, where capture.kernel_packets stays zero — that counter
+// belongs to AF_PACKET. Reading it would report "0 packets" on an engine inspecting real traffic,
+// which is the same silent-zero trap as rules_loaded. decoder.pkts is capture-method independent.
+func TestParseEveStatsCountsDecodedPacketsOnNFQUEUE(t *testing.T) {
+	nfq := `{"timestamp":"2026-08-13T20:13:51.000000+0000","event_type":"stats","stats":{"uptime":900,"capture":{"kernel_packets":0,"kernel_drops":0},"decoder":{"pkts":184023,"bytes":98234011},"detect":{"alert":0,"engines":[{"rules_loaded":49268,"rules_failed":43}]}}}`
+
+	stats := ParseEveStats([]byte(nfq))
+	if stats.PacketsCaptured != 184023 {
+		t.Errorf("packets = %d, want decoder.pkts 184023 -- capture.* is empty in NFQ mode",
+			stats.PacketsCaptured)
+	}
+	if stats.RulesLoaded != 49268 || stats.RulesFailed != 43 {
+		t.Errorf("rules = %d loaded / %d failed", stats.RulesLoaded, stats.RulesFailed)
+	}
+}
+
+// af-packet deployments still report through capture.kernel_packets, so the fallback has to hold.
+func TestParseEveStatsFallsBackToCaptureCounters(t *testing.T) {
+	afpacket := `{"timestamp":"2026-08-13T20:13:51.000000+0000","event_type":"stats","stats":{"capture":{"kernel_packets":4242,"kernel_drops":7},"detect":{"engines":[{"rules_loaded":10}]}}}`
+
+	stats := ParseEveStats([]byte(afpacket))
+	if stats.PacketsCaptured != 4242 || stats.PacketsDropped != 7 {
+		t.Errorf("packets = %d, drops = %d; want 4242/7", stats.PacketsCaptured, stats.PacketsDropped)
+	}
+}

@@ -154,25 +154,26 @@ func TestFailedTransactionTouchesNoKernelState(t *testing.T) {
 	rec := service.NewFirewallReconciler(deps, service.ReconcilerConfig{Wait: 2 * time.Second})
 	svc := service.NewClassificationService(deps, rec)
 
-	// Exhaust the guest VLAN: a one-address pool whose only address is already leased.
-	guest := models.VLAN{
-		VID: models.VLANGuest, Name: "guest", DisplayName: "Guest",
-		SubnetCIDR: "192.168.20.0/24", GatewayIP: "192.168.20.1",
-		DHCPPoolStart: "192.168.20.100", DHCPPoolEnd: "192.168.20.100", IsDeployed: true,
+	// Exhaust the cam VLAN: a one-address pool whose only address is already leased. Guest would
+	// read as the natural choice and is not one — it is refused before the pool is ever consulted.
+	cam := models.VLAN{
+		VID: models.VLANCam, Name: "cam", DisplayName: "Cameras",
+		SubnetCIDR: "192.168.40.0/24", GatewayIP: "192.168.40.1",
+		DHCPPoolStart: "192.168.40.100", DHCPPoolEnd: "192.168.40.100", IsDeployed: true,
 	}
-	if err := db.Create(&guest).Error; err != nil {
-		t.Fatalf("seed guest vlan: %v", err)
+	if err := db.Create(&cam).Error; err != nil {
+		t.Fatalf("seed cam vlan: %v", err)
 	}
 	squatter := models.Device{
-		VLANID: models.VLANGuest, Classification: models.ClassGuest,
+		VLANID: models.VLANCam, Classification: models.ClassCam,
 		ClassifiedBy: models.ByUser, FirstSeen: time.Now().UTC(), IsActive: true,
 	}
 	if err := db.Create(&squatter).Error; err != nil {
 		t.Fatalf("seed squatter: %v", err)
 	}
 	lease := models.IPLease{
-		DeviceID: squatter.ID, MAC: "aabbccddeeff", IPAddress: "192.168.20.100",
-		VLANID: models.VLANGuest, IsCurrent: true, LeaseStart: time.Now().UTC(),
+		DeviceID: squatter.ID, MAC: "aabbccddeeff", IPAddress: "192.168.40.100",
+		VLANID: models.VLANCam, IsCurrent: true, LeaseStart: time.Now().UTC(),
 	}
 	if err := db.Create(&lease).Error; err != nil {
 		t.Fatalf("seed lease: %v", err)
@@ -184,7 +185,7 @@ func TestFailedTransactionTouchesNoKernelState(t *testing.T) {
 	}
 
 	if _, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
-		DeviceID: device.ID, TargetVLANID: models.VLANGuest,
+		DeviceID: device.ID, TargetVLANID: models.VLANCam,
 		By: models.ByUser, Actor: testActor(),
 	}); !errors.Is(err, service.ErrNoAddressesFree) {
 		t.Fatalf("got %v, want ErrNoAddressesFree", err)

@@ -168,6 +168,8 @@ const (
 	VLANManagement  uint = 99 // reserved, not deployed
 )
 
+func VLANAssignable(vid uint) bool { return vid != VLANGuest }
+
 func ClassificationForVLAN(vid uint) (Classification, bool) {
 	switch vid {
 	case VLANQuarantine:

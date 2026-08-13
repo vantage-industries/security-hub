@@ -43,7 +43,8 @@ func newLinux(opts Options) (system.Set, error) {
 	})
 	set.Control = linux.NewController(run, opts.Hostname, opts.DBPath, opts.Version)
 
-	set.Hostapd = linux.NewHostapd(run, opts.Paths.HostapdControl, opts.HostapdInterface, opts.Paths.HostapdPSKFile)
+	set.Hostapd = linux.NewHostapd(run, opts.Paths.HostapdControl,
+		opts.HostapdInterface, opts.HostapdGuestInterface, opts.Paths.HostapdPSKFile)
 	set.DHCP = linux.NewDHCP(opts.DB, run,
 		opts.Paths.DnsmasqLeases, opts.Paths.DnsmasqReservations, opts.Paths.DnsmasqPID)
 	set.Suricata = linux.NewSuricata(run, opts.Paths.SuricataEve)

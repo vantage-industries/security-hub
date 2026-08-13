@@ -146,6 +146,9 @@ func registerDNSRoutes(g *echo.Group, h *handlers.EventsHandler, mw *middleware.
 func registerWiFiRoutes(g *echo.Group, h *handlers.NetworkHandler, mw *middleware.Set) {
 	wifi := g.Group("/wifi")
 	wifi.GET("/settings", h.GetWiFi, mw.RequirePermission(auth.PermWiFiRead))
+	wifi.GET("/guest/clients", h.ListGuestClients, mw.RequirePermission(auth.PermWiFiRead))
+	wifi.GET("/guest/credential", h.GetGuestCredential,
+		mw.RequirePermission(auth.PermWiFiGuestSecretRead))
 
 	// Not needed now hostapd is read only
 	// wifi.PATCH("/settings", h.UpdateWiFi, mw.RequirePermission(auth.PermWiFiUpdate))

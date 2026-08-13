@@ -90,10 +90,18 @@ func translate(err error) error {
 		return apierr.NotFound("firewall_generation_not_found", "Firewall generation not found.")
 	case errors.Is(err, service.ErrWiFiNotConfigured):
 		return apierr.NotFound("wifi_not_configured", "WiFi settings have not been initialised.")
+	case errors.Is(err, service.ErrGuestSecretUnreadable):
+		return apierr.NotFound("guest_secret_unreadable",
+			"The guest passphrase could not be read from hostapd's configuration: "+
+				strings.TrimPrefix(err.Error(), service.ErrGuestSecretUnreadable.Error()+": ")+".")
 
 	case errors.Is(err, service.ErrVLANNotDeployed):
 		return apierr.Conflict(codeVLANNotDeployed,
 			"That VLAN is reserved and not deployed; devices cannot be placed in it.")
+	case errors.Is(err, service.ErrVLANNotAssignable):
+		return apierr.Conflict("vlan_not_assignable",
+			"The guest segment is a separate SSID on its own radio and carries no per-device PSK, "+
+				"so a device cannot be moved into it. Guests join the guest network directly.")
 	case errors.Is(err, service.ErrNoActiveLease):
 		return apierr.Conflict(codeNoActiveLease, "The device has no active lease.")
 	case errors.Is(err, service.ErrNotPendingOnboarding):

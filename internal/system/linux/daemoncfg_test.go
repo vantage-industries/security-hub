@@ -10,7 +10,7 @@ import (
 func TestDeclaredSetting(t *testing.T) {
 	const hostapd = `
 interface=wlan1
-ssid=VantageOS-Setup
+ssid=VantageOS
 #wpa_psk_file=/etc/hostapd/wpa_psk
 wpa_psk_file=/var/lib/securityhub/rendered/wpa-psk
 `

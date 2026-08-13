@@ -10,6 +10,8 @@ import (
 
 const mockRulesLoaded = 24817
 
+const mockPacketsDecoded = 184023
+
 type SuricataReader struct {
 	mu     sync.Mutex
 	events []system.RawEvent
@@ -18,9 +20,10 @@ type SuricataReader struct {
 
 func NewSuricataReader() *SuricataReader {
 	return &SuricataReader{stats: system.IDSStats{
-		At:          time.Now().UTC(),
-		Available:   true,
-		RulesLoaded: mockRulesLoaded,
+		At:              time.Now().UTC(),
+		Available:       true,
+		RulesLoaded:     mockRulesLoaded,
+		PacketsCaptured: mockPacketsDecoded,
 	}}
 }
 
