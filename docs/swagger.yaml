@@ -1429,7 +1429,7 @@ info:
   license:
     name: Proprietary
   title: SecurityHub API
-  version: 0.6.0
+  version: 0.7.0
 paths:
   /alerts:
     get:

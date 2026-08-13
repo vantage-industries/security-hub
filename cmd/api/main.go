@@ -28,7 +28,7 @@ import (
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.6.0"
+const version = "0.7.0"
 
 //	@title SecurityHub API
 //	@version 0.6.0
