@@ -33,7 +33,7 @@ wget -q -O "$WORK/setup.json" "$BASE/setup/status"
 cat "$WORK/setup.json"; echo
 if grep -q 'true' "$WORK/setup.json"; then
     echo "FAIL: the appliance has no owner yet. Bootstrap first:"
-    echo "  journalctl -u vantageos-api.service --no-pager | grep -A2 'one-time token'"
+    echo "  journalctl -u security-hub-api.service --no-pager | grep -A2 'one-time token'"
     exit 1
 fi
 
@@ -77,7 +77,7 @@ if [ -r "$PSK_FILE" ]; then
     else
         echo "FAIL $PSK_FILE has no entry for this PSK — the reconciler did not converge."
         echo "     credential_sync said: $SYNC"
-        echo "     journalctl -u vantageos-api.service --no-pager | tail -30"
+        echo "     journalctl -u security-hub-api.service --no-pager | tail -30"
     fi
 else
     echo "SKIP $PSK_FILE is not readable from here (run as root)"
