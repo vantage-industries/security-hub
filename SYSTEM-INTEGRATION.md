@@ -563,8 +563,10 @@ MAC. The file is written `0600`.
 
 **One operator step precedes each half**, because both daemons re-read data files on demand but
 config only on restart:
-- `dhcp-hostsfile=/etc/dnsmasq.d/securityhub-reservations` in the dnsmasq config, once.
-- `wpa_psk_file=/etc/hostapd/securityhub-wpa-psk` in the wlan1 hostapd config, once.
+- `dhcp-hostsfile=` in the dnsmasq config, once — matching `system.paths.dnsmasq_reservations`
+  (`/var/lib/securityhub/rendered/reservations` in `deploy/config.production.yaml`).
+- `wpa_psk_file=` in the wlan1 hostapd config, once — matching `system.paths.hostapd_psk_file`
+  (`/var/lib/securityhub/rendered/wpa-psk` in `deploy/config.production.yaml`).
 
 *To verify on the hub:* set a static IP through the API, then `cat` the reservations file and
 confirm dnsmasq honoured it without dropping leases. Rotate a device's PSK and confirm the entry
@@ -659,8 +661,8 @@ console or physical access available.
 1. **Prerequisites, one time each** (both daemons re-read data files on demand but config only
    on restart):
    ```
-   dhcp-hostsfile=/etc/dnsmasq.d/securityhub-reservations   → dnsmasq config, then restart it
-   wpa_psk_file=/etc/hostapd/securityhub-wpa-psk            → the wlan1 hostapd config, then restart it
+   dhcp-hostsfile=/var/lib/securityhub/rendered/reservations   → dnsmasq config, then restart it
+   wpa_psk_file=/var/lib/securityhub/rendered/wpa-psk           → the wlan1 hostapd config, then restart it
    ```
 2. **Dry-run the ruleset before anything installs it.** With `system.backend: linux` and
    `firewall_confirm_seconds` still at its default, fetch the render and check it *without*
