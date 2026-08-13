@@ -1,9 +1,9 @@
-.PHONY: run build docs seed-dev reset tidy lint arm install-arm install-config install-all check-prod-config check-hub-daemons check-deploy-agrees install-nginx test all
+.PHONY: run build docs seed-dev reset tidy lint arm install-arm install-config install-all check-prod-config check-hub-daemons check-deploy-agrees check-unit-agrees install-nginx test all
 
 DB_PATH ?= securityhub.db
 BIN ?= bin/securityhub-api
-INSTALL_PATH ?= /usr/bin/security_hub
-HUB ?= 100.79.51.38
+INSTALL_PATH ?= /usr/bin/security-hub-api
+HUB ?= vantage-hub
 
 
 all: lint test build
@@ -59,6 +59,7 @@ install-arm: arm
 	ssh root@$(HUB) 'mv $(INSTALL_PATH).new $(INSTALL_PATH) && chmod 0755 $(INSTALL_PATH)'
 	ssh root@$(HUB) 'mkdir -p /etc/securityhub'
 	scp -O deploy/vantageos-api.service root@$(HUB):/etc/systemd/system/
+	scp -O deploy/security-hub-keygen.service root@$(HUB):/etc/systemd/system/
 	scp -O deploy/securityhub-tmpfiles.conf root@$(HUB):/etc/tmpfiles.d/securityhub.conf
 	ssh root@$(HUB) 'mkdir -p /etc/dnsmasq.d'
 	scp -O deploy/dnsmasq/securityhub.conf root@$(HUB):/etc/dnsmasq.d/securityhub.conf
@@ -68,6 +69,7 @@ install-arm: arm
 	@echo "Copied (config untouched). On the hub, as root:"
 	@echo "  systemd-tmpfiles --create"
 	@echo "  systemctl daemon-reload"
+	@echo "  systemctl enable --now security-hub-keygen.service   # writes the device key, once"
 	@echo "  systemctl restart dnsmasq.service"
 	@echo "  systemctl restart vantageos-api.service"
 	@echo
@@ -126,7 +128,27 @@ check-prod-config:
  echo "FAIL: the placeholder device_key must not ship"; exit 1; \
 	fi
 	@echo "ok: deploy/config.production.yaml is a production config"
+	@$(MAKE) --no-print-directory check-unit-agrees
 	@$(MAKE) --no-print-directory check-deploy-agrees
+
+check-unit-agrees:
+	@set -e; \
+	unit=deploy/vantageos-api.service; fail=0; \
+	exec_start=$$(sed -n 's|^ExecStart=||p' $$unit); \
+	[ "$$exec_start" = "$(INSTALL_PATH)" ] || { \
+ echo "FAIL: $$unit runs $$exec_start but make installs the binary to $(INSTALL_PATH) -- systemd answers 203/EXEC"; fail=1; }; \
+	for u in $$(sed -n 's|^Requires=||p' $$unit); do \
+	  [ -f "deploy/$$u" ] || { \
+ echo "FAIL: $$unit requires $$u, which deploy/ does not ship -- the API will not start"; fail=1; }; \
+	done; \
+	for p in $$(sed -n 's|^ExecStartPre=+*||p' $$unit | awk '{print $$NF}'); do \
+	  case "$$p" in /etc/*) echo "WARN: $$unit grants write under $$p; the API renders only into /var/lib/securityhub";; esac; \
+	done; \
+	log=$$(sed -n 's|^    dnsmasq_log: *||p' deploy/config.production.yaml); \
+	grep -q "chgrp securityhub $$log" $$unit || { \
+ echo "FAIL: $$unit does not re-assert group ownership of $$log -- dnsmasq recreates that file, and an unreadable log costs every domain and DHCP fingerprint while reporting an empty list"; fail=1; }; \
+	[ $$fail -eq 0 ] || exit 1; \
+	echo "ok: the unit's ExecStart matches INSTALL_PATH, every Requires= is shipped, and the resolver log is claimed"
 
 check-deploy-agrees:
 	@set -e; \
