@@ -3,7 +3,7 @@
 DB_PATH ?= securityhub.db
 BIN ?= bin/securityhub-api
 INSTALL_PATH ?= /usr/bin/security-hub-api
-HUB ?= vantage-hub
+HUB ?= security_hub_ip
 
 
 all: lint test build
@@ -58,7 +58,7 @@ install-arm: arm
 	scp -O $(BIN)-arm64 root@$(HUB):$(INSTALL_PATH).new
 	ssh root@$(HUB) 'mv $(INSTALL_PATH).new $(INSTALL_PATH) && chmod 0755 $(INSTALL_PATH)'
 	ssh root@$(HUB) 'mkdir -p /etc/securityhub'
-	scp -O deploy/vantageos-api.service root@$(HUB):/etc/systemd/system/
+	scp -O deploy/security-hub-api.service root@$(HUB):/etc/systemd/system/
 	scp -O deploy/security-hub-keygen.service root@$(HUB):/etc/systemd/system/
 	scp -O deploy/securityhub-tmpfiles.conf root@$(HUB):/etc/tmpfiles.d/securityhub.conf
 	ssh root@$(HUB) 'mkdir -p /etc/dnsmasq.d'
@@ -71,7 +71,7 @@ install-arm: arm
 	@echo "  systemctl daemon-reload"
 	@echo "  systemctl enable --now security-hub-keygen.service   # writes the device key, once"
 	@echo "  systemctl restart dnsmasq.service"
-	@echo "  systemctl restart vantageos-api.service"
+	@echo "  systemctl restart security-hub-api.service"
 	@echo
 	@echo "Then confirm the two ends agree -- GET /system/status, preflight.checks:"
 	@echo "  hostapd:wpa_psk_file and dnsmasq:dhcp-hostsfile must both be ok"
@@ -133,7 +133,7 @@ check-prod-config:
 
 check-unit-agrees:
 	@set -e; \
-	unit=deploy/vantageos-api.service; fail=0; \
+	unit=deploy/security-hub-api.service; fail=0; \
 	exec_start=$$(sed -n 's|^ExecStart=||p' $$unit); \
 	[ "$$exec_start" = "$(INSTALL_PATH)" ] || { \
  echo "FAIL: $$unit runs $$exec_start but make installs the binary to $(INSTALL_PATH) -- systemd answers 203/EXEC"; fail=1; }; \
