@@ -28,11 +28,11 @@ Companion documents: [CLAUDE.md](CLAUDE.md) is the full specification and the ag
 
 | | |
 |---|---|
-| Go packages | 19 |
-| HTTP routes | 82 |
-| GORM models | 22 |
-| Permissions | 37, across 4 roles |
-| Tests | 271 (~10.8k lines of test against ~17.9k of code) |
+| Go packages | 21 |
+| HTTP routes | 90 |
+| GORM models | 24 |
+| Permissions | 42, across 4 roles |
+| Tests | 401 (~14.8k lines of test against ~22.7k of code) |
 
 ### Real, final, and not scaffolding
 
@@ -73,13 +73,33 @@ Companion documents: [CLAUDE.md](CLAUDE.md) is the full specification and the ag
   above a configured severity — moves that device into quarantine through the *same*
   reclassification transaction an operator would use. Only the source is ever moved: acting on a
   destination match would isolate the device being scanned instead of the one misbehaving.
+- **Vulnerability exposure, against live NVD.** The IDS reports what a device is *doing*; this
+  reports what is publicly known about what it *is* — a camera that has never sent a suspicious
+  packet can still be running firmware with a published advisory against it. A scan builds a phrase
+  from the device's vendor and model, asks the National Vulnerability Database, and records what
+  came back as `CVEFinding` rows keyed on `(device, cve_id)` so a rescan refreshes rather than
+  duplicates, and an operator's acknowledgement or dismissal survives it.
+  **The match carries no firmware version** — there is nowhere on a `Device` to record one — so
+  every finding states what it compared (`match_basis`, `matched_on`) and reports exposure rather
+  than proving it; dismissal is the honest counterpart, and it is an admin judgement.
+  **Nothing here ever moves a device.** An advisory published overnight would otherwise quarantine
+  the household by morning; the operator decides, and `POST /devices/:id/classify` is how.
 
 ### The OS layer
 
-Nine interfaces in [internal/system](internal/system/system.go) — eight consumed through
+Ten interfaces in [internal/system](internal/system/system.go) — nine consumed through
 `service.Deps`, plus `SecretProvider`, which feeds the auth layer's key material directly. Two
 backends, chosen by `system.backend: mock | linux`; on a non-Linux host the factory always
 returns mock.
+
+`VulnerabilityCatalog` is the tenth, and the odd one: it touches no OS facility but **is the only
+thing in the product that opens an outbound connection**, which is why it sits behind the same seam
+an `nft` exec does. Its live implementation ([internal/system/nvd](internal/system/nvd/)) paces
+itself to NVD's published budget — 5 requests per 30s unkeyed, 50 with a free API key — and never
+bursts. It is selected by `cve.source: nvd | none` rather than by `system.backend`, because the same
+client is correct on the appliance and on a laptop. The mock answers nothing and reports itself
+unreachable, so the test suite never reaches the network and an unconfigured appliance says plainly
+that it has checked nothing.
 
 Real on **both** backends: `FirewallRenderer.Render` emits genuine nftables (filter + NAT) from
 the database, device passphrases are real credentials from `crypto/rand`, and `OUIResolver.Lookup`
@@ -99,14 +119,32 @@ systemd), `ConnectedStations` (`hostapd_cli all_sta`), `ActiveLeases` (dnsmasq l
 The **write** paths are real on the linux backend too, as of Steps 6–8: timed-access nft sets,
 DHCP reservations, the rendered `wpa_psk_file` with its `reload_wpa_psk`, and
 `FirewallRenderer.Apply`/`Rollback` with a dead-man switch. The appliance has run the applied
-ruleset since the 2026-08-07 cutover. What has *not* happened yet is a device: see
-[SYSTEM-INTEGRATION.md](SYSTEM-INTEGRATION.md) for the two one-line hostapd config additions the
-first association still needs.
+ruleset since the 2026-08-07 cutover, and a real device has walked the whole flow — enrol,
+associate, observe, approve, window, lapse — as of 2026-08-15. Installation is reproducible from a
+flash: the Yocto recipe carries the binary, units, config and the hostapd edits that used to be
+hand-work. [SYSTEM-INTEGRATION.md](SYSTEM-INTEGRATION.md) is the record of how it got there.
+
+### Not built, by decision
+
+- **An offline CVE catalogue, and version-precise (CPE) matching.** Vulnerability data is worthless
+  stale and there is no offline feed worth shipping, so this one feature — and only this one —
+  needs the WAN. Everything else on the appliance, the entire administrative surface included, works
+  with the uplink unplugged. Matching is vendor-and-model keywords, not CPE with version ranges,
+  because nothing on a `Device` records firmware; the API reports that limit on every finding rather
+  than papering over it.
+- **IPv6 in the ruleset.** The renderer is IPv4-only (`ip saddr`, `lan_subnets`); on a v6-enabled
+  uplink that bypasses every chain, not just NAT. Acceptable while the WAN is v4 — and the one skip
+  that turns from "unbuilt" into "hole" the moment the uplink gains a v6 prefix, without anyone
+  touching the code.
+- **Audit retention.** `audit.retention_days` is declared, validated and read by nothing; retention
+  is in practice forever. The job is more than a delete loop — `AuditLog.BeforeDelete` guards
+  append-only on purpose, and truncating the tail breaks the hash chain unless it writes a
+  checkpoint.
+- **Suricata rules** are image configuration. The API reports the gap and writes no rule file.
+- **Live events (SSE/WebSocket)** remain out of scope.
 
 ### Known gaps
 
-- The rendered ruleset is **IPv4-only** (`ip saddr`, `lan_subnets`). On a v6-enabled uplink that
-  bypasses every chain, not just NAT — it needs its own step before production.
 - DNS interception catches **plain DNS only**; DoH and DoT never touch port 53.
 - **The IDS has no ruleset loaded — an image concern, not an API one.** Alerts are produced now: an
   ingest loop tails `eve.json`, attributes each detection to the device holding the source address,
@@ -116,6 +154,11 @@ first association still needs.
   reacts, and writes no rule file. What it does do is **report** the gap — `GET /system/status`
   carries `detection.rules_loaded` and the `suricata:rules` check next to the alert counts, because
   an empty alert list otherwise looks exactly like a quiet network.
+- **The CVE path has not yet run against live NVD on the hub.** It is implemented and tested against
+  a stubbed catalogue end to end, but the hardware verification is outstanding. The same
+  empty-list trap applies and is reported the same way: `GET /cve/status` and the `cve:catalog`
+  check separate *nothing found* from *nothing checked* from *the WAN was down*, and every device
+  reports `scan.never_scanned` until a real scan succeeds against it.
 - **Nothing classifies from evidence.** DNS observations and DHCP fingerprints are produced from
   dnsmasq's log, but nothing consumes them to pick a segment: `ClassifiedBy=auto_fingerprint` has
   no trigger, deliberately, because inferring a segment from evidence is a decision the operator
@@ -127,7 +170,7 @@ first association still needs.
   `GET /wifi/guest/credential` reveals the shared passphrase behind `wifi:guest_secret:read`. The
   guest radio itself is reported under `guest_radio{}` on `GET /wifi/settings` and, like the other
   radio, is never written: rotating the guest key means restarting a hostapd that also serves
-  `VantageOS-Setup`, dropping every enrolled device. VID 20 is likewise not a reclassification
+  `VantageOS`, dropping every enrolled device. VID 20 is likewise not a reclassification
   target — `409 vlan_not_assignable`.
 - A **static IP reservation and the address a device actually holds are the same row**
   (`IPLease.IsStatic` + `IPAddress`), so between setting a reservation and the device renewing into
@@ -149,7 +192,6 @@ first association still needs.
 - An **enrolment credential never expires.** A PSK minted for a device that is never installed sits
   in `wpa_psk_file` mapped to quarantine indefinitely; today only `DELETE /devices/:id/psk` removes
   it.
-- Live events (SSE/WebSocket) remain out of scope by design.
 
 ---
 
