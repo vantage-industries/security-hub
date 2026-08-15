@@ -31,6 +31,8 @@ type Deps struct {
 	Network        *service.NetworkService
 	Audit          *service.AuditService
 	System         *service.SystemService
+	Vulnerability  *service.VulnerabilityService
+	CVEScanner     *service.CVEScanner
 }
 
 const (
@@ -86,6 +88,8 @@ func translate(err error) error {
 		return apierr.NotFound(codeDomainNotFound, "DNS domain not found.")
 	case errors.Is(err, service.ErrProfileNotFound):
 		return apierr.NotFound(codeProfileNotFound, "Policy profile not found.")
+	case errors.Is(err, service.ErrFindingNotFound):
+		return apierr.NotFound("cve_finding_not_found", "Vulnerability finding not found.")
 	case errors.Is(err, service.ErrGenerationNotFound):
 		return apierr.NotFound("firewall_generation_not_found", "Firewall generation not found.")
 	case errors.Is(err, service.ErrWiFiNotConfigured):
@@ -111,6 +115,20 @@ func translate(err error) error {
 		return apierr.Conflict("not_in_quarantine", "That device is not in quarantine.")
 	case errors.Is(err, service.ErrAlreadyAcknowledged):
 		return apierr.Conflict("already_acknowledged", "That alert is already acknowledged.")
+	case errors.Is(err, service.ErrFindingAcknowledged):
+		return apierr.Conflict("already_acknowledged", "That finding is already acknowledged.")
+	case errors.Is(err, service.ErrDeviceNotIdentified):
+		return apierr.Conflict("device_not_identifiable",
+			"That device records neither a vendor nor a model, so there is nothing to search a "+
+				"vulnerability catalogue with. Set them on the device first.")
+	case errors.Is(err, service.ErrCatalogDisabled):
+		return apierr.Conflict("cve_catalog_disabled",
+			"No vulnerability catalogue is configured on this appliance (cve.enabled is false or "+
+				"cve.source is \"none\").")
+	case errors.Is(err, service.ErrCatalogUnreachable):
+		return apierr.New(http.StatusBadGateway, "cve_catalog_unreachable",
+			"The vulnerability catalogue could not be reached: "+
+				strings.TrimPrefix(err.Error(), service.ErrCatalogUnreachable.Error()+": ")+".")
 	case errors.Is(err, service.ErrUsernameTaken):
 		return apierr.Conflict("username_taken", "That username is already taken.")
 	case errors.Is(err, service.ErrSetupAlreadyCompleted):

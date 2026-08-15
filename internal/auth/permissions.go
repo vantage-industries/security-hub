@@ -40,6 +40,11 @@ const (
 	PermQuarantineRead    Permission = "quarantine:read"
 	PermQuarantineRelease Permission = "quarantine:release"
 
+	PermCVERead    Permission = "cve:read"
+	PermCVEScan    Permission = "cve:scan"
+	PermCVEAck     Permission = "cve:acknowledge"
+	PermCVEDismiss Permission = "cve:dismiss"
+
 	PermDNSRead  Permission = "dns:read"
 	PermDNSTrust Permission = "dns:trust"
 	PermDNSBlock Permission = "dns:block"
@@ -71,6 +76,7 @@ var readPermissions = []Permission{
 	PermDNSRead,
 	PermWiFiRead,
 	PermSystemRead,
+	PermCVERead,
 }
 
 var operatorPermissions = []Permission{
@@ -82,6 +88,8 @@ var operatorPermissions = []Permission{
 	PermDNSTrust,
 	PermDNSBlock,
 	PermWiFiGuestSecretRead,
+	PermCVEScan,
+	PermCVEAck,
 }
 
 var adminPermissions = []Permission{
@@ -97,6 +105,7 @@ var adminPermissions = []Permission{
 	PermFirewallApply,
 	PermWiFiUpdate,
 	PermAlertFalsePos,
+	PermCVEDismiss,
 	PermUserRead,
 	PermSessionReadAll,
 	PermAuditRead,

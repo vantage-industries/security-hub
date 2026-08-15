@@ -77,5 +77,18 @@ ids:
   auto_quarantine: true
   auto_quarantine_severity: critical
 
+cve:
+  enabled: true
+  source: nvd
+  nvd_base_url: https://services.nvd.nist.gov/rest/json/cves/2.0
+  # Optional. NVD works unauthenticated at 5 requests per rolling 30 seconds; a key raises that to
+  # 50 and is free from nvd.nist.gov/developers/request-an-api-key.
+  nvd_api_key: ""
+  request_timeout_seconds: 20
+  max_results_per_device: 50
+  min_cvss: 0.0
+  refresh_hours: 24
+  sweep_batch: 10
+
 secrets:
   device_key: "CHANGE-ME-development-only-device-key"

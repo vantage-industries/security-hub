@@ -28,10 +28,10 @@ import (
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.7.0"
+const version = "0.8.0"
 
 //	@title SecurityHub API
-//	@version 0.6.0
+//	@version 0.8.0
 //	@description Central security node for IoT networks: router, access point and IDS/IPS in one appliance.
 //	@description Devices are identified by a per-device PSK rather than a MAC address, land in the
 //	@description quarantine VLAN first, and are then classified into a target segment. The database is the
@@ -88,6 +88,11 @@ const version = "0.7.0"
 //	@tag.description Detection events.
 //	@tag.name quarantine
 //	@tag.description Devices in the quarantine VLAN, however they got there.
+//	@tag.name cve
+//	@tag.description Publicly known vulnerabilities matched to devices. The appliance's only outbound
+//	@tag.description connection. A finding is a vendor-and-model keyword match against a public catalogue,
+//	@tag.description with no firmware version in it, so it reports exposure rather than proving it — and
+//	@tag.description nothing here ever moves a device between segments.
 //	@tag.name dns
 //	@tag.description Observed domains per device.
 //	@tag.name wifi
@@ -184,6 +189,7 @@ func run() error {
 		FirewallConfirmWindow:   cfg.System.FirewallConfirmWindow(),
 		RetireNftFamily:         cfg.System.RetireNftFamily,
 		RetireNftTable:          cfg.System.RetireNftTable,
+		CVE:                     cfg.CVE,
 	})
 	if err != nil {
 		return err
@@ -207,17 +213,18 @@ func run() error {
 	}
 
 	deps := service.Deps{
-		DB:        db,
-		Audit:     auth.NewAppender(),
-		Hostapd:   sys.Hostapd,
-		Firewall:  sys.Firewall,
-		DHCP:      sys.DHCP,
-		Windows:   sys.Windows,
-		OUI:       sys.OUI,
-		Suricata:  sys.Suricata,
-		Resolver:  sys.Resolver,
-		Control:   sys.Control,
-		Preflight: sys.Preflight,
+		DB:            db,
+		Audit:         auth.NewAppender(),
+		Hostapd:       sys.Hostapd,
+		Firewall:      sys.Firewall,
+		DHCP:          sys.DHCP,
+		Windows:       sys.Windows,
+		OUI:           sys.OUI,
+		Suricata:      sys.Suricata,
+		Resolver:      sys.Resolver,
+		Control:       sys.Control,
+		Preflight:     sys.Preflight,
+		Vulnerability: sys.Vulnerability,
 	}
 
 	sessions := auth.NewSessionManager(sys.Secrets,
@@ -244,6 +251,21 @@ func run() error {
 	authSvc := service.NewAuthService(deps, sessions, totp, cfg.Auth)
 	setupSvc := service.NewSetupService(deps, cfg.Auth)
 
+	vulnerability := service.NewVulnerabilityService(deps, service.VulnerabilityConfig{
+		Enabled:    cfg.CVE.Enabled && cfg.CVE.Source != config.CVESourceNone,
+		MaxResults: cfg.CVE.MaxResultsPerDevice,
+		MinCVSS:    cfg.CVE.MinCVSS,
+	})
+	sweepInterval := time.Duration(0)
+	if cfg.CVE.SweepEnabled() {
+		sweepInterval = cfg.CVE.RefreshInterval()
+	}
+	cveSweep := service.NewCVEScanner(deps, vulnerability, service.CVEScannerConfig{
+		Interval: sweepInterval,
+		Batch:    cfg.CVE.SweepBatch,
+		Stale:    cfg.CVE.RefreshInterval(),
+	})
+
 	handlerDeps := handlers.Deps{
 		Config:         cfg,
 		Auth:           authSvc,
@@ -257,8 +279,10 @@ func run() error {
 		DNS:            service.NewDNSService(deps),
 		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
+		Vulnerability:  vulnerability,
+		CVEScanner:     cveSweep,
 		System: service.NewSystemService(deps, cfg.Database.Path, version).
-			WithObserver(obs).WithIDSObserver(ids),
+			WithObserver(obs).WithIDSObserver(ids).WithVulnerability(vulnerability, cveSweep),
 	}
 
 	token, err := setupSvc.EnsureSetupToken(context.Background())
@@ -272,11 +296,12 @@ func run() error {
 		return err
 	}
 
-	return serve(srv, cfg, rec, obs, ids)
+	return serve(srv, cfg, rec, obs, ids, cveSweep)
 }
 
 func serve(srv *server.Server, cfg *config.Config,
 	rec *service.FirewallReconciler, obs *service.DeviceObserver, ids *service.IDSObserver,
+	cve *service.CVEScanner,
 ) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -290,6 +315,10 @@ func serve(srv *server.Server, cfg *config.Config,
 	}
 
 	if err := ids.Start(ctx); err != nil {
+		return err
+	}
+
+	if err := cve.Start(ctx); err != nil {
 		return err
 	}
 
@@ -323,6 +352,9 @@ func serve(srv *server.Server, cfg *config.Config,
 	}
 	if err := ids.Stop(shutdownCtx); err != nil {
 		slog.Warn("ids observer did not stop cleanly", "error", err)
+	}
+	if err := cve.Stop(shutdownCtx); err != nil {
+		slog.Warn("cve sweep did not stop cleanly", "error", err)
 	}
 	slog.Info("graceful shutdown complete")
 	return nil

@@ -111,6 +111,166 @@ definitions:
     - setup_token
     - username
     type: object
+  CVEFinding:
+    properties:
+      acknowledged:
+        type: boolean
+      acknowledged_at:
+        type: string
+      acknowledged_by:
+        type: string
+      cve_id:
+        type: string
+      cvss_score:
+        type: number
+      cvss_vector:
+        type: string
+      cvss_version:
+        type: string
+      description:
+        type: string
+      device_id:
+        type: string
+      device_name:
+        type: string
+      dismissed:
+        type: boolean
+      dismissed_reason:
+        type: string
+      first_seen:
+        type: string
+      id:
+        type: integer
+      last_modified:
+        type: string
+      last_seen:
+        type: string
+      match_basis:
+        type: string
+      matched_on:
+        type: string
+      published:
+        type: string
+      references:
+        items:
+          type: string
+        type: array
+      severity:
+        type: string
+      source:
+        type: string
+    type: object
+  CVEScan:
+    properties:
+      completed_at:
+        type: string
+      error:
+        type: string
+      match_basis:
+        type: string
+      matched:
+        type: integer
+      never_scanned:
+        type: boolean
+      new_findings:
+        type: integer
+      ok:
+        type: boolean
+      query:
+        type: string
+      records_read:
+        type: integer
+      source:
+        type: string
+      started_at:
+        type: string
+    type: object
+  CVEScanResponse:
+    properties:
+      catalog_total:
+        type: integer
+      device_id:
+        type: string
+      findings:
+        items:
+          $ref: '#/definitions/CVEFinding'
+        type: array
+      match_basis:
+        type: string
+      matched:
+        type: integer
+      new_findings:
+        type: integer
+      query:
+        type: string
+      records_read:
+        type: integer
+      source:
+        type: string
+      truncated:
+        type: boolean
+    type: object
+  CVEStatus:
+    properties:
+      authorized:
+        type: boolean
+      budget:
+        type: string
+      enabled:
+        type: boolean
+      endpoint:
+        type: string
+      last_error:
+        type: string
+      last_query_at:
+        type: string
+      queries:
+        type: integer
+      reachable:
+        type: boolean
+      source:
+        type: string
+      sweep:
+        $ref: '#/definitions/CVESweep'
+      totals:
+        $ref: '#/definitions/CVETotals'
+    type: object
+  CVESweep:
+    properties:
+      at:
+        type: string
+      due:
+        type: integer
+      enabled:
+        type: boolean
+      error:
+        type: string
+      failed:
+        type: integer
+      new_findings:
+        type: integer
+      running:
+        type: boolean
+      scanned:
+        type: integer
+      skipped:
+        type: integer
+    type: object
+  CVETotals:
+    properties:
+      critical:
+        type: integer
+      devices_scanned:
+        type: integer
+      findings:
+        type: integer
+      high:
+        type: integer
+      scan_errors:
+        type: integer
+      unreviewed:
+        type: integer
+    type: object
   ChangePasswordRequest:
     properties:
       current_password:
@@ -406,6 +566,21 @@ definitions:
       vlan_name:
         type: string
     type: object
+  DeviceCVEs:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/CVEFinding'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      scan:
+        $ref: '#/definitions/CVEScan'
+      total:
+        type: integer
+    type: object
   DeviceMAC:
     properties:
       first_seen:
@@ -433,6 +608,12 @@ definitions:
         type: string
       vlan_id:
         type: integer
+    type: object
+  DismissCVERequest:
+    properties:
+      reason:
+        maxLength: 500
+        type: string
     type: object
   EnrollDeviceRequest:
     properties:
@@ -685,6 +866,19 @@ definitions:
       data:
         items:
           $ref: '#/definitions/AuditEntry'
+        type: array
+      limit:
+        type: integer
+      offset:
+        type: integer
+      total:
+        type: integer
+    type: object
+  ListResponse-security-hub_internal_dto_CVEFinding:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/CVEFinding'
         type: array
       limit:
         type: integer
@@ -1204,6 +1398,8 @@ definitions:
         type: integer
       version:
         type: string
+      vulnerability:
+        $ref: '#/definitions/CVEStatus'
     type: object
   UpdateDeviceRequest:
     properties:
@@ -1429,7 +1625,7 @@ info:
   license:
     name: Proprietary
   title: SecurityHub API
-  version: 0.7.0
+  version: 0.8.0
 paths:
   /alerts:
     get:
@@ -2101,6 +2297,278 @@ paths:
       summary: Describe the current session
       tags:
       - auth
+  /cve/findings:
+    get:
+      description: |-
+        Requires `cve:read`. Highest CVSS first, across every device.
+
+        Every finding is a keyword match on the device's vendor and model against a public catalogue. There is
+        no firmware version anywhere in the match, so `match_basis` and `matched_on` state exactly what was
+        compared: a finding is "this hardware appears in this advisory", not "this device is exploitable".
+        Findings an operator has judged inapplicable carry `dismissed: true` and are excluded by default.
+
+        An empty list is not evidence of a healthy fleet. Read GET /cve/status first: with no catalogue
+        configured or reachable, nothing has been checked at all.
+      parameters:
+      - description: Filter by device UUID
+        in: query
+        name: device_id
+        type: string
+      - description: Filter by severity, derived from the CVSS base score
+        enum:
+        - info
+        - low
+        - medium
+        - high
+        - critical
+        in: query
+        name: severity
+        type: string
+      - description: Only findings scoring at or above this CVSS base score
+        in: query
+        name: min_cvss
+        type: number
+      - description: Filter by whether the finding has been acknowledged
+        in: query
+        name: acknowledged
+        type: boolean
+      - description: 'Include dismissed findings (default false: dismissed rows are
+          hidden)'
+        in: query
+        name: dismissed
+        type: boolean
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListResponse-security-hub_internal_dto_CVEFinding'
+        "400":
+          description: invalid_severity or invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List vulnerability findings
+      tags:
+      - cve
+  /cve/findings/{id}:
+    get:
+      description: Requires `cve:read`. Carries the catalogue's description and reference
+        URLs in full.
+      parameters:
+      - description: Finding ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CVEFinding'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: cve_finding_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get one vulnerability finding
+      tags:
+      - cve
+  /cve/findings/{id}/acknowledge:
+    post:
+      description: |-
+        Requires `cve:acknowledge`. Records who reviewed it and when, without claiming the device is not
+        affected — that is what dismissal says. Acknowledging an already acknowledged finding is a 409, so
+        two operators working the same queue can tell that someone got there first.
+      parameters:
+      - description: Finding ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: cve_finding_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: already_acknowledged
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Acknowledge a vulnerability finding
+      tags:
+      - cve
+  /cve/findings/{id}/dismiss:
+    delete:
+      description: Requires `cve:dismiss`. Puts a dismissed finding back on the queue.
+      parameters:
+      - description: Finding ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: cve_finding_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Restore a dismissed finding
+      tags:
+      - cve
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Requires `cve:dismiss`. Declares that the advisory does not apply to this device — a different
+        firmware, a different hardware revision, a vendor name that collides with another product's.
+
+        Dismissal is the honest counterpart to a match with no version in it: the catalogue cannot know what
+        the hardware is running, so some matches are wrong and only the operator can say which. The row is kept
+        rather than deleted, so the next sweep does not resurrect it as new.
+      parameters:
+      - description: Finding ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Why it does not apply
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/DismissCVERequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MessageResponse'
+        "400":
+          description: invalid_request
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: cve_finding_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Dismiss a vulnerability finding
+      tags:
+      - cve
+  /cve/status:
+    get:
+      description: |-
+        Requires `cve:read`. Whether a catalogue is configured, whether the last query reached it, the
+        request budget in force, and the sweep's last pass.
+
+        Read this before trusting an empty findings list. A hub with no WAN uplink, a rejected API key or
+        `cve.source: none` produces exactly the same empty list as a fleet with nothing wrong with it, and
+        `reachable` plus `devices_scanned` are what separate the two.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CVEStatus'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Vulnerability catalogue status
+      tags:
+      - cve
   /devices:
     get:
       description: |-
@@ -2403,6 +2871,102 @@ paths:
       summary: Move a device to another segment
       tags:
       - devices
+  /devices/{id}/cve-scan:
+    post:
+      description: |-
+        Requires `cve:scan`. Queries the configured catalogue for the device's vendor and model and records
+        what came back. Idempotent: a record already on file is refreshed rather than duplicated, and the
+        operator's own acknowledgement and dismissal survive the rescan.
+
+        This is the appliance's only outbound request, and it is paced to stay inside the catalogue's
+        published rate budget, so a scan may take a few seconds. A device with neither a vendor nor a model
+        has nothing to search on and is refused with 409 rather than spending a request on an empty phrase.
+
+        `truncated: true` means the catalogue holds more records than `cve.max_results_per_device` retrieved.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CVEScanResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied or csrf_token_invalid
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: device_not_identifiable or cve_catalog_disabled
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "502":
+          description: cve_catalog_unreachable
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      - CSRFToken: []
+      summary: Check a device against the vulnerability catalogue
+      tags:
+      - cve
+  /devices/{id}/cves:
+    get:
+      description: |-
+        Requires `cve:read`. The findings recorded against this device, and the scan that produced them.
+
+        `scan.never_scanned: true` is not the same answer as an empty `data` array with a successful scan,
+        and a client must not render them alike: the first means nothing has been checked.
+      parameters:
+      - description: Device UUID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Page size (default 50, max 500)
+        in: query
+        name: limit
+        type: integer
+      - description: Rows to skip (default 0)
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/DeviceCVEs'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: device_not_found
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: List a device's vulnerability findings
+      tags:
+      - cve
   /devices/{id}/domains:
     get:
       description: Requires `dns:read` — the permission follows the data returned,

@@ -9,6 +9,7 @@ import (
 	"security-hub/internal/config"
 	"security-hub/internal/system"
 	"security-hub/internal/system/mock"
+	"security-hub/internal/system/nvd"
 )
 
 type Options struct {
@@ -27,6 +28,8 @@ type Options struct {
 	FirewallGenerationDir           string
 	FirewallConfirmWindow           time.Duration
 	RetireNftFamily, RetireNftTable string
+
+	CVE config.CVEConfig
 }
 
 func New(name string, opts Options) (system.Set, error) {
@@ -64,5 +67,19 @@ func MockSet(opts Options) system.Set {
 		Control:   mock.NewSystemController(opts.Hostname),
 		Secrets:   mock.NewSecretProvider(opts.DeviceKey),
 		Preflight: mock.NewPreflightReporter(),
+
+		Vulnerability: vulnerabilityCatalog(opts),
 	}
+}
+
+func vulnerabilityCatalog(opts Options) system.VulnerabilityCatalog {
+	if !opts.CVE.Enabled || opts.CVE.Source != config.CVESourceNVD {
+		return mock.NewVulnerabilityCatalog()
+	}
+	return nvd.New(nvd.Options{
+		BaseURL:   opts.CVE.NVDBaseURL,
+		APIKey:    opts.CVE.NVDAPIKey,
+		Timeout:   opts.CVE.RequestTimeout(),
+		UserAgent: "securityhub-api/" + opts.Version,
+	})
 }

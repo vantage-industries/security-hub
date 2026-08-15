@@ -963,6 +963,393 @@ const docTemplate = `{
                 }
             }
         },
+        "/cve/findings": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `cve:read` + "`" + `. Highest CVSS first, across every device.\n\nEvery finding is a keyword match on the device's vendor and model against a public catalogue. There is\nno firmware version anywhere in the match, so ` + "`" + `match_basis` + "`" + ` and ` + "`" + `matched_on` + "`" + ` state exactly what was\ncompared: a finding is \"this hardware appears in this advisory\", not \"this device is exploitable\".\nFindings an operator has judged inapplicable carry ` + "`" + `dismissed: true` + "`" + ` and are excluded by default.\n\nAn empty list is not evidence of a healthy fleet. Read GET /cve/status first: with no catalogue\nconfigured or reachable, nothing has been checked at all.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "List vulnerability findings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Filter by device UUID",
+                        "name": "device_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "info",
+                            "low",
+                            "medium",
+                            "high",
+                            "critical"
+                        ],
+                        "type": "string",
+                        "description": "Filter by severity, derived from the CVSS base score",
+                        "name": "severity",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Only findings scoring at or above this CVSS base score",
+                        "name": "min_cvss",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter by whether the finding has been acknowledged",
+                        "name": "acknowledged",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Include dismissed findings (default false: dismissed rows are hidden)",
+                        "name": "dismissed",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (default 50, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows to skip (default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ListResponse-security-hub_internal_dto_CVEFinding"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_severity or invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cve/findings/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `cve:read` + "`" + `. Carries the catalogue's description and reference URLs in full.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Get one vulnerability finding",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Finding ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CVEFinding"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "cve_finding_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cve/findings/{id}/acknowledge": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `cve:acknowledge` + "`" + `. Records who reviewed it and when, without claiming the device is not\naffected — that is what dismissal says. Acknowledging an already acknowledged finding is a 409, so\ntwo operators working the same queue can tell that someone got there first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Acknowledge a vulnerability finding",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Finding ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "cve_finding_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "already_acknowledged",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cve/findings/{id}/dismiss": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `cve:dismiss` + "`" + `. Declares that the advisory does not apply to this device — a different\nfirmware, a different hardware revision, a vendor name that collides with another product's.\n\nDismissal is the honest counterpart to a match with no version in it: the catalogue cannot know what\nthe hardware is running, so some matches are wrong and only the operator can say which. The row is kept\nrather than deleted, so the next sweep does not resurrect it as new.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Dismiss a vulnerability finding",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Finding ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Why it does not apply",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/DismissCVERequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "cve_finding_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `cve:dismiss` + "`" + `. Puts a dismissed finding back on the queue.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Restore a dismissed finding",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Finding ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "cve_finding_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cve/status": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `cve:read` + "`" + `. Whether a catalogue is configured, whether the last query reached it, the\nrequest budget in force, and the sweep's last pass.\n\nRead this before trusting an empty findings list. A hub with no WAN uplink, a rejected API key or\n` + "`" + `cve.source: none` + "`" + ` produces exactly the same empty list as a fleet with nothing wrong with it, and\n` + "`" + `reachable` + "`" + ` plus ` + "`" + `devices_scanned` + "`" + ` are what separate the two.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Vulnerability catalogue status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CVEStatus"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/devices": {
             "get": {
                 "security": [
@@ -1440,6 +1827,137 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "vlan_not_deployed or address_pool_exhausted",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/devices/{id}/cve-scan": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `cve:scan` + "`" + `. Queries the configured catalogue for the device's vendor and model and records\nwhat came back. Idempotent: a record already on file is refreshed rather than duplicated, and the\noperator's own acknowledgement and dismissal survive the rescan.\n\nThis is the appliance's only outbound request, and it is paced to stay inside the catalogue's\npublished rate budget, so a scan may take a few seconds. A device with neither a vendor nor a model\nhas nothing to search on and is refused with 409 rather than spending a request on an empty phrase.\n\n` + "`" + `truncated: true` + "`" + ` means the catalogue holds more records than ` + "`" + `cve.max_results_per_device` + "`" + ` retrieved.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Check a device against the vulnerability catalogue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Device UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CVEScanResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "device_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "device_not_identifiable or cve_catalog_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "cve_catalog_unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/devices/{id}/cves": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires ` + "`" + `cve:read` + "`" + `. The findings recorded against this device, and the scan that produced them.\n\n` + "`" + `scan.never_scanned: true` + "`" + ` is not the same answer as an empty ` + "`" + `data` + "`" + ` array with a successful scan,\nand a client must not render them alike: the first means nothing has been checked.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "List a device's vulnerability findings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Device UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (default 50, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows to skip (default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/DeviceCVEs"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "device_not_found",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -4856,6 +5374,249 @@ const docTemplate = `{
                 }
             }
         },
+        "CVEFinding": {
+            "type": "object",
+            "properties": {
+                "acknowledged": {
+                    "type": "boolean"
+                },
+                "acknowledged_at": {
+                    "type": "string"
+                },
+                "acknowledged_by": {
+                    "type": "string"
+                },
+                "cve_id": {
+                    "type": "string"
+                },
+                "cvss_score": {
+                    "type": "number"
+                },
+                "cvss_vector": {
+                    "type": "string"
+                },
+                "cvss_version": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "device_id": {
+                    "type": "string"
+                },
+                "device_name": {
+                    "type": "string"
+                },
+                "dismissed": {
+                    "type": "boolean"
+                },
+                "dismissed_reason": {
+                    "type": "string"
+                },
+                "first_seen": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_modified": {
+                    "type": "string"
+                },
+                "last_seen": {
+                    "type": "string"
+                },
+                "match_basis": {
+                    "type": "string"
+                },
+                "matched_on": {
+                    "type": "string"
+                },
+                "published": {
+                    "type": "string"
+                },
+                "references": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "CVEScan": {
+            "type": "object",
+            "properties": {
+                "completed_at": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "match_basis": {
+                    "type": "string"
+                },
+                "matched": {
+                    "type": "integer"
+                },
+                "never_scanned": {
+                    "type": "boolean"
+                },
+                "new_findings": {
+                    "type": "integer"
+                },
+                "ok": {
+                    "type": "boolean"
+                },
+                "query": {
+                    "type": "string"
+                },
+                "records_read": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "CVEScanResponse": {
+            "type": "object",
+            "properties": {
+                "catalog_total": {
+                    "type": "integer"
+                },
+                "device_id": {
+                    "type": "string"
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CVEFinding"
+                    }
+                },
+                "match_basis": {
+                    "type": "string"
+                },
+                "matched": {
+                    "type": "integer"
+                },
+                "new_findings": {
+                    "type": "integer"
+                },
+                "query": {
+                    "type": "string"
+                },
+                "records_read": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "CVEStatus": {
+            "type": "object",
+            "properties": {
+                "authorized": {
+                    "type": "boolean"
+                },
+                "budget": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "endpoint": {
+                    "type": "string"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "last_query_at": {
+                    "type": "string"
+                },
+                "queries": {
+                    "type": "integer"
+                },
+                "reachable": {
+                    "type": "boolean"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "sweep": {
+                    "$ref": "#/definitions/CVESweep"
+                },
+                "totals": {
+                    "$ref": "#/definitions/CVETotals"
+                }
+            }
+        },
+        "CVESweep": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "due": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "new_findings": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "scanned": {
+                    "type": "integer"
+                },
+                "skipped": {
+                    "type": "integer"
+                }
+            }
+        },
+        "CVETotals": {
+            "type": "object",
+            "properties": {
+                "critical": {
+                    "type": "integer"
+                },
+                "devices_scanned": {
+                    "type": "integer"
+                },
+                "findings": {
+                    "type": "integer"
+                },
+                "high": {
+                    "type": "integer"
+                },
+                "scan_errors": {
+                    "type": "integer"
+                },
+                "unreviewed": {
+                    "type": "integer"
+                }
+            }
+        },
         "ChangePasswordRequest": {
             "type": "object",
             "required": [
@@ -5284,6 +6045,29 @@ const docTemplate = `{
                 }
             }
         },
+        "DeviceCVEs": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CVEFinding"
+                    }
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "scan": {
+                    "$ref": "#/definitions/CVEScan"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "DeviceMAC": {
             "type": "object",
             "properties": {
@@ -5324,6 +6108,15 @@ const docTemplate = `{
                 },
                 "vlan_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "DismissCVERequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "maxLength": 500
                 }
             }
         },
@@ -5706,6 +6499,26 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AuditEntry"
+                    }
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "ListResponse-security-hub_internal_dto_CVEFinding": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CVEFinding"
                     }
                 },
                 "limit": {
@@ -6493,6 +7306,9 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "string"
+                },
+                "vulnerability": {
+                    "$ref": "#/definitions/CVEStatus"
                 }
             }
         },
@@ -6812,7 +7628,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "0.7.0",
+	Version:          "0.8.0",
 	Host:             "localhost:8080",
 	BasePath:         "/api/v1",
 	Schemes:          []string{"http", "https"},

@@ -126,13 +126,14 @@ func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
 			ManagementInterfaces:    []string{"tailscale0"},
 			ManagementVLANInterface: "br-vlan10", ManagementPorts: []int{22, 443},
 		}),
-		DHCP:      mock.NewDHCPManager(db, mock.WithDemoGuests()),
-		Windows:   mock.NewInternetWindowManager(),
-		OUI:       mock.NewOUIResolver(db),
-		Suricata:  mock.NewSuricataReader(),
-		Resolver:  mock.NewResolverLogReader(),
-		Control:   mock.NewSystemController("acceptance"),
-		Preflight: mock.NewPreflightReporter(),
+		DHCP:          mock.NewDHCPManager(db, mock.WithDemoGuests()),
+		Windows:       mock.NewInternetWindowManager(),
+		OUI:           mock.NewOUIResolver(db),
+		Suricata:      mock.NewSuricataReader(),
+		Resolver:      mock.NewResolverLogReader(),
+		Control:       mock.NewSystemController("acceptance"),
+		Preflight:     mock.NewPreflightReporter(),
+		Vulnerability: mock.NewVulnerabilityCatalog(),
 	}
 
 	if mutate != nil {
@@ -154,6 +155,11 @@ func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
 	authSvc := service.NewAuthService(deps, sessions, totp, cfg.Auth)
 	setupSvc := service.NewSetupService(deps, cfg.Auth)
 
+	vulnerability := service.NewVulnerabilityService(deps, service.VulnerabilityConfig{
+		Enabled: true, MaxResults: 50,
+	})
+	cveSweep := service.NewCVEScanner(deps, vulnerability, service.CVEScannerConfig{Batch: 10})
+
 	handlerDeps := handlers.Deps{
 		Config:         cfg,
 		Auth:           authSvc,
@@ -167,7 +173,10 @@ func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
 		DNS:            service.NewDNSService(deps),
 		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
-		System:         service.NewSystemService(deps, cfg.Database.Path, "test"),
+		Vulnerability:  vulnerability,
+		CVEScanner:     cveSweep,
+		System: service.NewSystemService(deps, cfg.Database.Path, "test").
+			WithVulnerability(vulnerability, cveSweep),
 	}
 
 	ctx := context.Background()

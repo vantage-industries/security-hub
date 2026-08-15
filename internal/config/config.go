@@ -35,8 +35,36 @@ type Config struct {
 	System      SystemConfig  `mapstructure:"system"`
 	Network     NetworkConfig `mapstructure:"network"`
 	IDS         IDSConfig     `mapstructure:"ids"`
+	CVE         CVEConfig     `mapstructure:"cve"`
 	SourceFile  string        `mapstructure:"-"`
 }
+
+const (
+	CVESourceNVD  = "nvd"
+	CVESourceNone = "none"
+)
+
+type CVEConfig struct {
+	Enabled               bool    `mapstructure:"enabled"`
+	Source                string  `mapstructure:"source"` // nvd|none
+	NVDBaseURL            string  `mapstructure:"nvd_base_url"`
+	NVDAPIKey             string  `mapstructure:"nvd_api_key"`
+	RequestTimeoutSeconds int     `mapstructure:"request_timeout_seconds"`
+	MaxResultsPerDevice   int     `mapstructure:"max_results_per_device"`
+	MinCVSS               float64 `mapstructure:"min_cvss"`
+	RefreshHours          int     `mapstructure:"refresh_hours"` // 0 disables the background sweep
+	SweepBatch            int     `mapstructure:"sweep_batch"`   // devices refreshed per sweep
+}
+
+func (c CVEConfig) RequestTimeout() time.Duration {
+	return time.Duration(c.RequestTimeoutSeconds) * time.Second
+}
+
+func (c CVEConfig) RefreshInterval() time.Duration {
+	return time.Duration(c.RefreshHours) * time.Hour
+}
+
+func (c CVEConfig) SweepEnabled() bool { return c.Enabled && c.RefreshHours > 0 }
 
 type IDSConfig struct {
 	PollSeconds      int    `mapstructure:"poll_seconds"`
@@ -285,6 +313,16 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("ids.auto_quarantine", true)
 	v.SetDefault("ids.auto_quarantine_severity", "critical")
 
+	v.SetDefault("cve.enabled", true)
+	v.SetDefault("cve.source", CVESourceNVD)
+	v.SetDefault("cve.nvd_base_url", "https://services.nvd.nist.gov/rest/json/cves/2.0")
+	v.SetDefault("cve.nvd_api_key", "")
+	v.SetDefault("cve.request_timeout_seconds", 20)
+	v.SetDefault("cve.max_results_per_device", 50)
+	v.SetDefault("cve.min_cvss", 0.0)
+	v.SetDefault("cve.refresh_hours", 24)
+	v.SetDefault("cve.sweep_batch", 10)
+
 	v.SetDefault("secrets.device_key", placeholderDeviceKey)
 }
 
@@ -415,6 +453,39 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf(
 			"network.wan_interface %q is not a valid interface name (1-15 chars, [A-Za-z0-9._-])",
 			c.Network.WANInterface))
+	}
+
+	switch c.CVE.Source {
+	case CVESourceNVD, CVESourceNone, "":
+	default:
+		errs = append(errs, fmt.Errorf("cve.source must be %q or %q, got %q",
+			CVESourceNVD, CVESourceNone, c.CVE.Source))
+	}
+	if c.CVE.Enabled && c.CVE.Source == CVESourceNVD {
+		u, err := url.Parse(c.CVE.NVDBaseURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			errs = append(errs, fmt.Errorf(
+				"cve.nvd_base_url must be an https URL, got %q: the catalogue is fetched over the "+
+					"WAN and a plaintext endpoint would let anyone on the path decide which "+
+					"advisories this appliance sees", c.CVE.NVDBaseURL))
+		}
+	}
+	if c.CVE.RequestTimeoutSeconds < 1 {
+		errs = append(errs, errors.New("cve.request_timeout_seconds must be at least 1"))
+	}
+	if c.CVE.MaxResultsPerDevice < 1 || c.CVE.MaxResultsPerDevice > 2000 {
+		errs = append(errs, fmt.Errorf(
+			"cve.max_results_per_device must be between 1 and 2000 (NVD's page limit), got %d",
+			c.CVE.MaxResultsPerDevice))
+	}
+	if c.CVE.MinCVSS < 0 || c.CVE.MinCVSS > 10 {
+		errs = append(errs, fmt.Errorf("cve.min_cvss must be between 0 and 10, got %v", c.CVE.MinCVSS))
+	}
+	if c.CVE.RefreshHours < 0 {
+		errs = append(errs, errors.New("cve.refresh_hours must not be negative (0 disables the sweep)"))
+	}
+	if c.CVE.SweepBatch < 1 {
+		errs = append(errs, errors.New("cve.sweep_batch must be at least 1"))
 	}
 
 	if !c.IsDevelopment() {

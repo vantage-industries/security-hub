@@ -24,6 +24,8 @@ type SystemService struct {
 
 	observer *DeviceObserver
 	ids      *IDSObserver
+	cve      *VulnerabilityService
+	sweep    *CVEScanner
 }
 
 func NewSystemService(deps Deps, dbPath, version string) *SystemService {
@@ -40,6 +42,11 @@ func (s *SystemService) WithIDSObserver(ids *IDSObserver) *SystemService {
 	return s
 }
 
+func (s *SystemService) WithVulnerability(cve *VulnerabilityService, sweep *CVEScanner) *SystemService {
+	s.cve, s.sweep = cve, sweep
+	return s
+}
+
 type Status struct {
 	Version       string
 	UptimeSeconds int64
@@ -49,6 +56,7 @@ type Status struct {
 	Firewall      FirewallStatus
 	Observation   ObservationStatus
 	Detection     DetectionStatus
+	Vulnerability CatalogStatus
 	Preflight     system.PreflightReport
 	Host          system.HostInfo
 }
@@ -150,6 +158,15 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 		status.Detection.Stats = stats
 	}
 
+	if s.cve != nil {
+		if catalog, err := s.cve.Status(ctx); err == nil {
+			status.Vulnerability = catalog
+		}
+	}
+	if s.sweep != nil {
+		status.Vulnerability.Sweep = s.sweep.Status()
+	}
+
 	if info, err := s.deps.Control.Info(ctx); err == nil {
 		status.Host = info
 	}
@@ -169,7 +186,8 @@ func (s *SystemService) Status(ctx context.Context) (Status, error) {
 	status.Preflight.Checks = append(status.Preflight.Checks,
 		s.radioCheck(ctx),
 		idsRulesCheck(status.Services.Suricata, status.Detection.Stats),
-		idsTrafficCheck(status.Services.Suricata, status.Detection.Stats))
+		idsTrafficCheck(status.Services.Suricata, status.Detection.Stats),
+		cveCatalogCheck(status.Vulnerability, status.Counts.ActiveDevices))
 	status.Preflight.Finalize(nowUTC())
 
 	return status, nil
@@ -211,6 +229,39 @@ func idsTrafficCheck(service system.ServiceStatus, stats system.IDSStats) system
 		check.OK = true
 		check.Detail = fmt.Sprintf("%d packets decoded, %d dropped",
 			stats.PacketsCaptured, stats.PacketsDropped)
+	}
+	return check
+}
+
+func cveCatalogCheck(status CatalogStatus, activeDevices int64) system.PreflightCheck {
+	check := system.PreflightCheck{Name: "cve:catalog", Kind: "cve", Optional: true}
+
+	configured := status.Enabled && status.Catalog.Source != "" &&
+		models.CatalogSource(status.Catalog.Source) != models.SourceNone
+
+	switch {
+	case !configured:
+		check.Detail = "no vulnerability catalogue is configured (cve.enabled is false or " +
+			"cve.source is \"none\"): no device has been checked, and an empty findings list is " +
+			"the absence of a catalogue rather than the absence of vulnerabilities"
+	case !status.Catalog.Reachable && status.Catalog.LastQueryAt.IsZero():
+		check.Detail = fmt.Sprintf("%s is configured but has not been queried yet",
+			status.Catalog.Endpoint)
+	case !status.Catalog.Reachable:
+		check.Detail = fmt.Sprintf("the last query to %s failed: %s. Findings on file are as old "+
+			"as the last successful check", status.Catalog.Endpoint, status.Catalog.LastError)
+	case status.Totals.DevicesKnown == 0 && activeDevices > 0:
+		check.Detail = fmt.Sprintf("%s answered, but none of the %d active devices has a "+
+			"successful check on file yet", status.Catalog.Endpoint, activeDevices)
+	default:
+		check.OK = true
+		check.Detail = fmt.Sprintf("%d of %d active devices checked against %s; %d open findings, "+
+			"%d critical", status.Totals.DevicesKnown, activeDevices, status.Catalog.Source,
+			status.Totals.Findings, status.Totals.Critical)
+		if status.Totals.ScanErrors > 0 {
+			check.Detail += fmt.Sprintf(", %d device(s) whose last check failed",
+				status.Totals.ScanErrors)
+		}
 	}
 	return check
 }

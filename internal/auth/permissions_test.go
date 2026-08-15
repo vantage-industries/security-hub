@@ -127,7 +127,7 @@ func isReadPermission(p auth.Permission) bool {
 	switch p {
 	case auth.PermDeviceRead, auth.PermOnboardingRead, auth.PermVLANRead, auth.PermPolicyRead,
 		auth.PermFirewallRead, auth.PermAlertRead, auth.PermQuarantineRead, auth.PermDNSRead,
-		auth.PermWiFiRead, auth.PermSystemRead:
+		auth.PermWiFiRead, auth.PermSystemRead, auth.PermCVERead:
 		return true
 	}
 	return false

@@ -80,6 +80,17 @@ ids:
   auto_quarantine: true
   auto_quarantine_severity: critical
 
+cve:
+  enabled: true
+  source: nvd
+  nvd_base_url: https://services.nvd.nist.gov/rest/json/cves/2.0
+  nvd_api_key: ""
+  request_timeout_seconds: 20
+  max_results_per_device: 50
+  min_cvss: 0.0
+  refresh_hours: 24
+  sweep_batch: 10
+
 secrets:
   # Set on the appliance, once, and never rotated: it derives the AES key that encrypts TOTP
   # secrets at rest, so a new value makes every enrolled authenticator undecryptable. Generate

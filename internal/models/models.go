@@ -25,6 +25,9 @@ func All() []any {
 		&DNSDomain{},
 		&OUIVendor{},
 
+		&CVEFinding{},
+		&CVEScan{},
+
 		// Appliance configuration.
 		&WiFiSettings{},
 

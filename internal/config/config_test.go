@@ -27,6 +27,11 @@ func valid() *Config {
 			PollSeconds: 15, LookbackSeconds: 300, MaxEventsPerPass: 500,
 			AutoQuarantine: true, QuarantineAtOr: "critical",
 		},
+		CVE: CVEConfig{
+			Enabled: true, Source: CVESourceNVD,
+			NVDBaseURL:            "https://services.nvd.nist.gov/rest/json/cves/2.0",
+			RequestTimeoutSeconds: 20, MaxResultsPerDevice: 50, RefreshHours: 24, SweepBatch: 10,
+		},
 		Secrets: SecretsConfig{DeviceKey: "a-real-unique-key"},
 	}
 }
@@ -99,6 +104,32 @@ func TestValidate(t *testing.T) {
 			name:    "an unknown auto-quarantine severity is rejected",
 			mutate:  func(c *Config) { c.IDS.QuarantineAtOr = "urgent" },
 			wantErr: "auto_quarantine_severity",
+		},
+		{
+			name:    "an unknown cve source is rejected",
+			mutate:  func(c *Config) { c.CVE.Source = "circl" },
+			wantErr: "cve.source",
+		},
+		{
+			name:    "a plaintext cve endpoint is rejected",
+			mutate:  func(c *Config) { c.CVE.NVDBaseURL = "http://services.nvd.nist.gov/rest/json/cves/2.0" },
+			wantErr: "cve.nvd_base_url",
+		},
+		{
+			name: "the endpoint is not checked when no catalogue is configured",
+			mutate: func(c *Config) {
+				c.CVE.Enabled = false
+				c.CVE.NVDBaseURL = ""
+			},
+		},
+		{
+			name:    "a page size beyond the catalogue's own limit is rejected",
+			mutate:  func(c *Config) { c.CVE.MaxResultsPerDevice = 5000 },
+			wantErr: "max_results_per_device",
+		},
+		{
+			name:   "refresh_hours 0 disables the sweep without failing validation",
+			mutate: func(c *Config) { c.CVE.RefreshHours = 0 },
 		},
 	}
 

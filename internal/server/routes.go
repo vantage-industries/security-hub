@@ -15,6 +15,7 @@ func registerRoutes(e *echo.Echo, deps handlers.Deps, mw *middleware.Set, cfg *c
 	deviceH := handlers.NewDeviceHandler(deps)
 	networkH := handlers.NewNetworkHandler(deps)
 	eventsH := handlers.NewEventsHandler(deps)
+	cveH := handlers.NewVulnerabilityHandler(deps)
 	e.GET("/healthz", eventsH.Healthz)
 
 	// TODO(hardening): reconsider for production images, where the contract has no reader left
@@ -26,6 +27,7 @@ func registerRoutes(e *echo.Echo, deps handlers.Deps, mw *middleware.Set, cfg *c
 	registerAuthRoutes(api, authH, mw, cfg)
 	secured := api.Group("", mw.Authenticated(), middleware.NoStore(), mw.CSRF())
 	registerDeviceRoutes(secured, deviceH, mw)
+	registerCVERoutes(secured, cveH, mw)
 	registerOnboardingRoutes(secured, deviceH, mw)
 	registerNetworkRoutes(secured, networkH, mw)
 	registerFirewallRoutes(secured, networkH, mw)
@@ -86,6 +88,21 @@ func registerDeviceRoutes(g *echo.Group, h *handlers.DeviceHandler, mw *middlewa
 		mw.RequirePermission(auth.PermInternetWindow))
 	devices.DELETE("/:id/internet-window", h.RevokeInternetWindow,
 		mw.RequirePermission(auth.PermInternetWindow))
+}
+
+func registerCVERoutes(g *echo.Group, h *handlers.VulnerabilityHandler, mw *middleware.Set) {
+	devices := g.Group("/devices")
+	devices.GET("/:id/cves", h.ListDeviceFindings, mw.RequirePermission(auth.PermCVERead))
+	devices.POST("/:id/cve-scan", h.ScanDevice, mw.RequirePermission(auth.PermCVEScan))
+
+	cve := g.Group("/cve")
+	cve.GET("/status", h.Status, mw.RequirePermission(auth.PermCVERead))
+	cve.GET("/findings", h.ListFindings, mw.RequirePermission(auth.PermCVERead))
+	cve.GET("/findings/:id", h.GetFinding, mw.RequirePermission(auth.PermCVERead))
+	cve.POST("/findings/:id/acknowledge", h.AcknowledgeFinding,
+		mw.RequirePermission(auth.PermCVEAck))
+	cve.POST("/findings/:id/dismiss", h.DismissFinding, mw.RequirePermission(auth.PermCVEDismiss))
+	cve.DELETE("/findings/:id/dismiss", h.RestoreFinding, mw.RequirePermission(auth.PermCVEDismiss))
 }
 
 func registerOnboardingRoutes(g *echo.Group, h *handlers.DeviceHandler, mw *middleware.Set) {

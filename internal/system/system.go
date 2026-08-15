@@ -156,6 +156,46 @@ type ResolverLogReader interface {
 	Observations(ctx context.Context, since time.Time, limit int) (ResolverObservations, error)
 }
 
+type Vulnerability struct {
+	CVEID        string
+	Published    time.Time
+	LastModified time.Time
+	Description  string
+	CVSSScore    float64
+	CVSSVector   string
+	CVSSVersion  string // 3.1|3.0|2.0
+	References   []string
+}
+
+type VulnerabilityQuery struct {
+	Keywords []string
+	Limit    int
+}
+
+type VulnerabilityResult struct {
+	Query       string
+	Total       int // what the catalogue says it holds, which may exceed len(Records)
+	Records     []Vulnerability
+	RetrievedAt time.Time
+	Source      string // nvd|none
+}
+
+type CatalogStatus struct {
+	Source      string
+	Endpoint    string
+	Reachable   bool
+	Authorized  bool // an API key is in force, raising the request budget
+	LastError   string
+	LastQueryAt time.Time
+	Queries     int
+	Budget      string // human-readable description of the rate budget in force
+}
+
+type VulnerabilityCatalog interface {
+	Search(ctx context.Context, q VulnerabilityQuery) (VulnerabilityResult, error)
+	Status(ctx context.Context) (CatalogStatus, error)
+}
+
 type SecretProvider interface {
 	DeviceKey(ctx context.Context, purpose string) ([]byte, error)
 }

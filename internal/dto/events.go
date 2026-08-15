@@ -89,6 +89,7 @@ type SystemStatus struct {
 	Firewall      FirewallStatus `json:"firewall"`
 	Observation   Observation    `json:"observation"`
 	Detection     Detection      `json:"detection"`
+	Vulnerability CVEStatus      `json:"vulnerability"`
 	Preflight     Preflight      `json:"preflight"`
 	Host          HostInfo       `json:"host"`
 }
@@ -247,9 +248,10 @@ func NewSystemStatus(s service.Status) SystemStatus {
 			LastGeneration: s.Firewall.LastGeneration,
 			AppliedAt:      TimestampPtr(s.Firewall.AppliedAt),
 		},
-		Observation: NewObservation(s.Observation),
-		Detection:   NewDetection(s.Detection),
-		Preflight:   NewPreflight(s.Preflight),
+		Observation:   NewObservation(s.Observation),
+		Detection:     NewDetection(s.Detection),
+		Vulnerability: NewCVEStatus(s.Vulnerability),
+		Preflight:     NewPreflight(s.Preflight),
 		Host: HostInfo{
 			Version:        s.Host.Version,
 			Hostname:       s.Host.Hostname,
