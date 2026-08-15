@@ -212,6 +212,18 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
 		fmt.Fprintf(&b, "\t\toifname %q queue flags bypass to %d comment \"ids inspection: %s\"\n",
 			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
+		// Same-VLAN (same-bridge) traffic never gets an L3 routing decision, so the two rules
+		// above never see it: bridge-nf-call-iptables (vantageos-suricata-sysctl.conf) pushes
+		// bridged frames through this same forward hook, but presents iifname/oifname as the
+		// individual bridge port, not vlan.InterfaceName (the bridge device) -- confirmed by
+		// vantageos.nft's own VLAN50 same-subnet workaround, which hit this exact gap first.
+		// A bare radio interface (Guest/wlan0) isn't a bridge, so it has no such gap -- the
+		// two rules above already see 100% of its traffic -- which is why this only fires for
+		// bridge-backed VLANs.
+		if strings.HasPrefix(vlan.InterfaceName, "br-") && vlan.SubnetCIDR != "" {
+			fmt.Fprintf(&b, "\t\tip saddr %s ip daddr %s queue flags bypass to %d comment \"ids inspection (intra-vlan): %s\"\n",
+				vlan.SubnetCIDR, vlan.SubnetCIDR, f.opts.IDSQueue, vlan.Name)
+		}
 	}
 	b.WriteString("\t\tct state established,related accept\n")
 	for _, rule := range rules {
