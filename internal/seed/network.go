@@ -125,19 +125,19 @@ func seedVLANs(tx *gorm.DB, profiles map[string]uint) error {
 
 		{VID: models.VLANGuest, Name: "guest", DisplayName: "Guest",
 			SubnetCIDR: "192.168.20.0/24", GatewayIP: "192.168.20.1",
-			InterfaceName: "wlan0",
+			InterfaceName: "wlan0", IDSInspected: true,
 			DHCPPoolStart: "192.168.20.10", DHCPPoolEnd: "192.168.20.99",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileGuestInternetOnly), IsDeployed: true},
 
 		{VID: models.VLANCloudNative, Name: "cloud_native", DisplayName: "Cloud-dependent",
 			SubnetCIDR: "192.168.30.0/24", GatewayIP: "192.168.30.1",
-			InterfaceName: "br-vlan30",
+			InterfaceName: "br-vlan30", IDSInspected: true,
 			DHCPPoolStart: "192.168.30.10", DHCPPoolEnd: "192.168.30.99",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileCloudNativeEgress), IsDeployed: true},
 
 		{VID: models.VLANCam, Name: "cam", DisplayName: "Cameras",
 			SubnetCIDR: "192.168.40.0/24", GatewayIP: "192.168.40.1",
-			InterfaceName: "br-vlan40",
+			InterfaceName: "br-vlan40", IDSInspected: true,
 			DHCPPoolStart: "192.168.40.10", DHCPPoolEnd: "192.168.40.99",
 			ClientIsolation: true, PolicyProfileID: profileID(ProfileCamNoInternet), IsDeployed: true},
 
@@ -149,7 +149,7 @@ func seedVLANs(tx *gorm.DB, profiles map[string]uint) error {
 
 		{VID: models.VLANServices, Name: "services", DisplayName: "Local services",
 			SubnetCIDR: "192.168.60.0/24", GatewayIP: "192.168.60.1",
-			InterfaceName: "br-vlan60",
+			InterfaceName: "br-vlan60", IDSInspected: true,
 			DHCPPoolStart: "192.168.60.10", DHCPPoolEnd: "192.168.60.99",
 			ClientIsolation: false, PolicyProfileID: profileID(ProfileTrustedOpen), IsDeployed: true},
 

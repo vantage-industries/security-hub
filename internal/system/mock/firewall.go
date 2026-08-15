@@ -84,8 +84,11 @@ var _ system.FirewallRenderer = (*FirewallRenderer)(nil)
 // Every per-VLAN and per-device rule lands in the forward chain: this product is router, access
 // point and IDS in one box, so every packet a FirewallRule governs is routed
 // through the hub, never destined for or originating on the hub itself. input and output exist
-// so the table declares all three required hooks, but they carry a fixed baseline that protects
+// so the table declares all three required hooks, and carry a fixed baseline that protects
 // the hub's own services (DNS/DHCP, loopback) rather than rows materialised from the database.
+// input additionally queues IDS-inspected segments to Suricata, same as forward: DNS interception
+// (DNSInterception) answers LAN queries locally, which means that traffic never enters forward at
+// all and was otherwise invisible to the inspector regardless of what the database says about it.
 func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 	now := time.Now().UTC()
 
@@ -162,6 +165,17 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 	b.WriteString("\t\ttype filter hook input priority 0; policy drop;\n")
 	for _, iface := range f.opts.ManagementInterfaces {
 		fmt.Fprintf(&b, "\t\tiifname %q accept comment \"management path — must precede every other rule\"\n", iface)
+	}
+	// Queued before the conntrack shortcut below, same reasoning as forward: accepting first
+	// would show the inspector only the handshake. This is the only place DNS interception
+	// (queries redirected to the hub's own resolver, never routed through forward) becomes
+	// visible to Suricata at all.
+	for _, vlan := range vlanRows {
+		if !vlan.IDSInspected || vlan.InterfaceName == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "\t\tiifname %q queue flags bypass to %d comment \"ids inspection (input): %s\"\n",
+			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
 	}
 	b.WriteString("\t\tct state established,related accept\n")
 	b.WriteString("\t\tct state invalid drop\n")
