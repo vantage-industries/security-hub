@@ -2,6 +2,8 @@
 Description=SecurityHub device key generation
 Documentation=https://github.com/vantage-industries/security-hub
 ConditionPathExists=!/etc/securityhub/device_key.env
+Requires=time-set.target
+After=time-set.target
 
 [Service]
 Type=oneshot
