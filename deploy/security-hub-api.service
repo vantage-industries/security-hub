@@ -7,7 +7,6 @@ After=vantageos-router.service
 Requires=security-hub-keygen.service
 After=security-hub-keygen.service
 
-
 [Service]
 Type=exec
 WorkingDirectory=/etc/securityhub
@@ -15,13 +14,8 @@ Environment=SECURITYHUB_DATABASE_PATH=/var/lib/securityhub/securityhub.db
 ExecStart=/usr/bin/security-hub-api
 EnvironmentFile=-/etc/securityhub/device_key.env
 ExecStartPre=+/bin/sh -c 'touch /var/log/dnsmasq.log && chgrp securityhub /var/log/dnsmasq.log && chmod 0640 /var/log/dnsmasq.log'
-# system.paths.hostapd_psk_file / dnsmasq_reservations (config.production.yaml) live under
-# /var/lib/securityhub/rendered, seeded root:root at image build time (meta-vantageos'
-# vantageos-routing-config, so hostapd/dnsmasq have something valid to read before this unit
-# ever runs) -- StateDirectory=securityhub only sets ownership on directories it creates
-# itself, not on pre-existing content shipped by another package, so this needs the same
-# explicit chgrp/chmod fixup the old /etc/hostapd/wpa_psk location used.
 ExecStartPre=+/bin/sh -c 'chgrp securityhub /var/lib/securityhub/rendered /var/lib/securityhub/rendered/wpa-psk /var/lib/securityhub/rendered/reservations && chmod 0660 /var/lib/securityhub/rendered/wpa-psk /var/lib/securityhub/rendered/reservations'
+ExecStartPre=+/bin/sh -c 'chgrp securityhub /etc/hostapd/vantageos-hostapd-guest.conf && chmod 0640 /etc/hostapd/vantageos-hostapd-guest.conf'
 Restart=on-failure
 RestartSec=5s
 User=securityhub

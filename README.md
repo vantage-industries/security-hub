@@ -19,9 +19,6 @@ Two decisions shape everything else:
   orchestrator generates the ruleset from the database and applies it atomically. Never the
   reverse.
 
-Companion documents: [CLAUDE.md](CLAUDE.md) is the full specification and the agent brief.
-[SYSTEM-INTEGRATION.md](SYSTEM-INTEGRATION.md) is the live plan for the OS-integration phase.
-
 ---
 
 ## State of the build
@@ -115,14 +112,6 @@ probe, `SystemController` (`/proc`-backed `Info`, plus `Reboot` and `FactoryRese
 systemd), `ConnectedStations` (`hostapd_cli all_sta`), `ActiveLeases` (dnsmasq lease file),
 `SuricataReader` (`systemctl show`, plus an `eve.json` tail for both detections and the engine's own
 `rules_loaded`) and `ActiveWindows` (`ipset save`).
-
-The **write** paths are real on the linux backend too, as of Steps 6–8: timed-access nft sets,
-DHCP reservations, the rendered `wpa_psk_file` with its `reload_wpa_psk`, and
-`FirewallRenderer.Apply`/`Rollback` with a dead-man switch. The appliance has run the applied
-ruleset since the 2026-08-07 cutover, and a real device has walked the whole flow — enrol,
-associate, observe, approve, window, lapse — as of 2026-08-15. Installation is reproducible from a
-flash: the Yocto recipe carries the binary, units, config and the hostapd edits that used to be
-hand-work. [SYSTEM-INTEGRATION.md](SYSTEM-INTEGRATION.md) is the record of how it got there.
 
 ### Not built, by decision
 
