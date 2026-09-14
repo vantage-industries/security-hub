@@ -118,7 +118,6 @@ func ParseEveStats(raw []byte) system.IDSStats {
 
 var detectionEventTypes = map[string]bool{"alert": true, "anomaly": true}
 
-// mayBeDetection skips the JSON decode for the telemetry that makes up most of the tail.
 func mayBeDetection(line string) bool {
 	return strings.Contains(line, `"alert"`) || strings.Contains(line, `"anomaly"`)
 }
@@ -149,8 +148,6 @@ func ParseEveTail(raw []byte, since time.Time, limit int) []system.RawEvent {
 		if err := json.Unmarshal([]byte(line), &hdr); err != nil {
 			continue
 		}
-		// Filtered before the limit: with flow and dns logging on, the newest lines are almost all
-		// telemetry, and trimming first would drop every alert behind them.
 		if !detectionEventTypes[hdr.EventType] {
 			continue
 		}

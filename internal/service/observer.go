@@ -259,6 +259,11 @@ func (o *DeviceObserver) learnMAC(
 	existing, err := repository.FindDeviceMAC(tx, st.MAC)
 	switch {
 	case err == nil && existing.DeviceID == device.ID:
+		if vendor != "" && existing.OUIVendor == "" {
+			if err := repository.FillDeviceMACVendor(tx, existing.ID, vendor); err != nil {
+				return fmt.Errorf("fill mac vendor: %w", err)
+			}
+		}
 		return repository.TouchDeviceMAC(tx, existing.ID, obs.At)
 	case err == nil:
 		slog.Warn("observer: mac address moved to another device identity",

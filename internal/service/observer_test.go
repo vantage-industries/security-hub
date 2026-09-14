@@ -366,6 +366,38 @@ func TestObserverMovesAMACToTheDeviceHoldingTheCredential(t *testing.T) {
 	}
 }
 
+func TestObserverFillsTheVendorOfAMACLearnedBeforeTheOUIImport(t *testing.T) {
+	db, obs, stations, _, device := observerFixture(t)
+
+	stations.stations = []system.Station{{
+		MAC: "6827370db0ac", PSKID: *device.PSKID, VLANID: models.VLANQuarantine,
+		ConnectedAt: time.Now().UTC(),
+	}}
+	observe(t, obs)
+
+	if err := db.Create(&models.OUIVendor{
+		Prefix: "682737", PrefixLen: 24, Vendor: "Samsung Electronics", Registry: models.RegistryMAL,
+	}).Error; err != nil {
+		t.Fatalf("import oui: %v", err)
+	}
+	observe(t, obs)
+
+	row, err := repository.FindDeviceMAC(db, "6827370db0ac")
+	if err != nil {
+		t.Fatalf("find mac: %v", err)
+	}
+	if row.OUIVendor != "Samsung Electronics" {
+		t.Errorf("mac vendor = %q, want Samsung Electronics", row.OUIVendor)
+	}
+	reloaded, err := repository.GetDevice(db, device.ID)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if reloaded.VendorName == "" {
+		t.Error("device vendor still empty after the import")
+	}
+}
+
 // TestObserverIgnoresALeaseFromAnAbandonedSegment pins the reclassification interaction. dnsmasq
 // keeps a lease until it expires, so a device that has just been moved leaves one behind in its old
 // segment — but hostapd has already put its station on the new bridge, so it is not reachable at

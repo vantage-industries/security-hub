@@ -39,6 +39,12 @@ func TouchDeviceMAC(db *gorm.DB, id uint, at time.Time) error {
 		Update("last_seen", at).Error)
 }
 
+func FillDeviceMACVendor(db *gorm.DB, id uint, vendor string) error {
+	return translate(db.Model(&models.DeviceMAC{}).
+		Where("id = ? AND (oui_vendor = '' OR oui_vendor IS NULL)", id).
+		Update("oui_vendor", vendor).Error)
+}
+
 func TouchDeviceLastSeen(db *gorm.DB, deviceID string, at time.Time) error {
 	return translate(db.Model(&models.Device{}).
 		Where("id = ? AND (last_seen IS NULL OR last_seen < ?)", deviceID, at).

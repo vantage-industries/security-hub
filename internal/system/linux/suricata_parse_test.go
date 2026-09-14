@@ -155,9 +155,6 @@ func TestParseEveTailLimitKeepsNewest(t *testing.T) {
 }
 
 func TestParseEveTailLimitIgnoresTelemetry(t *testing.T) {
-	// Pins the defect seen on the hub: with flow and dns logging enabled the limit was applied to
-	// every record, so an alert older than the newest 500 telemetry lines never reached the
-	// service layer. Telemetry must be filtered out before the limit trims anything.
 	var b strings.Builder
 	b.WriteString(eveLine("2026-08-05T21:00:00.000000+0000", "alert") + "\n")
 	for i := 0; i < 600; i++ {
