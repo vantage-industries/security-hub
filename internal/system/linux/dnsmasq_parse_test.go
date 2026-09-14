@@ -71,6 +71,30 @@ func TestParseResolverLogCorrelatesOptionsToAMAC(t *testing.T) {
 
 // TestParseResolverLogIgnoresTheAddressBesideTheMAC pins a false positive that the MAC
 // normaliser makes easy: it strips dots as separators, so a dotted-quad of the right length
+func TestParseResolverLogJoinsASplitOptionList(t *testing.T) {
+	log := `Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 DHCPREQUEST(br-vlan10) 0e:95:59:aa:bb:cc
+Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 vendor class: android-dhcp-16
+Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 requested options: 1:netmask, 3:router, 6:dns-server, 15:domain-name, 
+Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 requested options: 26:mtu, 28:broadcast, 51:lease-time, 58:T1, 
+Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 requested options: 59:T2, 43:vendor-encap, 114:, 108:
+Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 DHCPACK(br-vlan10) 192.168.10.23 0e:95:59:aa:bb:cc
+Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 requested options: 1:netmask, 3:router, 6:dns-server, 15:domain-name, 
+Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 requested options: 26:mtu, 28:broadcast, 51:lease-time, 58:T1, 
+Sep 14 23:20:16 hub dnsmasq-dhcp[1]: 77 requested options: 59:T2, 43:vendor-encap, 114:, 108:
+`
+	obs := linux.ParseResolverLog([]byte(log), time.Date(2026, 9, 14, 23, 30, 0, 0, time.UTC))
+
+	for _, f := range obs.Fingerprints {
+		if f.Source == models.FingerprintDHCPParamList {
+			if want := "1,3,6,15,26,28,51,58,59,43,114,108"; f.Value != want {
+				t.Errorf("parameter list = %q, want %q", f.Value, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("no parameter list recorded: %+v", obs.Fingerprints)
+}
+
 // parses as a MAC — and DHCPOFFER lines carry an address immediately before the real one.
 func TestParseResolverLogIgnoresTheAddressBesideTheMAC(t *testing.T) {
 	log := `Aug 10 20:14:58 hub dnsmasq-dhcp[1]: 99 vendor class: Ring

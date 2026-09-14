@@ -67,7 +67,7 @@ func ParseResolverLog(data []byte, now time.Time) system.ResolverObservations {
 				tx.at = at
 			}
 			if source, value, ok := parseOptionLine(body); ok {
-				tx.options[source] = value
+				tx.options[source] = mergeOption(source, tx.options[source], value)
 				continue
 			}
 			if mac, ok := parseDHCPMessageMAC(body); ok {
@@ -184,6 +184,19 @@ func parseOptionLine(body string) (source, value string, ok bool) {
 		return models.FingerprintDHCPParamList, strings.Join(nums, ","), true
 	}
 	return "", "", false
+}
+
+func mergeOption(source, current, chunk string) string {
+	if source != models.FingerprintDHCPParamList || current == "" {
+		return chunk
+	}
+	first, _, _ := strings.Cut(chunk, ",")
+	for _, opt := range strings.Split(current, ",") {
+		if opt == first {
+			return chunk
+		}
+	}
+	return current + "," + chunk
 }
 
 // parseDHCPMessageMAC reads the MAC off `DHCPDISCOVER(br-vlan5) aa:bb:cc:dd:ee:01` and its

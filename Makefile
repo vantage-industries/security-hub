@@ -3,7 +3,7 @@
 DB_PATH ?= securityhub.db
 BIN ?= bin/securityhub-api
 INSTALL_PATH ?= /usr/bin/security-hub-api
-HUB ?= security_hub_ip
+HUB ?=  192.168.1.2
 
 
 all: lint test build
@@ -66,12 +66,15 @@ install-arm: arm
 	ssh root@$(HUB) 'mkdir -p /etc/logrotate.d'
 	scp -O deploy/logrotate/dnsmasq root@$(HUB):/etc/logrotate.d/dnsmasq
 	scp -O deploy/logrotate/suricata root@$(HUB):/etc/logrotate.d/suricata
+	ssh root@$(HUB) 'mkdir -p /etc/systemd/system/suricata.service.d'
+	scp -O deploy/systemd/suricata.service.d/securityhub.conf root@$(HUB):/etc/systemd/system/suricata.service.d/securityhub.conf
 	@echo
 	@echo "Copied (config untouched). On the hub, as root:"
 	@echo "  systemd-tmpfiles --create"
 	@echo "  systemctl daemon-reload"
 	@echo "  systemctl enable --now security-hub-keygen.service   # writes the device key, once"
 	@echo "  systemctl restart dnsmasq.service"
+	@echo "  systemctl restart suricata.service"
 	@echo "  systemctl restart security-hub-api.service"
 	@echo
 	@echo "Then confirm the two ends agree -- GET /system/status, preflight.checks:"
@@ -149,7 +152,7 @@ check-unit-agrees:
 	grep -q "chgrp securityhub $$log" $$unit || { \
  echo "FAIL: $$unit does not re-assert group ownership of $$log -- dnsmasq recreates that file, and an unreadable log costs every domain and DHCP fingerprint while reporting an empty list"; fail=1; }; \
 	eve=$$(sed -n 's|^    suricata_eve: *||p' deploy/config.production.yaml); \
-	grep -q "^z $$eve .* securityhub " deploy/securityhub-tmpfiles.conf && grep -q "d=$$(dirname $$eve);" $$unit || { \
+	grep -q "^z $$eve .* securityhub " deploy/securityhub-tmpfiles.conf && grep -q "d=$$(dirname $$eve);" $$unit && grep -q "f=$$eve;" deploy/systemd/suricata.service.d/securityhub.conf || { \
  echo "FAIL: nothing grants securityhub read on $$eve -- suricata recreates it root 0600 and the IDS observer reads nothing"; fail=1; }; \
 	[ $$fail -eq 0 ] || exit 1; \
 	echo "ok: the unit's ExecStart matches INSTALL_PATH, every Requires= is shipped, and the resolver log is claimed"
