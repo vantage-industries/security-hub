@@ -17,7 +17,8 @@ import (
 
 const suricataPath = "/usr/bin/suricata"
 
-const eveTailBytes = 512 << 10
+// Sized to outlast one poll interval of flow and dns logging on a busy household, not just alerts.
+const eveTailBytes = 4 << 20
 
 type Suricata struct {
 	run     runner.Runner

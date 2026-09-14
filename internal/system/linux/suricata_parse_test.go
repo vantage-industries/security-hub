@@ -113,7 +113,7 @@ func TestParseEveTailDropsLeadingPartialLine(t *testing.T) {
 
 func TestParseEveTailKeepsCompleteFirstLine(t *testing.T) {
 	// The whole file fit in the tail read, so the first line is a complete record and stays.
-	raw := eveLine("2026-08-05T21:14:02.000001+0000", "dns") + "\n" +
+	raw := eveLine("2026-08-05T21:14:02.000001+0000", "anomaly") + "\n" +
 		eveLine("2026-08-05T21:15:02.000001+0000", "alert") + "\n"
 
 	events := ParseEveTail([]byte(raw), time.Time{}, 0)
@@ -139,8 +139,8 @@ func TestParseEveTailSinceCut(t *testing.T) {
 }
 
 func TestParseEveTailLimitKeepsNewest(t *testing.T) {
-	raw := eveLine("2026-08-05T21:00:00.000000+0000", "dns") + "\n" +
-		eveLine("2026-08-05T21:10:00.000000+0000", "flow") + "\n" +
+	raw := eveLine("2026-08-05T21:00:00.000000+0000", "alert") + "\n" +
+		eveLine("2026-08-05T21:10:00.000000+0000", "anomaly") + "\n" +
 		eveLine("2026-08-05T21:20:00.000000+0000", "alert") + "\n"
 
 	events := ParseEveTail([]byte(raw), time.Time{}, 2)
@@ -148,25 +148,46 @@ func TestParseEveTailLimitKeepsNewest(t *testing.T) {
 		t.Fatalf("got %d events, want 2", len(events))
 	}
 	// Newest last, and the limit trims from the oldest end.
-	if events[0].EventType != "flow" || events[1].EventType != "alert" {
-		t.Errorf("kept [%s, %s], want the newest two [flow, alert]",
+	if events[0].EventType != "anomaly" || events[1].EventType != "alert" {
+		t.Errorf("kept [%s, %s], want the newest two [anomaly, alert]",
 			events[0].EventType, events[1].EventType)
 	}
 }
 
+func TestParseEveTailLimitIgnoresTelemetry(t *testing.T) {
+	// Pins the defect seen on the hub: with flow and dns logging enabled the limit was applied to
+	// every record, so an alert older than the newest 500 telemetry lines never reached the
+	// service layer. Telemetry must be filtered out before the limit trims anything.
+	var b strings.Builder
+	b.WriteString(eveLine("2026-08-05T21:00:00.000000+0000", "alert") + "\n")
+	for i := 0; i < 600; i++ {
+		b.WriteString(`{"timestamp":"2026-08-05T21:00:01.000000+0000","event_type":"flow","src_ip":"192.168.30.38","flow":{"alerted":false}}` + "\n")
+		b.WriteString(`{"timestamp":"2026-08-05T21:00:01.000000+0000","event_type":"dns","dns":{"rrname":"alert.example"}}` + "\n")
+	}
+	b.WriteString(`{"timestamp":"2026-08-05T21:00:02.000000+0000","event_type":"stats","stats":{"detect":{"alert":609}}}` + "\n")
+
+	events := ParseEveTail([]byte(b.String()), time.Time{}, 500)
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want only the alert", len(events))
+	}
+	if events[0].EventType != "alert" {
+		t.Errorf("event_type = %q, want alert", events[0].EventType)
+	}
+}
+
 func TestParseEveTailSkipsUndecodableLines(t *testing.T) {
-	raw := eveLine("2026-08-05T21:00:00.000000+0000", "dns") + "\n" +
+	raw := eveLine("2026-08-05T21:00:00.000000+0000", "alert") + "\n" +
 		"not json at all\n" +
 		`{"timestamp":"garbage","event_type":"alert"}` + "\n" +
-		`{"timestamp":"2026-08-05T21:05:00Z","event_type":"tls"}` + "\n" + // RFC3339 fallback
+		`{"timestamp":"2026-08-05T21:05:00Z","event_type":"anomaly"}` + "\n" + // RFC3339 fallback
 		eveLine("2026-08-05T21:14:02.123456+0000", "alert")[:40] + "\n" // half-written trailer
 
 	events := ParseEveTail([]byte(raw), time.Time{}, 0)
 	if len(events) != 2 {
 		t.Fatalf("got %d events, want 2", len(events))
 	}
-	if events[0].EventType != "dns" || events[1].EventType != "tls" {
-		t.Errorf("kept [%s, %s], want [dns, tls]", events[0].EventType, events[1].EventType)
+	if events[0].EventType != "alert" || events[1].EventType != "anomaly" {
+		t.Errorf("kept [%s, %s], want [alert, anomaly]", events[0].EventType, events[1].EventType)
 	}
 }
 

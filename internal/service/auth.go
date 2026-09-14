@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -83,7 +84,7 @@ func (s *AuthService) Login(ctx context.Context, req LoginRequest) (LoginResult,
 			if err := s.recordFailure(ctx, user); err != nil {
 				return LoginResult{}, err
 			}
-			s.auditLoginFailure(ctx, req, user.ID, "bad_totp")
+			s.auditLoginFailure(ctx, req, user.ID, totpFailureReason(ctx, err))
 			return LoginResult{}, ErrInvalidCredentials
 		}
 	}
@@ -485,6 +486,30 @@ func (s *AuthService) padTiming(start time.Time) {
 	floor := time.Duration(s.cfg.LoginTimingFloorMS) * time.Millisecond
 	if elapsed := time.Since(start); elapsed < floor {
 		time.Sleep(floor - elapsed)
+	}
+}
+
+func totpFailureReason(ctx context.Context, err error) string {
+	var skew auth.ClockSkewError
+	switch {
+	case errors.As(err, &skew):
+		slog.ErrorContext(ctx, "auth: totp rejected because the appliance clock is wrong; the "+
+			"code verifies at another time, so every enrolled authenticator is failing",
+			"offset", skew.Offset.String(), "system_time", time.Now().UTC().Format(time.RFC3339))
+		return "totp_clock_skew"
+	case errors.Is(err, auth.ErrTOTPSecret):
+		slog.ErrorContext(ctx, "auth: stored totp secret could not be decrypted; the device key "+
+			"has changed, so no enrolled authenticator can work until users re-enrol",
+			"error", err)
+		return "totp_secret_undecryptable"
+	case errors.Is(err, auth.ErrTOTPStore):
+		slog.ErrorContext(ctx, "auth: totp replay store is unwritable; codes cannot be spent",
+			"error", err)
+		return "totp_store_unavailable"
+	case errors.Is(err, auth.ErrTOTPReplayed):
+		return "totp_replayed"
+	default:
+		return "bad_totp"
 	}
 }
 

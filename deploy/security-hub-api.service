@@ -6,6 +6,8 @@ Wants=network-online.target
 After=vantageos-router.service
 Requires=security-hub-keygen.service
 After=security-hub-keygen.service
+Wants=time-sync.target
+After=time-sync.target
 
 [Service]
 Type=exec
@@ -14,7 +16,8 @@ Environment=SECURITYHUB_DATABASE_PATH=/var/lib/securityhub/securityhub.db
 ExecStart=/usr/bin/security-hub-api
 EnvironmentFile=-/etc/securityhub/device_key.env
 ExecStartPre=+/bin/sh -c 'touch /var/log/dnsmasq.log && chgrp securityhub /var/log/dnsmasq.log && chmod 0640 /var/log/dnsmasq.log'
-ExecStartPre=+/bin/sh -c 'chgrp securityhub /var/lib/securityhub/rendered /var/lib/securityhub/rendered/wpa-psk /var/lib/securityhub/rendered/reservations && chmod 0660 /var/lib/securityhub/rendered/wpa-psk /var/lib/securityhub/rendered/reservations'
+ExecStartPre=+/bin/sh -c 'd=/var/log/suricata; [ -d $$d ] || exit 0; chgrp securityhub $$d && chmod g+rx $$d; [ -f $$d/eve.json ] || exit 0; chgrp securityhub $$d/eve.json && chmod g+r $$d/eve.json'
+ExecStartPre=+/bin/sh -c 'chgrp securityhub /var/lib/securityhub/rendered /var/lib/securityhub/rendered/wpa-psk /var/lib/securityhub/rendered/reservations && chmod 0751 /var/lib/securityhub/rendered && chmod 0660 /var/lib/securityhub/rendered/wpa-psk && chmod 0644 /var/lib/securityhub/rendered/reservations'
 ExecStartPre=+/bin/sh -c 'chgrp securityhub /etc/hostapd/vantageos-hostapd-guest.conf && chmod 0640 /etc/hostapd/vantageos-hostapd-guest.conf'
 Restart=on-failure
 RestartSec=5s

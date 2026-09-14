@@ -32,7 +32,19 @@ const (
 var (
 	ErrTOTPInvalid  = errors.New("invalid totp code")
 	ErrTOTPReplayed = errors.New("totp code already used")
+	ErrTOTPSecret   = errors.New("totp secret could not be decrypted")
+	ErrTOTPStore    = errors.New("totp replay store is unavailable")
 )
+
+type ClockSkewError struct {
+	Offset time.Duration
+}
+
+func (e ClockSkewError) Error() string {
+	return fmt.Sprintf("totp code valid only at a clock offset of %s", e.Offset)
+}
+
+func (e ClockSkewError) Is(target error) bool { return target == ErrTOTPInvalid }
 
 type TOTPManager struct {
 	secrets system.SecretProvider
@@ -75,25 +87,60 @@ func (m *TOTPManager) Enrol(ctx context.Context, username string) (Enrolment, er
 func (m *TOTPManager) Verify(ctx context.Context, db *gorm.DB, userID, encryptedSecret, code string) error {
 	secret, err := m.Decrypt(ctx, encryptedSecret)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrTOTPSecret, err)
 	}
 
 	now := time.Now().UTC()
 	step, ok := m.matchStep(secret, code, now)
 	if !ok {
+		if offset, skewed := m.probeSkew(secret, code, now); skewed {
+			return ClockSkewError{Offset: offset}
+		}
 		return ErrTOTPInvalid
 	}
 
 	usage := models.TOTPUsage{UserID: userID, Step: step, UsedAt: now}
 	if err := db.Create(&usage).Error; err != nil {
-		// A unique-constraint violation means this step was already spent.
-		return ErrTOTPReplayed
+		if spent(db, userID, step) {
+			return ErrTOTPReplayed
+		}
+		return fmt.Errorf("%w: %v", ErrTOTPStore, err)
 	}
 
 	cutoff := now.Unix()/totpPeriod - (totpSkew + 1)
 	db.Where("user_id = ? AND step < ?", userID, cutoff).Delete(&models.TOTPUsage{})
 
 	return nil
+}
+
+const skewProbeSteps = 240
+
+func spent(db *gorm.DB, userID string, step int64) bool {
+	var count int64
+	if err := db.Model(&models.TOTPUsage{}).
+		Where("user_id = ? AND step = ?", userID, step).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
+}
+
+func (m *TOTPManager) probeSkew(secret, code string, now time.Time) (time.Duration, bool) {
+	for offset := -skewProbeSteps; offset <= skewProbeSteps; offset++ {
+		if offset >= -totpSkew && offset <= totpSkew {
+			continue
+		}
+		at := now.Add(time.Duration(offset) * totpPeriod * time.Second)
+		valid, err := totp.ValidateCustom(code, secret, at, totp.ValidateOpts{
+			Period:    totpPeriod,
+			Skew:      0,
+			Digits:    totpDigits,
+			Algorithm: totpAlgo,
+		})
+		if err == nil && valid {
+			return time.Duration(offset) * totpPeriod * time.Second, true
+		}
+	}
+	return 0, false
 }
 
 func (m *TOTPManager) matchStep(secret, code string, now time.Time) (int64, bool) {

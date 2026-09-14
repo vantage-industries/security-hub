@@ -65,6 +65,7 @@ install-arm: arm
 	scp -O deploy/dnsmasq/securityhub.conf root@$(HUB):/etc/dnsmasq.d/securityhub.conf
 	ssh root@$(HUB) 'mkdir -p /etc/logrotate.d'
 	scp -O deploy/logrotate/dnsmasq root@$(HUB):/etc/logrotate.d/dnsmasq
+	scp -O deploy/logrotate/suricata root@$(HUB):/etc/logrotate.d/suricata
 	@echo
 	@echo "Copied (config untouched). On the hub, as root:"
 	@echo "  systemd-tmpfiles --create"
@@ -147,6 +148,9 @@ check-unit-agrees:
 	log=$$(sed -n 's|^    dnsmasq_log: *||p' deploy/config.production.yaml); \
 	grep -q "chgrp securityhub $$log" $$unit || { \
  echo "FAIL: $$unit does not re-assert group ownership of $$log -- dnsmasq recreates that file, and an unreadable log costs every domain and DHCP fingerprint while reporting an empty list"; fail=1; }; \
+	eve=$$(sed -n 's|^    suricata_eve: *||p' deploy/config.production.yaml); \
+	grep -q "^z $$eve .* securityhub " deploy/securityhub-tmpfiles.conf && grep -q "d=$$(dirname $$eve);" $$unit || { \
+ echo "FAIL: nothing grants securityhub read on $$eve -- suricata recreates it root 0600 and the IDS observer reads nothing"; fail=1; }; \
 	[ $$fail -eq 0 ] || exit 1; \
 	echo "ok: the unit's ExecStart matches INSTALL_PATH, every Requires= is shipped, and the resolver log is claimed"
 
