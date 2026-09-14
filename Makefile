@@ -3,7 +3,7 @@
 DB_PATH ?= securityhub.db
 BIN ?= bin/securityhub-api
 INSTALL_PATH ?= /usr/bin/security-hub-api
-HUB ?=  192.168.1.2
+HUB ?= security_hub_ip
 
 
 all: lint test build
@@ -166,6 +166,10 @@ check-deploy-agrees:
 	log=$$(sed -n 's|^    dnsmasq_log: *||p' $$cfg); \
 	dres=$$(sed -n 's|^dhcp-hostsfile=||p' $$drop); \
 	dlog=$$(sed -n 's|^log-facility=||p' $$drop); \
+	blk=$$(sed -n 's|^    dnsmasq_blocklist: *||p' $$cfg); \
+	dblk=$$(sed -n 's|^servers-file=||p' $$drop); \
+	[ -n "$$blk" ] && [ "$$blk" = "$$dblk" ] || { echo "FAIL: blocklist path differs -- config $$blk vs dnsmasq drop-in $$dblk; a blocked domain would still resolve"; fail=1; }; \
+	grep -q "^f $$blk " $$tmp || { echo "FAIL: $$tmp does not create $$blk -- dnsmasq refuses a servers-file that does not exist yet"; fail=1; }; \
 	[ -n "$$psk" ] || { echo "FAIL: $$cfg declares no hostapd_psk_file"; fail=1; }; \
 	[ -n "$$log" ] || { echo "FAIL: $$cfg declares no dnsmasq_log; the resolver observer reads nothing"; fail=1; }; \
 	[ "$$res" = "$$dres" ] || { echo "FAIL: reservations path differs -- config $$res vs dnsmasq drop-in $$dres"; fail=1; }; \
