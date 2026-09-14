@@ -131,6 +131,7 @@ func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
 		OUI:           mock.NewOUIResolver(db),
 		Suricata:      mock.NewSuricataReader(),
 		Resolver:      mock.NewResolverLogReader(),
+		Discovery:     mock.NewDiscoveryListener(),
 		Control:       mock.NewSystemController("acceptance"),
 		Preflight:     mock.NewPreflightReporter(),
 		Vulnerability: mock.NewVulnerabilityCatalog(),

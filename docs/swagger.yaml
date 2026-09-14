@@ -647,6 +647,8 @@ definitions:
         type: integer
       observed_at:
         type: string
+      signature:
+        type: string
       source:
         type: string
       value:
@@ -1625,7 +1627,7 @@ info:
   license:
     name: Proprietary
   title: SecurityHub API
-  version: 0.8.0
+  version: 0.9.0
 paths:
   /alerts:
     get:

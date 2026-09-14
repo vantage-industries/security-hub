@@ -8,6 +8,7 @@ type Set struct {
 	OUI           OUIResolver
 	Suricata      SuricataReader
 	Resolver      ResolverLogReader
+	Discovery     DiscoveryListener
 	Control       SystemController
 	Secrets       SecretProvider
 	Preflight     PreflightReporter

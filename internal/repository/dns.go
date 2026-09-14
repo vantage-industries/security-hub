@@ -113,7 +113,7 @@ func RecordDomainQuery(tx *gorm.DB, deviceID, domain string, at time.Time) error
 	}
 }
 
-func RecordFingerprint(tx *gorm.DB, deviceID, source, value string, at time.Time) (bool, error) {
+func RecordFingerprint(tx *gorm.DB, deviceID, source, value string, confidence float64, at time.Time) (bool, error) {
 	var count int64
 	if err := tx.Model(&models.DeviceFingerprint{}).
 		Where("device_id = ? AND source = ? AND value = ?", deviceID, source, value).
@@ -125,7 +125,7 @@ func RecordFingerprint(tx *gorm.DB, deviceID, source, value string, at time.Time
 	}
 	row := models.DeviceFingerprint{
 		DeviceID: deviceID, Source: source, Value: value,
-		Confidence: 1, ObservedAt: at,
+		Confidence: confidence, ObservedAt: at,
 	}
 	return true, translate(tx.Create(&row).Error)
 }

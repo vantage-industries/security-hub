@@ -68,6 +68,14 @@ func (s *Suricata) RecentEvents(ctx context.Context, since time.Time, limit int)
 	return ParseEveTail(raw, since, limit), nil
 }
 
+func (s *Suricata) RecentTelemetry(ctx context.Context, since time.Time, limit int) ([]system.RawEvent, error) {
+	raw, err := s.tail()
+	if err != nil {
+		return nil, err
+	}
+	return ParseEveTelemetry(raw, since, limit), nil
+}
+
 func (s *Suricata) tail() ([]byte, error) {
 	f, err := os.Open(s.evePath)
 	if err != nil {

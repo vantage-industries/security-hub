@@ -64,6 +64,7 @@ func MockSet(opts Options) system.Set {
 		OUI:       mock.NewOUIResolver(opts.DB),
 		Suricata:  mock.NewSuricataReader(),
 		Resolver:  mock.NewResolverLogReader(),
+		Discovery: mock.NewDiscoveryListener(),
 		Control:   mock.NewSystemController(opts.Hostname),
 		Secrets:   mock.NewSecretProvider(opts.DeviceKey),
 		Preflight: mock.NewPreflightReporter(),

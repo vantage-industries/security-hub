@@ -5,6 +5,7 @@ package linux
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -116,10 +117,18 @@ func ParseEveStats(raw []byte) system.IDSStats {
 	return out
 }
 
-var detectionEventTypes = map[string]bool{"alert": true, "anomaly": true}
+var (
+	detectionEventTypes = []string{"alert", "anomaly"}
+	telemetryEventTypes = []string{"tls", "http"}
+)
 
-func mayBeDetection(line string) bool {
-	return strings.Contains(line, `"alert"`) || strings.Contains(line, `"anomaly"`)
+func hasEventType(line string, types []string) bool {
+	for _, t := range types {
+		if strings.Contains(line, `"event_type":"`+t+`"`) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseEveTimestamp(value string) (time.Time, bool) {
@@ -133,6 +142,14 @@ func parseEveTimestamp(value string) (time.Time, bool) {
 }
 
 func ParseEveTail(raw []byte, since time.Time, limit int) []system.RawEvent {
+	return parseEveTail(raw, since, limit, detectionEventTypes)
+}
+
+func ParseEveTelemetry(raw []byte, since time.Time, limit int) []system.RawEvent {
+	return parseEveTail(raw, since, limit, telemetryEventTypes)
+}
+
+func parseEveTail(raw []byte, since time.Time, limit int, types []string) []system.RawEvent {
 	lines := strings.Split(string(raw), "\n")
 	if len(lines) > 0 && len(lines[0]) > 0 && lines[0][0] != '{' {
 		lines = lines[1:]
@@ -141,14 +158,14 @@ func ParseEveTail(raw []byte, since time.Time, limit int) []system.RawEvent {
 	var events []system.RawEvent
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" || !mayBeDetection(line) {
+		if line == "" || !hasEventType(line, types) {
 			continue
 		}
 		var hdr eveHeader
 		if err := json.Unmarshal([]byte(line), &hdr); err != nil {
 			continue
 		}
-		if !detectionEventTypes[hdr.EventType] {
+		if !slices.Contains(types, hdr.EventType) {
 			continue
 		}
 		ts, ok := parseEveTimestamp(hdr.Timestamp)

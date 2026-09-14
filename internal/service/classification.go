@@ -39,6 +39,7 @@ type Deps struct {
 	OUI           system.OUIResolver
 	Suricata      system.SuricataReader
 	Resolver      system.ResolverLogReader
+	Discovery     system.DiscoveryListener
 	Control       system.SystemController
 	Preflight     system.PreflightReporter
 	Vulnerability system.VulnerabilityCatalog

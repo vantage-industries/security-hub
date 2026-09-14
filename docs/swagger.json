@@ -13,7 +13,7 @@
         "license": {
             "name": "Proprietary"
         },
-        "version": "0.8.0"
+        "version": "0.9.0"
     },
     "host": "localhost:8080",
     "basePath": "/api/v1",
@@ -6163,6 +6163,9 @@
                     "type": "integer"
                 },
                 "observed_at": {
+                    "type": "string"
+                },
+                "signature": {
                     "type": "string"
                 },
                 "source": {

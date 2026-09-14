@@ -279,3 +279,18 @@ func TestParseEveStatsFallsBackToCaptureCounters(t *testing.T) {
 		t.Errorf("packets = %d, drops = %d; want 4242/7", stats.PacketsCaptured, stats.PacketsDropped)
 	}
 }
+
+func TestParseEveTelemetryKeepsOnlyTLSAndHTTP(t *testing.T) {
+	raw := eveLine("2026-09-15T00:33:41.000000+0200", "tls") + "\n" +
+		eveLine("2026-09-15T00:33:42.000000+0200", "alert") + "\n" +
+		eveLine("2026-09-15T00:33:43.000000+0200", "flow") + "\n" +
+		eveLine("2026-09-15T00:33:44.000000+0200", "http") + "\n"
+
+	events := ParseEveTelemetry([]byte(raw), time.Time{}, 0)
+	if len(events) != 2 || events[0].EventType != "tls" || events[1].EventType != "http" {
+		t.Fatalf("got %+v, want the tls and http records only", events)
+	}
+	if detections := ParseEveTail([]byte(raw), time.Time{}, 0); len(detections) != 1 {
+		t.Errorf("detection tail picked up %d records, want only the alert", len(detections))
+	}
+}

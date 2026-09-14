@@ -256,6 +256,7 @@ type Fingerprint struct {
 	ID         uint    `json:"id"`
 	Source     string  `json:"source"`
 	Value      string  `json:"value"`
+	Signature  string  `json:"signature,omitempty"`
 	Confidence float64 `json:"confidence"`
 	ObservedAt string  `json:"observed_at"`
 }
@@ -263,8 +264,9 @@ type Fingerprint struct {
 func NewFingerprints(fps []models.DeviceFingerprint) []Fingerprint {
 	out := make([]Fingerprint, 0, len(fps))
 	for _, f := range fps {
+		score := service.ScoreFingerprint(f.Source, f.Value)
 		out = append(out, Fingerprint{
-			ID: f.ID, Source: f.Source, Value: f.Value,
+			ID: f.ID, Source: f.Source, Value: f.Value, Signature: score.Signature,
 			Confidence: f.Confidence, ObservedAt: Timestamp(f.ObservedAt),
 		})
 	}

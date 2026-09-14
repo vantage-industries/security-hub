@@ -77,3 +77,20 @@ func (r *SuricataReader) RecentEvents(ctx context.Context, since time.Time, limi
 	}
 	return out, nil
 }
+
+func (r *SuricataReader) RecentTelemetry(ctx context.Context, since time.Time, limit int) ([]system.RawEvent, error) {
+	// TODO(system): tail eve.json for tls and http records.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	out := make([]system.RawEvent, 0)
+	for _, e := range r.events {
+		if (e.EventType == "tls" || e.EventType == "http") && e.Timestamp.After(since) {
+			out = append(out, e)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}

@@ -184,6 +184,12 @@ func (o *DeviceObserver) ObserveOnce(ctx context.Context) (Observation, error) {
 	if err := o.recordResolverObservations(ctx, &obs); err != nil {
 		o.logResolverProblem(ctx, err)
 	}
+	if err := o.recordTrafficFingerprints(ctx, &obs); err != nil {
+		o.logTelemetryProblem(ctx, err)
+	}
+	if err := o.recordDiscoveryFingerprints(ctx, &obs); err != nil {
+		o.logTelemetryProblem(ctx, err)
+	}
 	return obs, errors.Join(problems...)
 }
 

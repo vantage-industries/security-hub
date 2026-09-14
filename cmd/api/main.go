@@ -28,7 +28,7 @@ import (
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.8.0"
+const version = "0.9.0"
 
 //	@title SecurityHub API
 //	@version 0.8.0
@@ -162,6 +162,9 @@ func run() error {
 	if err := seed.MigrateOnboardingSSID(context.Background(), db); err != nil {
 		return err
 	}
+	if err := service.RescoreLegacyFingerprints(context.Background(), db); err != nil {
+		return err
+	}
 
 	managementIface, err := database.VLANInterface(db, cfg.Network.ManagementVLAN)
 	if err != nil {
@@ -223,6 +226,7 @@ func run() error {
 		OUI:           sys.OUI,
 		Suricata:      sys.Suricata,
 		Resolver:      sys.Resolver,
+		Discovery:     sys.Discovery,
 		Control:       sys.Control,
 		Preflight:     sys.Preflight,
 		Vulnerability: sys.Vulnerability,

@@ -54,7 +54,8 @@ func (o *DeviceObserver) recordResolverObservations(ctx context.Context, obs *Ob
 				obs.UnattributedFingerprints++
 				continue
 			}
-			added, err := repository.RecordFingerprint(tx, device.ID, f.Source, f.Value, f.At)
+			score := ScoreFingerprint(f.Source, f.Value)
+			added, err := repository.RecordFingerprint(tx, device.ID, f.Source, f.Value, score.Confidence, f.At)
 			if err != nil {
 				return fmt.Errorf("record fingerprint %s: %w", f.Source, err)
 			}

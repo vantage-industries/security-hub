@@ -81,6 +81,7 @@ const (
 	FingerprintDHCPOpt60 = "dhcp_opt60"
 	FingerprintMDNS      = "mdns"
 	FingerprintSSDP      = "ssdp"
+	FingerprintTLSJA3    = "tls_ja3"
 	FingerprintTLSJA4    = "tls_ja4"
 	FingerprintHTTPUA    = "http_ua"
 )

@@ -361,9 +361,6 @@ func TestRenderAdmitsTheManagementPathFirst(t *testing.T) {
 	}
 }
 
-// The IDS is wired inline on a netfilter queue. Omit the queue rules and Suricata sees nothing
-// while every filter chain still reads as correct — a silent failure with no symptom, which is
-// the worst kind for a security appliance.
 func TestRenderQueuesInspectedSegmentsToTheIDS(t *testing.T) {
 	_, _, deps := deviationFixture(t)
 
@@ -371,28 +368,37 @@ func TestRenderQueuesInspectedSegmentsToTheIDS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	forward := chainBody(t, ruleset, "chain forward {")
+	ids := chainBody(t, ruleset, "chain ids_forward {")
 
-	// The IoT segment is the inspected one in the seed.
 	for _, want := range []string{
+		`type filter hook forward priority 10; policy accept;`,
 		`iifname "br-vlan50" queue flags bypass to 0`,
 		`oifname "br-vlan50" queue flags bypass to 0`,
 	} {
-		if !strings.Contains(forward, want) {
-			t.Errorf("missing IDS queue rule %q:\n%s", want, forward)
+		if !strings.Contains(ids, want) {
+			t.Errorf("missing %q in the IDS chain:\n%s", want, ids)
 		}
 	}
-
-	// `flags bypass` is what keeps a dead Suricata from becoming a dead network.
-	if strings.Contains(forward, "queue to ") {
+	if strings.Contains(ruleset, "queue to ") {
 		t.Error("an IDS queue rule without `flags bypass` turns a Suricata crash into a black hole")
 	}
+	input := chainBody(t, ruleset, "chain ids_input {")
+	if !strings.Contains(input, `type filter hook input priority 10;`) || !strings.Contains(input, `iifname "br-vlan50" queue`) {
+		t.Errorf("inspected input is not queued after the input filter:\n%s", input)
+	}
+}
 
-	// The queue must precede the conntrack shortcut, or the inspector only ever sees handshakes.
-	queueIdx := strings.Index(forward, "queue flags bypass")
-	ctIdx := strings.Index(forward, "ct state established,related accept")
-	if queueIdx < 0 || ctIdx < 0 || queueIdx > ctIdx {
-		t.Errorf("the IDS queue must come before the established-flow accept:\n%s", forward)
+func TestRenderKeepsTheIDSQueueOutOfTheFilterChains(t *testing.T) {
+	_, _, deps := deviationFixture(t)
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	for _, header := range []string{"chain forward {", "chain input {"} {
+		if body := chainBody(t, ruleset, header); strings.Contains(body, "queue") {
+			t.Errorf("%s queues to the IDS, so an accept verdict skips its drops:\n%s", header, body)
+		}
 	}
 }
 
@@ -406,7 +412,7 @@ func TestRenderMatchesSegmentsByInterface(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	forward := chainBody(t, ruleset, "chain forward {")
+	forward := forwardPath(t, ruleset)
 
 	if !strings.Contains(forward, `iifname "br-vlan50"`) {
 		t.Errorf("segment rules are not matched by interface:\n%s", forward)
@@ -414,6 +420,57 @@ func TestRenderMatchesSegmentsByInterface(t *testing.T) {
 	// The IoT segment has an interface, so no rule should fall back to its subnet.
 	if strings.Contains(forward, "ip saddr 192.168.50.0/24") {
 		t.Errorf("a spoofable subnet match survived where an interface was available:\n%s", forward)
+	}
+}
+
+func forwardPath(t *testing.T, ruleset string) string {
+	t.Helper()
+	start := strings.Index(ruleset, "chain forward {")
+	end := strings.Index(ruleset, "chain output {")
+	if start < 0 || end < start {
+		t.Fatalf("no forward path in:\n%s", ruleset)
+	}
+	return ruleset[start:end]
+}
+
+func TestRenderLetsTheSourceSegmentDenyWhatTheDestinationAccepts(t *testing.T) {
+	db, _, deps := deviationFixture(t)
+
+	trusted := models.VLAN{
+		VID: models.VLANTrusted, Name: "trusted", DisplayName: "Trusted",
+		SubnetCIDR: "192.168.10.0/24", GatewayIP: "192.168.10.1", InterfaceName: "br-vlan10", IsDeployed: true,
+	}
+	if err := db.Create(&trusted).Error; err != nil {
+		t.Fatalf("create trusted vlan: %v", err)
+	}
+	vid := trusted.VID
+	if err := db.Create(&models.FirewallRule{
+		Scope: models.ScopeVLAN, VLANID: &vid, Origin: models.OriginProfile, Priority: 1,
+		Direction: models.DirectionIngress, DstZone: "any", Action: models.ActionAccept, Enabled: true,
+	}).Error; err != nil {
+		t.Fatalf("create ingress accept: %v", err)
+	}
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	forward := chainBody(t, ruleset, "chain forward {")
+	if strings.Contains(forward, "accept comment") {
+		t.Errorf("a profile accept sits in the shared forward chain, where it outranks other segments' drops:\n%s", forward)
+	}
+	if !strings.Contains(forward, `iifname "br-vlan50" jump from_iot`) {
+		t.Errorf("traffic from the IoT segment is not sent through its own policy first:\n%s", forward)
+	}
+	if !strings.Contains(chainBody(t, ruleset, "chain from_iot {"), `iifname "br-vlan50" ip daddr @lan_subnets drop`) {
+		t.Error("the IoT segment's lateral drop is not in its source chain")
+	}
+	if !strings.Contains(chainBody(t, ruleset, "chain to_trusted {"), "accept comment") {
+		t.Error("the trusted segment's ingress accept is not in its destination chain")
+	}
+	if strings.Contains(chainBody(t, ruleset, "chain from_iot {"), " accept comment") {
+		t.Error("a source accept admits the packet outright instead of handing it to the destination's policy")
 	}
 }
 
@@ -533,7 +590,7 @@ func TestTimedWindowOutranksTheProfileDropItExcepts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	forward := chainBody(t, ruleset, "chain forward {")
+	forward := forwardPath(t, ruleset)
 
 	window := strings.Index(forward, "@iot_window")
 	if window < 0 {
@@ -560,7 +617,7 @@ func TestTimedWindowIsConstrainedToItsDestination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	forward := chainBody(t, ruleset, "chain forward {")
+	forward := forwardPath(t, ruleset)
 
 	var line string
 	for _, l := range strings.Split(forward, "\n") {
@@ -590,7 +647,7 @@ func TestInterVLANRuleDoesNotBlockAllEgress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	forward := chainBody(t, ruleset, "chain forward {")
+	forward := forwardPath(t, ruleset)
 
 	for _, line := range strings.Split(forward, "\n") {
 		trimmed := strings.TrimSpace(line)

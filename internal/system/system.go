@@ -49,6 +49,17 @@ type RawEvent struct {
 	Payload   string
 }
 
+type DiscoveryPacket struct {
+	At       time.Time
+	Protocol string
+	SrcIP    string
+	Payload  []byte
+}
+
+type DiscoveryListener interface {
+	RecentAnnouncements(ctx context.Context, since time.Time, limit int) ([]DiscoveryPacket, error)
+}
+
 type FirewallRenderer interface {
 	Render(ctx context.Context) (string, error)
 	Apply(ctx context.Context, generation int, ruleset string) error
@@ -123,6 +134,7 @@ type SuricataReader interface {
 	Status(ctx context.Context) (ServiceStatus, error)
 	Stats(ctx context.Context) (IDSStats, error)
 	RecentEvents(ctx context.Context, since time.Time, limit int) ([]RawEvent, error)
+	RecentTelemetry(ctx context.Context, since time.Time, limit int) ([]RawEvent, error)
 }
 
 type InternetWindowManager interface {
@@ -254,4 +266,17 @@ type HostInfo struct {
 	MemFree   uint64
 	DiskTotal uint64
 	DiskFree  uint64
+}
+
+func FilterDiscoveryPackets(packets []DiscoveryPacket, since time.Time, limit int) []DiscoveryPacket {
+	out := make([]DiscoveryPacket, 0, len(packets))
+	for _, p := range packets {
+		if p.At.After(since) {
+			out = append(out, p)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out
 }

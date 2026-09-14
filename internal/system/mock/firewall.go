@@ -166,17 +166,6 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 	for _, iface := range f.opts.ManagementInterfaces {
 		fmt.Fprintf(&b, "\t\tiifname %q accept comment \"management path — must precede every other rule\"\n", iface)
 	}
-	// Queued before the conntrack shortcut below, same reasoning as forward: accepting first
-	// would show the inspector only the handshake. This is the only place DNS interception
-	// (queries redirected to the hub's own resolver, never routed through forward) becomes
-	// visible to Suricata at all.
-	for _, vlan := range vlanRows {
-		if !vlan.IDSInspected || vlan.InterfaceName == "" {
-			continue
-		}
-		fmt.Fprintf(&b, "\t\tiifname %q queue flags bypass to %d comment \"ids inspection (input): %s\"\n",
-			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
-	}
 	b.WriteString("\t\tct state established,related accept\n")
 	b.WriteString("\t\tct state invalid drop\n")
 	b.WriteString("\t\tiif \"lo\" accept\n")
@@ -188,6 +177,10 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 			vlan.InterfaceName, vlan.Name)
 		fmt.Fprintf(&b, "\t\tiifname %q tcp dport 53 accept comment \"dns over tcp for %s\"\n",
 			vlan.InterfaceName, vlan.Name)
+		fmt.Fprintf(&b, "\t\tiifname %q ip daddr 224.0.0.251 udp dport 5353 accept comment \"mdns observation for %s\"\n",
+			vlan.InterfaceName, vlan.Name)
+		fmt.Fprintf(&b, "\t\tiifname %q ip daddr 239.255.255.250 udp dport 1900 accept comment \"ssdp observation for %s\"\n",
+			vlan.InterfaceName, vlan.Name)
 	}
 	// Management over a trusted segment, for an operator who is on the LAN rather than on the
 	// out-of-band path.
@@ -198,44 +191,7 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 	b.WriteString("\t\ticmp type { echo-request, destination-unreachable, time-exceeded } accept\n")
 	b.WriteString("\t}\n\n")
 
-	b.WriteString("\tchain forward {\n")
-	b.WriteString("\t\ttype filter hook forward priority 0; policy drop;\n")
-	// The IDS queue precedes the conntrack shortcut for inspected segments: an established
-	// flow is exactly what an IDS needs to keep seeing, and accepting it first would show the
-	// inspector only the handshake. `flags bypass` means traffic still flows if Suricata dies —
-	// the appliance degrades to a plain firewall rather than to a black hole.
-	for _, vlan := range vlanRows {
-		if !vlan.IDSInspected || vlan.InterfaceName == "" {
-			continue
-		}
-		fmt.Fprintf(&b, "\t\tiifname %q queue flags bypass to %d comment \"ids inspection: %s\"\n",
-			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
-		fmt.Fprintf(&b, "\t\toifname %q queue flags bypass to %d comment \"ids inspection: %s\"\n",
-			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
-		// Same-VLAN (same-bridge) traffic never gets an L3 routing decision, so the two rules
-		// above never see it: bridge-nf-call-iptables (vantageos-suricata-sysctl.conf) pushes
-		// bridged frames through this same forward hook, but presents iifname/oifname as the
-		// individual bridge port, not vlan.InterfaceName (the bridge device) -- confirmed by
-		// vantageos.nft's own VLAN50 same-subnet workaround, which hit this exact gap first.
-		// A bare radio interface (Guest/wlan0) isn't a bridge, so it has no such gap -- the
-		// two rules above already see 100% of its traffic -- which is why this only fires for
-		// bridge-backed VLANs.
-		if strings.HasPrefix(vlan.InterfaceName, "br-") && vlan.SubnetCIDR != "" {
-			fmt.Fprintf(&b, "\t\tip saddr %s ip daddr %s queue flags bypass to %d comment \"ids inspection (intra-vlan): %s\"\n",
-				vlan.SubnetCIDR, vlan.SubnetCIDR, f.opts.IDSQueue, vlan.Name)
-		}
-	}
-	b.WriteString("\t\tct state established,related accept\n")
-	for _, rule := range rules {
-		line := renderForwardRule(rule, vlans, deviceAddr, hasLANSet)
-		if line == "" {
-			continue
-		}
-		b.WriteString("\t\t")
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-	b.WriteString("\t}\n\n")
+	renderForwardPath(&b, vlanRows, rules, vlans, deviceAddr, hasLANSet)
 
 	// The output chain governs traffic the hub itself originates, and it must not strand the
 	// appliance. A bare `policy drop` with only established,related accepted would leave the hub
@@ -251,6 +207,8 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 	b.WriteString("\t\tudp dport { 67, 68 } accept comment \"dhcp: serve LAN clients, lease the WAN address\"\n")
 	b.WriteString("\t\ticmp type { echo-request, echo-reply } accept\n")
 	b.WriteString("\t}\n")
+
+	f.renderIDSQueue(&b, vlanRows)
 
 	f.renderNAT(ctx, &b, hasLANSet)
 
@@ -342,7 +300,7 @@ func (f *FirewallRenderer) currentDeviceAddresses(ctx context.Context, rules []m
 // (saddr) and DstZone names where it is going (daddr); for ingress the packet originates in
 // DstZone (saddr) and the rule's VLAN/device is the destination (daddr). This is the one place
 // that interpretation is fixed, so translation stays consistent rule to rule.
-func renderForwardRule(rule models.FirewallRule, vlans map[uint]models.VLAN, deviceAddr map[string]string, hasLANSet bool) string {
+func renderForwardRule(rule models.FirewallRule, vlans map[uint]models.VLAN, deviceAddr map[string]string, hasLANSet bool, verdict string) string {
 	var src, dst string
 	switch rule.Direction {
 	case models.DirectionIngress:
@@ -384,7 +342,7 @@ func renderForwardRule(rule models.FirewallRule, vlans map[uint]models.VLAN, dev
 			parts = append(parts, p)
 		}
 	}
-	parts = append(parts, string(rule.Action), "comment", strconv.Quote(comment))
+	parts = append(parts, verdict, "comment", strconv.Quote(comment))
 
 	return strings.Join(parts, " ")
 }
@@ -567,4 +525,151 @@ func inSubnet(ip, cidr string) bool {
 		return false
 	}
 	return prefix.Contains(addr)
+}
+
+func (f *FirewallRenderer) renderIDSQueue(b *strings.Builder, vlanRows []models.VLAN) {
+	var inspected []models.VLAN
+	for _, vlan := range vlanRows {
+		if vlan.IDSInspected && vlan.InterfaceName != "" {
+			inspected = append(inspected, vlan)
+		}
+	}
+	if len(inspected) == 0 {
+		return
+	}
+
+	b.WriteString("\n\tchain ids_input {\n")
+	fmt.Fprintf(b, "\t\ttype filter hook input priority %d; policy accept;\n", idsQueuePriority)
+	for _, vlan := range inspected {
+		fmt.Fprintf(b, "\t\tiifname %q queue flags bypass to %d comment \"ids inspection (input): %s\"\n",
+			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
+	}
+	b.WriteString("\t}\n")
+
+	b.WriteString("\n\tchain ids_forward {\n")
+	fmt.Fprintf(b, "\t\ttype filter hook forward priority %d; policy accept;\n", idsQueuePriority)
+	for _, vlan := range inspected {
+		fmt.Fprintf(b, "\t\tiifname %q queue flags bypass to %d comment \"ids inspection: %s\"\n",
+			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
+		fmt.Fprintf(b, "\t\toifname %q queue flags bypass to %d comment \"ids inspection: %s\"\n",
+			vlan.InterfaceName, f.opts.IDSQueue, vlan.Name)
+		if strings.HasPrefix(vlan.InterfaceName, "br-") && vlan.SubnetCIDR != "" {
+			fmt.Fprintf(b, "\t\tip saddr %s ip daddr %s queue flags bypass to %d comment \"ids inspection (intra-vlan): %s\"\n",
+				vlan.SubnetCIDR, vlan.SubnetCIDR, f.opts.IDSQueue, vlan.Name)
+		}
+	}
+	b.WriteString("\t}\n")
+}
+
+const idsQueuePriority = 10
+
+func renderForwardPath(b *strings.Builder, vlanRows []models.VLAN, rules []models.FirewallRule,
+	vlans map[uint]models.VLAN, deviceAddr map[string]string, hasLANSet bool) {
+	from := make(map[uint][]string, len(vlanRows))
+	to := make(map[uint][]string, len(vlanRows))
+	var unplaced []string
+
+	for _, rule := range rules {
+		vid, placed := ruleSegment(rule, vlans, deviceAddr)
+		if rule.Direction == models.DirectionIngress {
+			line := renderForwardRule(rule, vlans, deviceAddr, hasLANSet, string(rule.Action))
+			if placed {
+				to[vid] = append(to[vid], line)
+			} else {
+				unplaced = append(unplaced, line)
+			}
+			continue
+		}
+		verdict := string(rule.Action)
+		if rule.Action == models.ActionAccept {
+			verdict = "goto to_dispatch"
+		}
+		line := renderForwardRule(rule, vlans, deviceAddr, hasLANSet, verdict)
+		if placed {
+			from[vid] = append(from[vid], line)
+		} else {
+			unplaced = append(unplaced, line)
+		}
+	}
+
+	b.WriteString("\tchain forward {\n")
+	b.WriteString("\t\ttype filter hook forward priority 0; policy drop;\n")
+	b.WriteString("\t\tct state established,related accept\n")
+	for _, line := range unplaced {
+		fmt.Fprintf(b, "\t\t%s\n", line)
+	}
+	for _, vlan := range vlanRows {
+		if match := segmentMatch("saddr", vlan); match != "" {
+			fmt.Fprintf(b, "\t\t%s jump from_%s\n", match, vlan.Name)
+		}
+	}
+	b.WriteString("\t}\n")
+
+	for _, vlan := range vlanRows {
+		if segmentMatch("saddr", vlan) == "" {
+			continue
+		}
+		fmt.Fprintf(b, "\n\tchain from_%s {\n", vlan.Name)
+		for _, line := range from[vlan.VID] {
+			fmt.Fprintf(b, "\t\t%s\n", line)
+		}
+		b.WriteString("\t}\n")
+	}
+
+	b.WriteString("\n\tchain to_dispatch {\n")
+	for _, vlan := range vlanRows {
+		if match := segmentMatch("daddr", vlan); match != "" && len(to[vlan.VID]) > 0 {
+			fmt.Fprintf(b, "\t\t%s goto to_%s\n", match, vlan.Name)
+		}
+	}
+	b.WriteString("\t\taccept\n")
+	b.WriteString("\t}\n")
+
+	for _, vlan := range vlanRows {
+		if segmentMatch("daddr", vlan) == "" || len(to[vlan.VID]) == 0 {
+			continue
+		}
+		fmt.Fprintf(b, "\n\tchain to_%s {\n", vlan.Name)
+		for _, line := range to[vlan.VID] {
+			fmt.Fprintf(b, "\t\t%s\n", line)
+		}
+		b.WriteString("\t\taccept\n")
+		b.WriteString("\t}\n")
+	}
+	b.WriteString("\n")
+}
+
+func segmentMatch(field string, vlan models.VLAN) string {
+	if vlan.InterfaceName != "" {
+		return fmt.Sprintf("%s %q", ifaceKeyword(field), vlan.InterfaceName)
+	}
+	if vlan.SubnetCIDR != "" {
+		return fmt.Sprintf("ip %s %s", field, vlan.SubnetCIDR)
+	}
+	return ""
+}
+
+func ruleSegment(rule models.FirewallRule, vlans map[uint]models.VLAN, deviceAddr map[string]string) (uint, bool) {
+	switch rule.Scope {
+	case models.ScopeVLAN:
+		if rule.VLANID == nil {
+			return 0, false
+		}
+		_, ok := vlans[*rule.VLANID]
+		return *rule.VLANID, ok
+	case models.ScopeDevice:
+		if rule.DeviceID == nil {
+			return 0, false
+		}
+		ip, ok := deviceAddr[*rule.DeviceID]
+		if !ok {
+			return 0, false
+		}
+		for vid, vlan := range vlans {
+			if inSubnet(ip, vlan.SubnetCIDR) {
+				return vid, true
+			}
+		}
+	}
+	return 0, false
 }

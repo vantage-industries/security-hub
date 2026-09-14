@@ -50,6 +50,7 @@ func newLinux(opts Options) (system.Set, error) {
 		opts.Paths.DnsmasqLeases, opts.Paths.DnsmasqReservations, opts.Paths.DnsmasqBlocklist, opts.Paths.DnsmasqPID)
 	set.Suricata = linux.NewSuricata(run, opts.Paths.SuricataEve)
 	set.Resolver = linux.NewResolverLog(opts.Paths.DnsmasqLog)
+	set.Discovery = linux.NewDiscovery(opts.DB)
 	set.Windows = linux.NewNftWindows(run, opts.DB, opts.NftFamily, opts.NftTable)
 
 	set.Firewall = linux.NewFirewall(set.Firewall, run, linux.FirewallOptions{
