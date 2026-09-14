@@ -2695,7 +2695,7 @@
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires `dns:block`. Resolution of the domain is refused for the device it was observed on.",
+                "description": "Requires `dns:block`. Network-wide: every row for this domain is marked blocked and dnsmasq answers\nNXDOMAIN for the domain and its subdomains, for every client. Clients using DoH or DoT bypass it.",
                 "produces": [
                     "application/json"
                 ],

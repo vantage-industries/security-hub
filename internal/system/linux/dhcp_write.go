@@ -48,6 +48,35 @@ func (d *DHCP) SyncReservations(ctx context.Context, reservations []system.Reser
 	return nil
 }
 
+func (d *DHCP) SyncBlockedDomains(ctx context.Context, domains []string) error {
+	if d.blocklistPath == "" {
+		return errors.New("no blocklist file configured (system.paths.dnsmasq_blocklist)")
+	}
+
+	rendered, skipped := RenderBlockedDomains(domains)
+	for _, name := range skipped {
+		slog.WarnContext(ctx, "dhcp: blocked domain is not a valid hostname; not rendered", "domain", name)
+	}
+
+	current, err := os.ReadFile(d.blocklistPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read blocklist file: %w", err)
+	}
+	if err == nil && string(current) == rendered {
+		return nil
+	}
+
+	if err := writeFileAtomic(d.blocklistPath, []byte(rendered), 0o644); err != nil {
+		return err
+	}
+	slog.InfoContext(ctx, "dns: blocklist rendered", "count", len(domains)-len(skipped), "path", d.blocklistPath)
+
+	if err := d.signalDnsmasq(ctx); err != nil {
+		return fmt.Errorf("signal dnsmasq to re-read the blocklist: %w", err)
+	}
+	return nil
+}
+
 func (d *DHCP) signalDnsmasq(ctx context.Context) error {
 	direct := d.signalPID()
 	if direct == nil {

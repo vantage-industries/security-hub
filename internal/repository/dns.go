@@ -63,25 +63,27 @@ func TrustDomain(db *gorm.DB, id uint) error {
 }
 
 func BlockDomain(db *gorm.DB, id uint) error {
-	res := db.Model(&models.DNSDomain{}).Where("id = ?", id).Update("is_blocked", true)
-	if res.Error != nil {
-		return translate(res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return setDomainBlocked(db, id, true)
 }
 
 func UnblockDomain(db *gorm.DB, id uint) error {
-	res := db.Model(&models.DNSDomain{}).Where("id = ?", id).Update("is_blocked", false)
-	if res.Error != nil {
-		return translate(res.Error)
+	return setDomainBlocked(db, id, false)
+}
+
+func setDomainBlocked(db *gorm.DB, id uint, blocked bool) error {
+	domain, err := GetDNSDomain(db, id)
+	if err != nil {
+		return err
 	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return translate(db.Model(&models.DNSDomain{}).
+		Where("domain = ?", domain.Domain).Update("is_blocked", blocked).Error)
+}
+
+func BlockedDomainNames(db *gorm.DB) ([]string, error) {
+	var names []string
+	err := db.Model(&models.DNSDomain{}).Where("is_blocked = ?", true).
+		Distinct().Order("domain").Pluck("domain", &names).Error
+	return names, translate(err)
 }
 
 func RecordDomainQuery(tx *gorm.DB, deviceID, domain string, at time.Time) error {
@@ -96,9 +98,14 @@ func RecordDomainQuery(tx *gorm.DB, deviceID, domain string, at time.Time) error
 		return translate(tx.Model(&models.DNSDomain{}).
 			Where("id = ?", existing.ID).Updates(updates).Error)
 	case errors.Is(err, gorm.ErrRecordNotFound):
+		var blocked int64
+		if err := tx.Model(&models.DNSDomain{}).
+			Where("domain = ? AND is_blocked = ?", domain, true).Count(&blocked).Error; err != nil {
+			return translate(err)
+		}
 		row := models.DNSDomain{
 			DeviceID: deviceID, Domain: domain, QueryCount: 1,
-			FirstSeen: at, LastSeen: at, IsNew: true,
+			FirstSeen: at, LastSeen: at, IsNew: true, IsBlocked: blocked > 0,
 		}
 		return translate(tx.Create(&row).Error)
 	default:

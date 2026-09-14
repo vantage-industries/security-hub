@@ -171,7 +171,11 @@ func (r *FirewallReconciler) reconcileOnce(ctx context.Context) (failed bool) {
 	r.applyMu.Lock()
 	windowErr := r.convergeWindows(ctx)
 	reservationErr := r.convergeReservations(ctx)
+	blocklistErr := r.convergeBlockedDomains(ctx)
 	r.applyMu.Unlock()
+	if blocklistErr != nil {
+		slog.ErrorContext(ctx, "reconciler: converge dns blocklist", "error", blocklistErr)
+	}
 	if windowErr != nil {
 		slog.ErrorContext(ctx, "reconciler: converge internet windows", "error", windowErr)
 	}
@@ -404,6 +408,17 @@ func (r *FirewallReconciler) convergeReservations(ctx context.Context) error {
 	}
 	if err := r.deps.DHCP.SyncReservations(ctx, reservations); err != nil {
 		return fmt.Errorf("sync dhcp reservations: %w", err)
+	}
+	return nil
+}
+
+func (r *FirewallReconciler) convergeBlockedDomains(ctx context.Context) error {
+	domains, err := repository.BlockedDomainNames(r.deps.DB.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("load blocked domains: %w", err)
+	}
+	if err := r.deps.DHCP.SyncBlockedDomains(ctx, domains); err != nil {
+		return fmt.Errorf("sync dns blocklist: %w", err)
 	}
 	return nil
 }

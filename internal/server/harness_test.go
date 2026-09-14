@@ -170,7 +170,7 @@ func newApplianceWith(t *testing.T, mutate func(*service.Deps)) *appliance {
 		Onboarding:     service.NewOnboardingService(deps, classification),
 		Firewall:       service.NewFirewallService(deps, rec),
 		Alert:          service.NewAlertService(deps, classification),
-		DNS:            service.NewDNSService(deps),
+		DNS:            service.NewDNSService(deps, rec),
 		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
 		Vulnerability:  vulnerability,

@@ -3575,8 +3575,9 @@ paths:
       tags:
       - dns
     post:
-      description: Requires `dns:block`. Resolution of the domain is refused for the
-        device it was observed on.
+      description: |-
+        Requires `dns:block`. Network-wide: every row for this domain is marked blocked and dnsmasq answers
+        NXDOMAIN for the domain and its subdomains, for every client. Clients using DoH or DoT bypass it.
       parameters:
       - description: DNS domain record ID
         in: path

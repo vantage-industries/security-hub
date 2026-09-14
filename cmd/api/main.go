@@ -199,6 +199,7 @@ func run() error {
 		"backend", cfg.System.Backend,
 		"hostapd_psk_file", cfg.System.Paths.HostapdPSKFile,
 		"dnsmasq_reservations", cfg.System.Paths.DnsmasqReservations,
+		"dnsmasq_blocklist", cfg.System.Paths.DnsmasqBlocklist,
 		"dnsmasq_leases", cfg.System.Paths.DnsmasqLeases,
 		"hostapd_control", cfg.System.Paths.HostapdControl,
 		"config_file", cfg.SourceFile)
@@ -276,7 +277,7 @@ func run() error {
 		Onboarding:     service.NewOnboardingService(deps, classification),
 		Firewall:       service.NewFirewallService(deps, rec),
 		Alert:          alerts,
-		DNS:            service.NewDNSService(deps),
+		DNS:            service.NewDNSService(deps, rec),
 		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
 		Vulnerability:  vulnerability,

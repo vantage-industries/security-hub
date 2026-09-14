@@ -104,6 +104,7 @@ type Reservation struct {
 
 type DHCPManager interface {
 	SyncReservations(ctx context.Context, reservations []Reservation) error
+	SyncBlockedDomains(ctx context.Context, domains []string) error
 	ActiveLeases(ctx context.Context) ([]Lease, error)
 }
 

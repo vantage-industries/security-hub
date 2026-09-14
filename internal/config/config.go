@@ -123,6 +123,7 @@ type SystemPathsConfig struct {
 	SuricataEve         string `mapstructure:"suricata_eve"`
 	DnsmasqLog          string `mapstructure:"dnsmasq_log"`
 	DnsmasqReservations string `mapstructure:"dnsmasq_reservations"`
+	DnsmasqBlocklist    string `mapstructure:"dnsmasq_blocklist"`
 	DnsmasqPID          string `mapstructure:"dnsmasq_pid"`
 	HostapdControl      string `mapstructure:"hostapd_control"`
 	HostapdPSKFile      string `mapstructure:"hostapd_psk_file"`
@@ -294,6 +295,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("system.observe_interval_seconds", 15)
 	v.SetDefault("system.paths.dnsmasq_leases", "/var/lib/misc/dnsmasq.leases")
 	v.SetDefault("system.paths.dnsmasq_reservations", "/var/lib/securityhub/rendered/reservations")
+	v.SetDefault("system.paths.dnsmasq_blocklist", "/var/lib/securityhub/rendered/blocked-domains")
 	v.SetDefault("system.paths.dnsmasq_pid", "/run/dnsmasq.pid")
 	v.SetDefault("system.paths.suricata_eve", "/var/log/suricata/eve.json")
 	v.SetDefault("system.paths.dnsmasq_log", "/var/log/dnsmasq.log")

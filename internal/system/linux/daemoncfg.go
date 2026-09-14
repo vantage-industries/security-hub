@@ -35,6 +35,12 @@ func BuildDaemonConfigChecks(declaredPSKFile, declaredHostsfile string, paths Pa
 	}
 }
 
+func BuildServersFileCheck(declared string, paths Paths) system.PreflightCheck {
+	return daemonPathCheck("dnsmasq:servers-file", declared, paths.DnsmasqBlocklist,
+		"dnsmasq never reads the blocklist this API renders, so a blocked domain still resolves",
+		"install deploy/dnsmasq/securityhub.conf into /etc/dnsmasq.d/ and restart dnsmasq")
+}
+
 func daemonPathCheck(name, declared, configured, consequence, remedy string) system.PreflightCheck {
 	c := system.PreflightCheck{Name: name, Kind: "path", Optional: true}
 	switch {

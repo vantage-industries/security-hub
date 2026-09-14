@@ -15,9 +15,12 @@ import (
 
 type DNSService struct {
 	deps Deps
+	rec  *FirewallReconciler
 }
 
-func NewDNSService(deps Deps) *DNSService { return &DNSService{deps: deps} }
+func NewDNSService(deps Deps, rec *FirewallReconciler) *DNSService {
+	return &DNSService{deps: deps, rec: rec}
+}
 
 var ErrDomainNotFound = errors.New("dns domain not found")
 
@@ -34,11 +37,25 @@ func (s *DNSService) Trust(ctx context.Context, id uint, actor auth.Actor) error
 }
 
 func (s *DNSService) Block(ctx context.Context, id uint, actor auth.Actor) error {
-	return s.mutate(ctx, id, actor, "dns.block", repository.BlockDomain)
+	if err := s.mutate(ctx, id, actor, "dns.block", repository.BlockDomain); err != nil {
+		return err
+	}
+	s.kick()
+	return nil
 }
 
 func (s *DNSService) Unblock(ctx context.Context, id uint, actor auth.Actor) error {
-	return s.mutate(ctx, id, actor, "dns.unblock", repository.UnblockDomain)
+	if err := s.mutate(ctx, id, actor, "dns.unblock", repository.UnblockDomain); err != nil {
+		return err
+	}
+	s.kick()
+	return nil
+}
+
+func (s *DNSService) kick() {
+	if s.rec != nil {
+		s.rec.Kick()
+	}
 }
 
 func (s *DNSService) mutate(ctx context.Context, id uint, actor auth.Actor, action string, apply func(*gorm.DB, uint) error) error {

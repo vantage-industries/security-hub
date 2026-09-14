@@ -93,3 +93,17 @@ func TestRenderReservationsRejectsBadInput(t *testing.T) {
 		t.Error("a reservation with no address should fail the render")
 	}
 }
+
+func TestRenderBlockedDomains(t *testing.T) {
+	out, skipped := RenderBlockedDomains([]string{"www.wp.pl", "Ads.Example.COM.", "www.wp.pl", "evil/#.com", ""})
+
+	want := "# Managed by SecurityHub. Rendered from the database; edits are overwritten.\n" +
+		"server=/ads.example.com/\n" +
+		"server=/www.wp.pl/\n"
+	if out != want {
+		t.Errorf("rendered:\n%s\nwant:\n%s", out, want)
+	}
+	if len(skipped) != 2 {
+		t.Errorf("skipped = %q, want the name with separators and the empty one", skipped)
+	}
+}

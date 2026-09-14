@@ -20,6 +20,7 @@ type DHCPManager struct {
 
 	mu           sync.Mutex
 	reservations []system.Reservation
+	blocked      []string
 }
 
 type DHCPOption func(*DHCPManager)
@@ -60,6 +61,22 @@ func (m *DHCPManager) SyncReservations(ctx context.Context, reservations []syste
 
 	slog.InfoContext(ctx, "mock dhcp: reservations synced", "count", len(reservations))
 	return nil
+}
+
+func (m *DHCPManager) SyncBlockedDomains(ctx context.Context, domains []string) error {
+	// TODO(system): render the dnsmasq servers-file and SIGHUP the daemon.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.blocked = append([]string(nil), domains...)
+	sort.Strings(m.blocked)
+	return nil
+}
+
+func (m *DHCPManager) BlockedDomains() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.blocked...)
 }
 
 // Reservations exposes the current set. It is not part of the interface; tests use it to assert

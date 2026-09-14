@@ -54,6 +54,7 @@ system:
   paths:
     dnsmasq_leases: /var/lib/misc/dnsmasq.leases
     dnsmasq_reservations: /var/lib/securityhub/rendered/reservations
+    dnsmasq_blocklist: /var/lib/securityhub/rendered/blocked-domains
     suricata_eve: /var/log/suricata/eve.json
     dnsmasq_log: /var/log/dnsmasq.log
     hostapd_control: /var/run/hostapd

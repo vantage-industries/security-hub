@@ -25,15 +25,17 @@ type DHCP struct {
 	run             runner.Runner
 	leasePath       string
 	reservationPath string
+	blocklistPath   string
 	pidPath         string
 }
 
-func NewDHCP(db *gorm.DB, run runner.Runner, leasePath, reservationPath, pidPath string) *DHCP {
+func NewDHCP(db *gorm.DB, run runner.Runner, leasePath, reservationPath, blocklistPath, pidPath string) *DHCP {
 	return &DHCP{
 		db:              db,
 		run:             run,
 		leasePath:       leasePath,
 		reservationPath: reservationPath,
+		blocklistPath:   blocklistPath,
 		pidPath:         pidPath,
 	}
 }

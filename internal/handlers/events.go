@@ -206,7 +206,8 @@ func (h *EventsHandler) TrustDomain(c echo.Context) error {
 }
 
 // @Summary		Block a domain
-// @Description	Requires `dns:block`. Resolution of the domain is refused for the device it was observed on.
+// @Description	Requires `dns:block`. Network-wide: every row for this domain is marked blocked and dnsmasq answers
+// @Description	NXDOMAIN for the domain and its subdomains, for every client. Clients using DoH or DoT bypass it.
 // @Tags			dns
 // @Produce		json
 // @Param			id	path		int	true	"DNS domain record ID"

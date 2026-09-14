@@ -53,6 +53,7 @@ func (p *PreflightReporter) Preflight(ctx context.Context) (system.PreflightRepo
 		readDeclared(dnsmasqConfigGlobs, "dhcp-hostsfile", '='),
 		p.paths,
 	)...)
+	checks = append(checks, BuildServersFileCheck(readDeclared(dnsmasqConfigGlobs, "servers-file", '='), p.paths))
 
 	report := system.PreflightReport{Backend: "linux", Checks: checks}
 	report.Finalize(time.Now().UTC())

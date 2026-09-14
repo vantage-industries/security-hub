@@ -13,6 +13,7 @@ type Paths struct {
 	SuricataEve         string // eve.json, tailed by SuricataReader.RecentEvents
 	HostapdControl      string // hostapd control socket directory, used by hostapd_cli
 	DnsmasqReservations string
+	DnsmasqBlocklist    string
 	DnsmasqLog          string // dnsmasq log-queries/log-dhcp output, read by ResolverLogReader
 	HostapdPSKFile      string // wpa_psk_file; compared against what hostapd declares
 }
