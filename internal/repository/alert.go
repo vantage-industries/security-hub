@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"security-hub/internal/models"
 )
@@ -56,6 +57,17 @@ func GetAlert(db *gorm.DB, id uint) (models.Alert, error) {
 
 func CreateAlert(db *gorm.DB, alert *models.Alert) error {
 	return translate(db.Create(alert).Error)
+}
+
+func AppendAlertIfNew(db *gorm.DB, alert *models.Alert) (bool, error) {
+	res := db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "event_key"}},
+		DoNothing: true,
+	}).Create(alert)
+	if res.Error != nil {
+		return false, translate(res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }
 
 func AcknowledgeAlert(db *gorm.DB, id uint, by string, at time.Time) error {

@@ -13,7 +13,7 @@
         "license": {
             "name": "Proprietary"
         },
-        "version": "0.2.0-mockup"
+        "version": "0.9.0"
     },
     "host": "localhost:8080",
     "basePath": "/api/v1",
@@ -961,6 +961,393 @@
                 }
             }
         },
+        "/cve/findings": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires `cve:read`. Highest CVSS first, across every device.\n\nEvery finding is a keyword match on the device's vendor and model against a public catalogue. There is\nno firmware version anywhere in the match, so `match_basis` and `matched_on` state exactly what was\ncompared: a finding is \"this hardware appears in this advisory\", not \"this device is exploitable\".\nFindings an operator has judged inapplicable carry `dismissed: true` and are excluded by default.\n\nAn empty list is not evidence of a healthy fleet. Read GET /cve/status first: with no catalogue\nconfigured or reachable, nothing has been checked at all.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "List vulnerability findings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Filter by device UUID",
+                        "name": "device_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "info",
+                            "low",
+                            "medium",
+                            "high",
+                            "critical"
+                        ],
+                        "type": "string",
+                        "description": "Filter by severity, derived from the CVSS base score",
+                        "name": "severity",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Only findings scoring at or above this CVSS base score",
+                        "name": "min_cvss",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter by whether the finding has been acknowledged",
+                        "name": "acknowledged",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Include dismissed findings (default false: dismissed rows are hidden)",
+                        "name": "dismissed",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (default 50, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows to skip (default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ListResponse-security-hub_internal_dto_CVEFinding"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_severity or invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cve/findings/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires `cve:read`. Carries the catalogue's description and reference URLs in full.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Get one vulnerability finding",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Finding ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CVEFinding"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "cve_finding_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cve/findings/{id}/acknowledge": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires `cve:acknowledge`. Records who reviewed it and when, without claiming the device is not\naffected — that is what dismissal says. Acknowledging an already acknowledged finding is a 409, so\ntwo operators working the same queue can tell that someone got there first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Acknowledge a vulnerability finding",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Finding ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "cve_finding_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "already_acknowledged",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cve/findings/{id}/dismiss": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires `cve:dismiss`. Declares that the advisory does not apply to this device — a different\nfirmware, a different hardware revision, a vendor name that collides with another product's.\n\nDismissal is the honest counterpart to a match with no version in it: the catalogue cannot know what\nthe hardware is running, so some matches are wrong and only the operator can say which. The row is kept\nrather than deleted, so the next sweep does not resurrect it as new.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Dismiss a vulnerability finding",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Finding ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Why it does not apply",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/DismissCVERequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "cve_finding_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires `cve:dismiss`. Puts a dismissed finding back on the queue.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Restore a dismissed finding",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Finding ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_request",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "cve_finding_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/cve/status": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires `cve:read`. Whether a catalogue is configured, whether the last query reached it, the\nrequest budget in force, and the sweep's last pass.\n\nRead this before trusting an empty findings list. A hub with no WAN uplink, a rejected API key or\n`cve.source: none` produces exactly the same empty list as a fleet with nothing wrong with it, and\n`reachable` plus `devices_scanned` are what separate the two.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Vulnerability catalogue status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CVEStatus"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/devices": {
             "get": {
                 "security": [
@@ -968,7 +1355,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "description": "Requires `device:read`. Soft-deleted devices are excluded. The current IP address is deliberately\nnot a field here — see GET /devices/{id}/leases.",
+                "description": "Requires `device:read`. Soft-deleted devices are excluded.\n\nThree different questions can be asked of this list, and they are deliberately separate filters:\n`active` is the **administrative** flag — whether the device is enabled at all. `connected` is\n**observed** — whether hostapd reports an open association right now, maintained by the device\nobserver. `seen_since` is **historical** — devices whose `last_seen` falls at or after an RFC3339\ntimestamp, which is how you ask \"what has been on this network in the last week\".\n\nA device that has never associated has a null `last_seen` and matches no `seen_since`. Most IoT\nhardware sleeps, so `active=true\u0026connected=false` is the normal state, not a fault.",
                 "produces": [
                     "application/json"
                 ],
@@ -1000,8 +1387,20 @@
                     },
                     {
                         "type": "boolean",
-                        "description": "Filter by whether the device is currently active",
+                        "description": "Filter by the administrative enabled flag",
                         "name": "active",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter by an open association — on the network right now",
+                        "name": "connected",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only devices last seen at or after this RFC3339 timestamp",
+                        "name": "seen_since",
                         "in": "query"
                     },
                     {
@@ -1044,6 +1443,72 @@
                     },
                     "403": {
                         "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/devices/enroll": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires `device:enroll`. **This is how a device joins the appliance.** Because identity is anchored\nto a per-device PSK, and hostapd refuses to associate a station whose passphrase is not already in\n`wpa_psk_file`, a device cannot appear on the network and be discovered afterwards — the credential is\nminted first and the device then arrives holding it.\n\nThe device is created in the **quarantine** segment with no classification, so it appears immediately\nunder GET /onboarding/pending with `awaiting_first_connection: true`. Once it associates, the observer\nrecords its MAC, session and lease, `last_seen` starts moving, and the operator places it with\nPOST /onboarding/{id}/approve. The target segment is deliberately **not** an input here.\n\n`mac` is optional and is only a convenience — it resolves the vendor from the OUI table up front and\nis rejected if another device already holds it. It is never the device's identity.\n\n`psk` is optional. Omit it and the appliance generates a key at `device_psk_length` from\nGET /wifi/settings — 12 lowercase characters by default, drawn from an alphabet with `0`/`O` and\n`1`/`l`/`I` removed, because someone has to retype it on a phone keyboard with no paste. Supply one\nfor a device whose vendor app will not accept anything else; it must be 8–63 printable ASCII\ncharacters, must not begin or end with whitespace, and is refused if it is one of the most commonly\nused passwords.\n\n**The response contains a live credential**, shown exactly once and stored nowhere: it reaches no log\nand no audit entry, only the `wpa_psk_file` the access point reads. Check `credential_sync` — anything\nother than `applied` means hostapd has not learned the key yet and the device cannot associate with\nit yet.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "devices"
+                ],
+                "summary": "Enrol a new device and issue its credential",
+                "parameters": [
+                    {
+                        "description": "Label, and optionally the MAC printed on the device",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EnrollDeviceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "The device, and its key shown once",
+                        "schema": {
+                            "$ref": "#/definitions/CredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "validation_failed, invalid_mac, invalid_device_passphrase or weak_device_passphrase",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "mac_in_use or vlan_not_deployed",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -1360,6 +1825,137 @@
                     },
                     "409": {
                         "description": "vlan_not_deployed or address_pool_exhausted",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/devices/{id}/cve-scan": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    },
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Requires `cve:scan`. Queries the configured catalogue for the device's vendor and model and records\nwhat came back. Idempotent: a record already on file is refreshed rather than duplicated, and the\noperator's own acknowledgement and dismissal survive the rescan.\n\nThis is the appliance's only outbound request, and it is paced to stay inside the catalogue's\npublished rate budget, so a scan may take a few seconds. A device with neither a vendor nor a model\nhas nothing to search on and is refused with 409 rather than spending a request on an empty phrase.\n\n`truncated: true` means the catalogue holds more records than `cve.max_results_per_device` retrieved.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "Check a device against the vulnerability catalogue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Device UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CVEScanResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied or csrf_token_invalid",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "device_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "device_not_identifiable or cve_catalog_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "cve_catalog_unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/devices/{id}/cves": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires `cve:read`. The findings recorded against this device, and the scan that produced them.\n\n`scan.never_scanned: true` is not the same answer as an empty `data` array with a successful scan,\nand a client must not render them alike: the first means nothing has been checked.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "cve"
+                ],
+                "summary": "List a device's vulnerability findings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Device UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (default 50, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rows to skip (default 0)",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/DeviceCVEs"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "device_not_found",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -1759,7 +2355,10 @@
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires `device:psk:rotate`. Device identity is anchored to a per-device PSK rather than to a MAC\naddress, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a\ndevice's credential is replaced, and the previous one is marked revoked.\n\n**This is the only response in the API that contains a live credential.** The key is shown exactly\nonce: nothing persists it and it never reaches a log or the audit trail, so it cannot be retrieved\nagain. If it is lost, rotate again.",
+                "description": "Requires `device:psk:rotate`. Device identity is anchored to a per-device PSK rather than to a MAC\naddress, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a\ndevice's credential is replaced, and the previous one is marked revoked. The device keeps its segment,\nits history and its rules; only the passphrase changes.\n\n**This response contains a live credential.** The key is shown exactly once: nothing persists it and\nit never reaches a log or the audit trail, so it cannot be retrieved again. If it is lost, rotate\nagain. `credential_sync` reports whether the access point has learned it — until it has, the device\ncannot associate with the new key.\n\nThe body is optional: send none and the appliance generates a typable key at the configured\nlength, exactly as enrolment does. Send `{\"psk\": \"...\"}` to set one of your own.",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -1774,13 +2373,27 @@
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Optionally, a key of your own",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/RotatePSKRequest"
+                        }
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "The new key, shown once",
                         "schema": {
-                            "$ref": "#/definitions/RotatePSKResponse"
+                            "$ref": "#/definitions/CredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_device_passphrase or weak_device_passphrase",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
                         }
                     },
                     "401": {
@@ -1878,7 +2491,7 @@
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires `device:static_ip:manage`. Creates a DHCP reservation. The address must lie inside the\ndevice's current VLAN subnet and must not already be leased to another device.",
+                "description": "Requires `device:static_ip:manage`. Creates a DHCP reservation. The address must lie inside the\ndevice's current VLAN subnet and must not already be leased or reserved to another device.\n\nThe reservation is intent: dnsmasq hands the address over at the device's next lease, so\n`ip_address` keeps reporting the address in use and `reserved_ip` reports the one promised. The\nreconciler shortens the wait by deauthenticating the station once the reservation has reached\ndnsmasq — the device reassociates within seconds and requests the reserved address — after which\n`is_static_ip` becomes true. A device that is switched off simply takes it up when it returns.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1955,7 +2568,7 @@
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires `device:static_ip:manage`. The device returns to dynamic allocation from its VLAN's pool.",
+                "description": "Requires `device:static_ip:manage`. The device returns to dynamic allocation from its VLAN's pool\nat its next lease; the address it currently holds is left alone. Reclassifying a device drops its\nreservation too, since the address belongs to the segment being left.",
                 "produces": [
                     "application/json"
                 ],
@@ -1990,6 +2603,12 @@
                     },
                     "404": {
                         "description": "device_not_found",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "no_reservation",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -2076,7 +2695,7 @@
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires `dns:block`. Resolution of the domain is refused for the device it was observed on.",
+                "description": "Requires `dns:block`. Network-wide: every row for this domain is marked blocked and dnsmasq answers\nNXDOMAIN for the domain and its subdomains, for every client. Clients using DoH or DoT bypass it.",
                 "produces": [
                     "application/json"
                 ],
@@ -2254,7 +2873,7 @@
                         "CSRFToken": []
                     }
                 ],
-                "description": "Requires `firewall:apply`. Renders the active rules and installs them atomically, recording a numbered\ngeneration with the ruleset it contained, so POST /firewall/rollback has something to return to.",
+                "description": "Requires `firewall:apply`. Records the intent as a new desired generation and waits briefly for the\nreconciler to render and install it; a slow apply returns `sync.status: \"pending\"` and GET\n/firewall/status is the poll target. The installed generation is recorded with its ruleset, so\nPOST /firewall/rollback has something to return to.",
                 "produces": [
                     "application/json"
                 ],
@@ -2718,6 +3337,43 @@
                     },
                     "409": {
                         "description": "profile_rule_immutable",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/firewall/status": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires `firewall:read`. The database holds the desired ruleset generation; a reconciler converges the\nkernel toward it. This reports both numbers, whether they match, the rollback hold, and the last error —\ndrift is an observable state here, never a silent one.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "firewall"
+                ],
+                "summary": "Report firewall convergence",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/FirewallStatusResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -3610,7 +4266,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "description": "Requires `system:read`. Aggregates the database, the detection and radio services, the headline\ncounts and the last applied firewall generation.\n\nA degraded subsystem is reported as a field rather than raised as an error: a status endpoint that\nfails when something is wrong is useless exactly when it is needed.",
+                "description": "Requires `system:read`. Aggregates the database, the detection and radio services, the headline\ncounts, the last applied firewall generation and the last device-observation pass.\n\nA degraded subsystem is reported as a field rather than raised as an error: a status endpoint that\nfails when something is wrong is useless exactly when it is needed.\n\n`observation` is the loop behind every device's `last_seen` and `ip_address`. If `running` is false\nor `error` is set, the API's picture of which devices are connected is stale — the appliance keeps\nrouting and filtering regardless.\n\n`detection` is the loop behind every alert, plus what the IDS reports about itself. Read\n`rules_loaded` before trusting an empty alert list: an engine wired into the netfilter queue with\nzero rules inspects every packet against nothing and stays silent, which is indistinguishable\nfrom a quiet network. The `suricata:rules` preflight check reports the same thing as a verdict.",
                 "produces": [
                     "application/json"
                 ],
@@ -4427,6 +5083,86 @@
                 }
             }
         },
+        "/wifi/guest/clients": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires `wifi:read`. Visitors on the guest SSID, read live from dnsmasq's leases.\n\nThese are deliberately not devices and never will be. The guest SSID carries no per-device PSK,\nso there is no credential to anchor an identity to, and a row keyed on a MAC is exactly the\nidentity MAC randomisation defeats. Nothing here can be classified, enrolled or given a rule;\nthe whole segment is governed by the `guest_internet_only` profile.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wifi"
+                ],
+                "summary": "List the clients on the guest network",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ListResponse-security-hub_internal_dto_GuestClient"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/wifi/guest/credential": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Requires `wifi:guest_secret:read` — held by operator and above, deliberately not by viewer:\nrevealing this hands out network access.\n\nThe guest passphrase is shared and printed, not per-device, and it is read out of hostapd's own\nconfig. There is no rotation endpoint and there should not be one: the config belongs to the image,\nand reloading it restarts a hostapd process that also serves the per-device-PSK BSS, dropping every\nenrolled device off the network.\n\nEach reveal appends a `wifi.guest_credential_read` audit entry naming the actor. The passphrase\nappears in this response only — never in a log line and never in the audit details.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wifi"
+                ],
+                "summary": "Reveal the guest network passphrase",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/GuestCredential"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "guest_secret_unreadable",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/wifi/settings": {
             "get": {
                 "security": [
@@ -4434,7 +5170,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "description": "Requires `wifi:read`. There is exactly one SSID by design: an SSID per VLAN would break the\nreclassification flow, since a device would have to be reconfigured to move between segments. Segment\nassignment comes from the device's PSK instead.",
+                "description": "Requires `wifi:read`. There is exactly one SSID by design: an SSID per VLAN would break the\nreclassification flow, since a device would have to be reconfigured to move between segments. Segment\nassignment comes from the device's PSK instead.\n\n`radio` reports what hostapd is actually configured with, which this API reads and never writes —\nhostapd has no `conf.d` and its config belongs to the image. When `radio.in_sync` is false,\n`radio.divergent_fields` names what the record gets wrong; the SSID matters most, because device\nenrolment tells the installer to join the *recorded* one.",
                 "produces": [
                     "application/json"
                 ],
@@ -4457,70 +5193,6 @@
                     },
                     "403": {
                         "description": "permission_denied",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "wifi_not_configured",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    }
-                }
-            },
-            "patch": {
-                "security": [
-                    {
-                        "CookieAuth": []
-                    },
-                    {
-                        "CSRFToken": []
-                    }
-                ],
-                "description": "Requires `wifi:update`. Omitting a field leaves it alone. Combinations that would weaken the radio\nare rejected — notably requiring protected management frames while disabling them.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "wifi"
-                ],
-                "summary": "Update the radio configuration",
-                "parameters": [
-                    {
-                        "description": "Fields to change",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/UpdateWiFiRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/WiFiSettings"
-                        }
-                    },
-                    "400": {
-                        "description": "invalid_wifi_settings or validation_failed",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    },
-                    "401": {
-                        "description": "unauthenticated",
-                        "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
-                        }
-                    },
-                    "403": {
-                        "description": "permission_denied or csrf_token_invalid",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }
@@ -4602,7 +5274,11 @@
             "type": "object",
             "properties": {
                 "generation": {
+                    "description": "the desired generation this apply recorded",
                     "type": "integer"
+                },
+                "sync": {
+                    "$ref": "#/definitions/FirewallSync"
                 }
             }
         },
@@ -4696,6 +5372,249 @@
                 }
             }
         },
+        "CVEFinding": {
+            "type": "object",
+            "properties": {
+                "acknowledged": {
+                    "type": "boolean"
+                },
+                "acknowledged_at": {
+                    "type": "string"
+                },
+                "acknowledged_by": {
+                    "type": "string"
+                },
+                "cve_id": {
+                    "type": "string"
+                },
+                "cvss_score": {
+                    "type": "number"
+                },
+                "cvss_vector": {
+                    "type": "string"
+                },
+                "cvss_version": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "device_id": {
+                    "type": "string"
+                },
+                "device_name": {
+                    "type": "string"
+                },
+                "dismissed": {
+                    "type": "boolean"
+                },
+                "dismissed_reason": {
+                    "type": "string"
+                },
+                "first_seen": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_modified": {
+                    "type": "string"
+                },
+                "last_seen": {
+                    "type": "string"
+                },
+                "match_basis": {
+                    "type": "string"
+                },
+                "matched_on": {
+                    "type": "string"
+                },
+                "published": {
+                    "type": "string"
+                },
+                "references": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "CVEScan": {
+            "type": "object",
+            "properties": {
+                "completed_at": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "match_basis": {
+                    "type": "string"
+                },
+                "matched": {
+                    "type": "integer"
+                },
+                "never_scanned": {
+                    "type": "boolean"
+                },
+                "new_findings": {
+                    "type": "integer"
+                },
+                "ok": {
+                    "type": "boolean"
+                },
+                "query": {
+                    "type": "string"
+                },
+                "records_read": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "CVEScanResponse": {
+            "type": "object",
+            "properties": {
+                "catalog_total": {
+                    "type": "integer"
+                },
+                "device_id": {
+                    "type": "string"
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CVEFinding"
+                    }
+                },
+                "match_basis": {
+                    "type": "string"
+                },
+                "matched": {
+                    "type": "integer"
+                },
+                "new_findings": {
+                    "type": "integer"
+                },
+                "query": {
+                    "type": "string"
+                },
+                "records_read": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "CVEStatus": {
+            "type": "object",
+            "properties": {
+                "authorized": {
+                    "type": "boolean"
+                },
+                "budget": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "endpoint": {
+                    "type": "string"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "last_query_at": {
+                    "type": "string"
+                },
+                "queries": {
+                    "type": "integer"
+                },
+                "reachable": {
+                    "type": "boolean"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "sweep": {
+                    "$ref": "#/definitions/CVESweep"
+                },
+                "totals": {
+                    "$ref": "#/definitions/CVETotals"
+                }
+            }
+        },
+        "CVESweep": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "due": {
+                    "type": "integer"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "failed": {
+                    "type": "integer"
+                },
+                "new_findings": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "scanned": {
+                    "type": "integer"
+                },
+                "skipped": {
+                    "type": "integer"
+                }
+            }
+        },
+        "CVETotals": {
+            "type": "object",
+            "properties": {
+                "critical": {
+                    "type": "integer"
+                },
+                "devices_scanned": {
+                    "type": "integer"
+                },
+                "findings": {
+                    "type": "integer"
+                },
+                "high": {
+                    "type": "integer"
+                },
+                "scan_errors": {
+                    "type": "integer"
+                },
+                "unreviewed": {
+                    "type": "integer"
+                }
+            }
+        },
         "ChangePasswordRequest": {
             "type": "object",
             "required": [
@@ -4746,7 +5665,11 @@
                     "$ref": "#/definitions/Device"
                 },
                 "firewall_generation": {
+                    "description": "the desired generation this move bumped",
                     "type": "integer"
+                },
+                "firewall_sync": {
+                    "$ref": "#/definitions/FirewallSync"
                 },
                 "new_lease_ip": {
                     "type": "string"
@@ -4889,6 +5812,38 @@
                 }
             }
         },
+        "CredentialResponse": {
+            "type": "object",
+            "properties": {
+                "credential_sync": {
+                    "$ref": "#/definitions/FirewallSync"
+                },
+                "device": {
+                    "$ref": "#/definitions/Device"
+                },
+                "firewall_generation": {
+                    "type": "integer"
+                },
+                "operator_supplied": {
+                    "type": "boolean"
+                },
+                "psk": {
+                    "type": "string"
+                },
+                "psk_id": {
+                    "type": "string"
+                },
+                "ssid": {
+                    "type": "string"
+                },
+                "warning": {
+                    "type": "string"
+                },
+                "wifi_qr_payload": {
+                    "type": "string"
+                }
+            }
+        },
         "DNSDomain": {
             "type": "object",
             "properties": {
@@ -4935,6 +5890,53 @@
                 }
             }
         },
+        "Detection": {
+            "type": "object",
+            "properties": {
+                "alerts_recorded": {
+                    "type": "integer"
+                },
+                "at": {
+                    "type": "string"
+                },
+                "duplicates": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "events_read": {
+                    "type": "integer"
+                },
+                "ignored": {
+                    "type": "integer"
+                },
+                "packets_captured": {
+                    "type": "integer"
+                },
+                "packets_dropped": {
+                    "type": "integer"
+                },
+                "quarantined": {
+                    "type": "integer"
+                },
+                "rules_failed": {
+                    "type": "integer"
+                },
+                "rules_loaded": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "stats_available": {
+                    "type": "boolean"
+                },
+                "unattributed": {
+                    "type": "integer"
+                }
+            }
+        },
         "DeviationsResponse": {
             "type": "object",
             "properties": {
@@ -4964,6 +5966,9 @@
         "Device": {
             "type": "object",
             "properties": {
+                "awaiting_first_connection": {
+                    "type": "boolean"
+                },
                 "classification": {
                     "type": "string"
                 },
@@ -4971,6 +5976,9 @@
                     "type": "string"
                 },
                 "classified_by": {
+                    "type": "string"
+                },
+                "connected_at": {
                     "type": "string"
                 },
                 "display_name": {
@@ -4997,6 +6005,9 @@
                 "is_active": {
                     "type": "boolean"
                 },
+                "is_connected": {
+                    "type": "boolean"
+                },
                 "is_static_ip": {
                     "type": "boolean"
                 },
@@ -5018,6 +6029,9 @@
                 "onboarding_state": {
                     "type": "string"
                 },
+                "reserved_ip": {
+                    "type": "string"
+                },
                 "vendor_name": {
                     "type": "string"
                 },
@@ -5026,6 +6040,29 @@
                 },
                 "vlan_name": {
                     "type": "string"
+                }
+            }
+        },
+        "DeviceCVEs": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CVEFinding"
+                    }
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "scan": {
+                    "$ref": "#/definitions/CVEScan"
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },
@@ -5072,6 +6109,42 @@
                 }
             }
         },
+        "DismissCVERequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "maxLength": 500
+                }
+            }
+        },
+        "EnrollDeviceRequest": {
+            "type": "object",
+            "required": [
+                "display_name"
+            ],
+            "properties": {
+                "display_name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "mac": {
+                    "type": "string"
+                },
+                "needs_internet_for_setup": {
+                    "type": "boolean"
+                },
+                "notes": {
+                    "type": "string",
+                    "maxLength": 2048
+                },
+                "psk": {
+                    "type": "string",
+                    "maxLength": 63,
+                    "minLength": 8
+                }
+            }
+        },
         "ErrorResponse": {
             "type": "object",
             "properties": {
@@ -5090,6 +6163,9 @@
                     "type": "integer"
                 },
                 "observed_at": {
+                    "type": "string"
+                },
+                "signature": {
                     "type": "string"
                 },
                 "source": {
@@ -5167,6 +6243,131 @@
                 },
                 "last_generation": {
                     "type": "integer"
+                }
+            }
+        },
+        "FirewallStatusResponse": {
+            "type": "object",
+            "properties": {
+                "applied_generation": {
+                    "type": "integer"
+                },
+                "desired_generation": {
+                    "type": "integer"
+                },
+                "in_sync": {
+                    "type": "boolean"
+                },
+                "last_applied_at": {
+                    "description": "RFC3339 UTC",
+                    "type": "string"
+                },
+                "last_attempt_at": {
+                    "type": "string"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "last_error_at": {
+                    "type": "string"
+                },
+                "rollback_hold": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "FirewallSync": {
+            "type": "object",
+            "properties": {
+                "applied_generation": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "applied|pending|failed",
+                    "type": "string"
+                }
+            }
+        },
+        "GuestClient": {
+            "type": "object",
+            "properties": {
+                "hostname": {
+                    "type": "string"
+                },
+                "ip_address": {
+                    "type": "string"
+                },
+                "is_randomized_mac": {
+                    "type": "boolean"
+                },
+                "is_static": {
+                    "type": "boolean"
+                },
+                "lease_end": {
+                    "type": "string"
+                },
+                "lease_start": {
+                    "type": "string"
+                },
+                "mac": {
+                    "type": "string"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
+        "GuestCredential": {
+            "type": "object",
+            "properties": {
+                "config_path": {
+                    "type": "string"
+                },
+                "passphrase": {
+                    "type": "string"
+                },
+                "ssid": {
+                    "type": "string"
+                },
+                "wifi_qr_payload": {
+                    "type": "string"
+                }
+            }
+        },
+        "HostInfo": {
+            "type": "object",
+            "properties": {
+                "booted_at": {
+                    "description": "RFC3339 UTC",
+                    "type": "string"
+                },
+                "disk_free_bytes": {
+                    "type": "integer"
+                },
+                "disk_total_bytes": {
+                    "type": "integer"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "load_avg_1": {
+                    "type": "number"
+                },
+                "mem_free_bytes": {
+                    "description": "MemAvailable where the kernel reports it",
+                    "type": "integer"
+                },
+                "mem_total_bytes": {
+                    "type": "integer"
+                },
+                "uptime_seconds": {
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "string"
                 }
             }
         },
@@ -5312,6 +6513,26 @@
                 }
             }
         },
+        "ListResponse-security-hub_internal_dto_CVEFinding": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CVEFinding"
+                    }
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "ListResponse-security-hub_internal_dto_DNSDomain": {
             "type": "object",
             "properties": {
@@ -5379,6 +6600,26 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/Fingerprint"
+                    }
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "offset": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "ListResponse-security-hub_internal_dto_GuestClient": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GuestClient"
                     }
                 },
                 "limit": {
@@ -5595,6 +6836,44 @@
                 }
             }
         },
+        "Observation": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "leases": {
+                    "type": "integer"
+                },
+                "leases_recorded": {
+                    "type": "integer"
+                },
+                "macs_learned": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "sessions_closed": {
+                    "type": "integer"
+                },
+                "sessions_opened": {
+                    "type": "integer"
+                },
+                "stations": {
+                    "type": "integer"
+                },
+                "unknown_leases": {
+                    "type": "integer"
+                },
+                "unknown_stations": {
+                    "type": "integer"
+                }
+            }
+        },
         "PasswordPolicy": {
             "type": "object",
             "properties": {
@@ -5690,6 +6969,48 @@
                 },
                 "protocol": {
                     "type": "string"
+                }
+            }
+        },
+        "Preflight": {
+            "type": "object",
+            "properties": {
+                "backend": {
+                    "type": "string"
+                },
+                "checks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PreflightCheck"
+                    }
+                },
+                "probed_at": {
+                    "description": "RFC3339 UTC",
+                    "type": "string"
+                },
+                "ready": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "PreflightCheck": {
+            "type": "object",
+            "properties": {
+                "detail": {
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "binary|module|path|capability|backend",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ok": {
+                    "type": "boolean"
+                },
+                "optional": {
+                    "type": "boolean"
                 }
             }
         },
@@ -5812,14 +7133,16 @@
                 }
             }
         },
-        "RotatePSKResponse": {
+        "RotatePSKRequest": {
             "type": "object",
             "properties": {
-                "psk": {
-                    "type": "string"
+                "needs_internet_for_setup": {
+                    "type": "boolean"
                 },
-                "warning": {
-                    "type": "string"
+                "psk": {
+                    "type": "string",
+                    "maxLength": 63,
+                    "minLength": 8
                 }
             }
         },
@@ -5961,8 +7284,20 @@
                 "database": {
                     "$ref": "#/definitions/DatabaseStatus"
                 },
+                "detection": {
+                    "$ref": "#/definitions/Detection"
+                },
                 "firewall": {
                     "$ref": "#/definitions/FirewallStatus"
+                },
+                "host": {
+                    "$ref": "#/definitions/HostInfo"
+                },
+                "observation": {
+                    "$ref": "#/definitions/Observation"
+                },
+                "preflight": {
+                    "$ref": "#/definitions/Preflight"
                 },
                 "services": {
                     "$ref": "#/definitions/ServicesStatus"
@@ -5972,6 +7307,9 @@
                 },
                 "version": {
                     "type": "string"
+                },
+                "vulnerability": {
+                    "$ref": "#/definitions/CVEStatus"
                 }
             }
         },
@@ -6091,48 +7429,6 @@
                 }
             }
         },
-        "UpdateWiFiRequest": {
-            "type": "object",
-            "properties": {
-                "band": {
-                    "type": "string",
-                    "enum": [
-                        "2_4",
-                        "5",
-                        "dual"
-                    ]
-                },
-                "channel": {
-                    "type": "integer",
-                    "maximum": 196,
-                    "minimum": 0
-                },
-                "min_psk_entropy": {
-                    "type": "integer",
-                    "maximum": 63,
-                    "minimum": 8
-                },
-                "pmf_enabled": {
-                    "type": "boolean"
-                },
-                "pmf_required": {
-                    "type": "boolean"
-                },
-                "security_mode": {
-                    "type": "string",
-                    "enum": [
-                        "wpa2",
-                        "wpa3",
-                        "wpa2_wpa3_mixed"
-                    ]
-                },
-                "ssid": {
-                    "type": "string",
-                    "maxLength": 32,
-                    "minLength": 1
-                }
-            }
-        },
         "User": {
             "type": "object",
             "properties": {
@@ -6226,6 +7522,50 @@
                 }
             }
         },
+        "WiFiRadio": {
+            "type": "object",
+            "properties": {
+                "band": {
+                    "type": "string"
+                },
+                "channel": {
+                    "type": "integer"
+                },
+                "config_path": {
+                    "type": "string"
+                },
+                "divergent_fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "in_sync": {
+                    "type": "boolean"
+                },
+                "interface": {
+                    "type": "string"
+                },
+                "pmf_enabled": {
+                    "type": "boolean"
+                },
+                "pmf_required": {
+                    "type": "boolean"
+                },
+                "readable": {
+                    "type": "boolean"
+                },
+                "security_mode": {
+                    "type": "string"
+                },
+                "ssid": {
+                    "type": "string"
+                },
+                "unreadable": {
+                    "type": "string"
+                }
+            }
+        },
         "WiFiSettings": {
             "type": "object",
             "properties": {
@@ -6235,6 +7575,12 @@
                 "channel": {
                     "type": "integer"
                 },
+                "device_psk_length": {
+                    "type": "integer"
+                },
+                "guest_radio": {
+                    "$ref": "#/definitions/WiFiRadio"
+                },
                 "min_psk_entropy": {
                     "type": "integer"
                 },
@@ -6243,6 +7589,15 @@
                 },
                 "pmf_required": {
                     "type": "boolean"
+                },
+                "radio": {
+                    "$ref": "#/definitions/WiFiRadio"
+                },
+                "read_only_fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "security_mode": {
                     "type": "string"

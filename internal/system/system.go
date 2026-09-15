@@ -1,4 +1,3 @@
-// Nothing in this package may invoke a real system command.
 package system
 
 import (
@@ -31,6 +30,7 @@ type Lease struct {
 }
 
 type Window struct {
+	VLANID    uint
 	IPAddress string
 	ExpiresAt time.Time
 }
@@ -49,77 +49,213 @@ type RawEvent struct {
 	Payload   string
 }
 
+type DiscoveryPacket struct {
+	At       time.Time
+	Protocol string
+	SrcIP    string
+	Payload  []byte
+}
+
+type DiscoveryListener interface {
+	RecentAnnouncements(ctx context.Context, since time.Time, limit int) ([]DiscoveryPacket, error)
+}
+
 type FirewallRenderer interface {
 	Render(ctx context.Context) (string, error)
-	Apply(ctx context.Context) (generation int, err error)
+	Apply(ctx context.Context, generation int, ruleset string) error
+	Confirm(ctx context.Context, generation int)
+	Installed(ctx context.Context) (bool, error)
 	Rollback(ctx context.Context, generation int) error
 }
 
-type HostapdManager interface {
-	GeneratePSK(ctx context.Context, deviceID string) (psk string, pskID string, err error)
-	RevokePSK(ctx context.Context, pskID string) error
-	AssignVLAN(ctx context.Context, pskID string, vid uint) error
-	Reload(ctx context.Context) error
-	ConnectedStations(ctx context.Context) ([]Station, error)
+type PSKAssignment struct {
+	PSKID  string
+	VLANID uint
 }
 
-// DHCPManager controls DHCP reservations and reports active leases.
+type RadioSettings struct {
+	Interface    string
+	ConfigPath   string
+	Readable     bool
+	Unreadable   string
+	SSID         string
+	SecurityMode string // wpa2|wpa3|wpa2_wpa3_mixed
+	PMFEnabled   bool
+	PMFRequired  bool
+	Channel      int
+	Band         string // 2_4|5
+}
+
+type GuestCredential struct {
+	Interface  string
+	ConfigPath string
+	SSID       string
+	Passphrase string
+	Readable   bool
+	Unreadable string
+}
+
+type HostapdManager interface {
+	RegisterPSK(ctx context.Context, deviceID, passphrase string) (pskID string, err error)
+	SyncAssignments(ctx context.Context, assignments []PSKAssignment) error
+	ConnectedStations(ctx context.Context) ([]Station, error)
+	Deauthenticate(ctx context.Context, mac string) error
+	RadioSettings(ctx context.Context) (RadioSettings, error)
+
+	GuestRadioSettings(ctx context.Context) (RadioSettings, error)
+	GuestCredential(ctx context.Context) (GuestCredential, error)
+}
+
+type Reservation struct {
+	MAC       string
+	IPAddress string
+	VLANID    uint
+	Hostname  string
+}
+
 type DHCPManager interface {
-	SetReservation(ctx context.Context, mac, ip string, vid uint) error
-	RemoveReservation(ctx context.Context, mac string) error
+	SyncReservations(ctx context.Context, reservations []Reservation) error
+	SyncBlockedDomains(ctx context.Context, domains []string) error
 	ActiveLeases(ctx context.Context) ([]Lease, error)
 }
 
-// SuricataReader reports IDS/IPS health and recent raw events.
-type SuricataReader interface {
-	Status(ctx context.Context) (ServiceStatus, error)
-	RecentEvents(ctx context.Context, since time.Time, limit int) ([]RawEvent, error)
+type IDSStats struct {
+	At              time.Time
+	Available       bool
+	RulesLoaded     int
+	RulesFailed     int
+	Alerts          uint64
+	PacketsCaptured uint64
+	PacketsDropped  uint64
+	Uptime          time.Duration
 }
 
-// IpsetManager manages timed access windows via an ipset with a native timeout.
-type IpsetManager interface {
-	GrantInternetWindow(ctx context.Context, ip string, ttl time.Duration) error
-	RevokeInternetWindow(ctx context.Context, ip string) error
+type SuricataReader interface {
+	Status(ctx context.Context) (ServiceStatus, error)
+	Stats(ctx context.Context) (IDSStats, error)
+	RecentEvents(ctx context.Context, since time.Time, limit int) ([]RawEvent, error)
+	RecentTelemetry(ctx context.Context, since time.Time, limit int) ([]RawEvent, error)
+}
+
+type InternetWindowManager interface {
+	GrantInternetWindow(ctx context.Context, vid uint, ip string, ttl time.Duration) error
+	RevokeInternetWindow(ctx context.Context, vid uint, ip string) error
 	ActiveWindows(ctx context.Context) ([]Window, error)
 }
 
-// OUIResolver maps a MAC to a vendor.
-//
-// A locally administered address (first octet & 0x02) is randomised and carries no vendor
-// information, so it must be reported as such without attempting a lookup. Otherwise the resolver
-// performs a longest-prefix match in 36 -> 28 -> 24 bit order.
 type OUIResolver interface {
 	Lookup(ctx context.Context, mac string) (vendor string, randomized bool, err error)
 }
 
-// SecretProvider supplies device-local key material, derived per purpose.
-//
-// It exists so that internal/auth can encrypt TOTP secrets and sign CSRF tokens without owning any
-// OS or hardware concern — which is what keeps `TODO(system)` out of internal/auth.
-//
-// purpose is a stable domain-separation label, e.g. "totp-encryption" or "csrf-signing". Distinct
-// purposes must yield independent keys.
+type DNSQuery struct {
+	At       time.Time
+	ClientIP string
+	Domain   string
+}
+
+type DHCPFingerprint struct {
+	At     time.Time
+	MAC    string
+	Source string // dhcp_opt55|dhcp_opt60
+	Value  string
+}
+
+type ResolverObservations struct {
+	Queries      []DNSQuery
+	Fingerprints []DHCPFingerprint
+}
+
+type ResolverLogReader interface {
+	Observations(ctx context.Context, since time.Time, limit int) (ResolverObservations, error)
+}
+
+type Vulnerability struct {
+	CVEID        string
+	Published    time.Time
+	LastModified time.Time
+	Description  string
+	CVSSScore    float64
+	CVSSVector   string
+	CVSSVersion  string // 3.1|3.0|2.0
+	References   []string
+}
+
+type VulnerabilityQuery struct {
+	Keywords []string
+	Limit    int
+}
+
+type VulnerabilityResult struct {
+	Query       string
+	Total       int // what the catalogue says it holds, which may exceed len(Records)
+	Records     []Vulnerability
+	RetrievedAt time.Time
+	Source      string // nvd|none
+}
+
+type CatalogStatus struct {
+	Source      string
+	Endpoint    string
+	Reachable   bool
+	Authorized  bool // an API key is in force, raising the request budget
+	LastError   string
+	LastQueryAt time.Time
+	Queries     int
+	Budget      string // human-readable description of the rate budget in force
+}
+
+type VulnerabilityCatalog interface {
+	Search(ctx context.Context, q VulnerabilityQuery) (VulnerabilityResult, error)
+	Status(ctx context.Context) (CatalogStatus, error)
+}
+
 type SecretProvider interface {
 	DeviceKey(ctx context.Context, purpose string) ([]byte, error)
 }
 
-// Purposes for SecretProvider.DeviceKey. Declared here so the label is never spelled twice.
 const (
 	PurposeTOTPEncryption = "totp-encryption"
 	PurposeCSRFSigning    = "csrf-signing"
 )
 
-// SystemController performs whole-appliance operations.
-//
-// Both operations are destructive and owner-only, and both are audited by the caller. Per
-// The mock never invokes a real system command.
 type SystemController interface {
 	FactoryReset(ctx context.Context) error
 	Reboot(ctx context.Context) error
 	Info(ctx context.Context) (HostInfo, error)
 }
 
-// HostInfo describes the appliance itself, for GET /system/status.
+type PreflightCheck struct {
+	Name     string
+	Kind     string // binary|module|path|capability|backend
+	OK       bool
+	Optional bool   // a failed optional check does not clear PreflightReport.Ready
+	Detail   string // human-readable context, e.g. what the missing piece gates
+}
+
+type PreflightReport struct {
+	Backend  string
+	Ready    bool // every non-optional check passed
+	ProbedAt time.Time
+	Checks   []PreflightCheck
+}
+
+func (r *PreflightReport) Finalize(now time.Time) {
+	r.Ready = true
+	for _, c := range r.Checks {
+		if !c.OK && !c.Optional {
+			r.Ready = false
+			break
+		}
+	}
+	if r.ProbedAt.IsZero() {
+		r.ProbedAt = now
+	}
+}
+
+type PreflightReporter interface {
+	Preflight(ctx context.Context) (PreflightReport, error)
+}
+
 type HostInfo struct {
 	Version   string
 	Hostname  string
@@ -130,4 +266,17 @@ type HostInfo struct {
 	MemFree   uint64
 	DiskTotal uint64
 	DiskFree  uint64
+}
+
+func FilterDiscoveryPackets(packets []DiscoveryPacket, since time.Time, limit int) []DiscoveryPacket {
+	out := make([]DiscoveryPacket, 0, len(packets))
+	for _, p := range packets {
+		if p.At.After(since) {
+			out = append(out, p)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out
 }

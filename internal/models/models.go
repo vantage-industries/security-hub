@@ -18,11 +18,15 @@ func All() []any {
 		// Enforcement.
 		&FirewallRule{},
 		&FirewallGeneration{},
+		&FirewallState{},
 
 		// Detection and observation.
 		&Alert{},
 		&DNSDomain{},
 		&OUIVendor{},
+
+		&CVEFinding{},
+		&CVEScan{},
 
 		// Appliance configuration.
 		&WiFiSettings{},

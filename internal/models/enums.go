@@ -86,6 +86,14 @@ func (s Severity) Valid() bool {
 	return false
 }
 
+var severityRank = map[Severity]int{
+	SeverityInfo: 0, SeverityLow: 1, SeverityMedium: 2, SeverityHigh: 3, SeverityCritical: 4,
+}
+
+func (s Severity) AtLeast(threshold Severity) bool {
+	return severityRank[s] >= severityRank[threshold]
+}
+
 // TODO(migrations): promote the invariant to a CHECK constraint once versioned migrations land.
 type RuleScope string
 
@@ -160,6 +168,8 @@ const (
 	VLANManagement  uint = 99 // reserved, not deployed
 )
 
+func VLANAssignable(vid uint) bool { return vid != VLANGuest }
+
 func ClassificationForVLAN(vid uint) (Classification, bool) {
 	switch vid {
 	case VLANQuarantine:
@@ -179,3 +189,8 @@ func ClassificationForVLAN(vid uint) (Classification, bool) {
 	}
 	return "", false
 }
+
+const (
+	FingerprintDHCPParamList   = "dhcp_opt55" // parameter request list
+	FingerprintDHCPVendorClass = "dhcp_opt60" // vendor class identifier
+)

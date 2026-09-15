@@ -32,7 +32,8 @@ type Alert struct {
 	IsFalsePositive bool `gorm:"not null;default:false"`
 	AutoQuarantined bool `gorm:"not null;default:false"`
 
-	RawPayload string `gorm:"type:text"`
+	RawPayload string  `gorm:"type:text"`
+	EventKey   *string `gorm:"uniqueIndex" json:"-"`
 
 	Device *Device
 }

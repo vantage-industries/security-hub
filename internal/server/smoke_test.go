@@ -51,8 +51,8 @@ func TestVLANAndPolicyEndpoints(t *testing.T) {
 		}
 		// The VLAN ID is the third octet of the subnet, which is the invariant the whole scheme
 		// rests on.
-		if got := res.str(t, "subnet_cidr"); got != "10.0.50.0/24" {
-			t.Errorf("got subnet %q, want 10.0.50.0/24", got)
+		if got := res.str(t, "subnet_cidr"); got != "192.168.50.0/24" {
+			t.Errorf("got subnet %q, want 192.168.50.0/24", got)
 		}
 	})
 
@@ -196,14 +196,40 @@ func TestFirewallEndpoints(t *testing.T) {
 		if generation < 1 {
 			t.Fatalf("got generation %d, want a positive number", generation)
 		}
+		if got := applied.str(t, "sync.status"); got != "applied" {
+			t.Fatalf("sync.status = %q, want applied within the wait window", got)
+		}
 
 		owner.post(t, "/api/v1/firewall/rollback", map[string]any{
 			"generation": generation,
 		}).expect(t, http.StatusOK)
 
+		// The rollback pins the kernel to the chosen generation and reports it as deliberate,
+		// held drift rather than silently re-applying head.
+		status := owner.get(t, "/api/v1/firewall/status").expect(t, http.StatusOK)
+		if !status.boolAt(t, "rollback_hold") {
+			t.Error("rollback_hold is not reported after a rollback")
+		}
+		if got := int(status.num(t, "applied_generation")); got != generation {
+			t.Errorf("applied_generation = %d after rollback, want %d", got, generation)
+		}
+
 		owner.post(t, "/api/v1/firewall/rollback", map[string]any{
 			"generation": generation + 9999,
 		}).expectError(t, http.StatusNotFound, "firewall_generation_not_found")
+
+		// New intent clears the hold and convergence resumes.
+		reapplied := owner.post(t, "/api/v1/firewall/apply", nil).expect(t, http.StatusOK)
+		if got := reapplied.str(t, "sync.status"); got != "applied" {
+			t.Fatalf("post-rollback sync.status = %q, want applied", got)
+		}
+		status = owner.get(t, "/api/v1/firewall/status").expect(t, http.StatusOK)
+		if status.boolAt(t, "rollback_hold") {
+			t.Error("a fresh apply must clear the rollback hold")
+		}
+		if !status.boolAt(t, "in_sync") {
+			t.Error("in_sync is false after a converged apply")
+		}
 	})
 
 	t.Run("delete a rule", func(t *testing.T) {
@@ -240,19 +266,16 @@ func TestDeviceCredentialAndAccessEndpoints(t *testing.T) {
 		segment := uint(current.num(t, "vlan_id"))
 
 		owner.do(t, http.MethodPut, "/api/v1/devices/"+device+"/static-ip", map[string]any{
-			"ip_address": "10.0." + vid(segment) + ".77",
+			"ip_address": "192.168." + vid(segment) + ".77",
 		}).expect(t, http.StatusOK)
 
-		leases := owner.get(t, "/api/v1/devices/"+device+"/leases").
-			expect(t, http.StatusOK).list(t)
-		reserved := false
-		for _, raw := range leases {
-			if lease := raw.(map[string]any); lease["is_static"] == true {
-				reserved = true
-			}
+		want := "192.168." + vid(segment) + ".77"
+		after := owner.get(t, "/api/v1/devices/"+device).expect(t, http.StatusOK)
+		if got := after.str(t, "reserved_ip"); got != want {
+			t.Errorf("reserved_ip = %q, want %q", got, want)
 		}
-		if !reserved {
-			t.Error("no static lease was recorded")
+		if after.str(t, "ip_address") == want {
+			t.Error("the lease was rewritten to the reservation; it must keep the held address")
 		}
 
 		owner.delete(t, "/api/v1/devices/"+device+"/static-ip").expect(t, http.StatusNoContent)
@@ -450,26 +473,26 @@ func TestAlertAndDNSEndpoints(t *testing.T) {
 func TestWiFiAndSystemEndpoints(t *testing.T) {
 	_, owner := bootstrapped(t)
 
-	t.Run("wifi settings round trip", func(t *testing.T) {
-		before := owner.get(t, "/api/v1/wifi/settings").expect(t, http.StatusOK)
-		if before.str(t, "ssid") == "" {
+	t.Run("wifi settings are readable", func(t *testing.T) {
+		res := owner.get(t, "/api/v1/wifi/settings").expect(t, http.StatusOK)
+		if res.str(t, "ssid") == "" {
 			t.Fatal("the singleton settings row was not seeded")
-		}
-
-		res := owner.patch(t, "/api/v1/wifi/settings", map[string]any{
-			"ssid": "SecurityHub-Lab", "security_mode": "wpa3", "pmf_required": true,
-		}).expect(t, http.StatusOK)
-		if got := res.str(t, "ssid"); got != "SecurityHub-Lab" {
-			t.Errorf("got ssid %q, want SecurityHub-Lab", got)
 		}
 	})
 
-	t.Run("a combination that weakens the radio is refused", func(t *testing.T) {
-		// Requiring protected management frames while disabling them is contradictory, and WPA3
-		// mandates them.
-		owner.patch(t, "/api/v1/wifi/settings", map[string]any{
-			"pmf_enabled": false, "pmf_required": true,
-		}).expectError(t, http.StatusBadRequest, "invalid_wifi_settings")
+	t.Run("the update endpoint is not exposed", func(t *testing.T) {
+		owner.patch(t, "/api/v1/wifi/settings", map[string]any{"ssid": "SecurityHub-Lab"}).
+			expectError(t, http.StatusNotFound, "not_found")
+	})
+
+	t.Run("wifi settings report what the radio actually runs", func(t *testing.T) {
+		res := owner.get(t, "/api/v1/wifi/settings").expect(t, http.StatusOK)
+		if !res.boolAt(t, "radio.readable") {
+			t.Error("the mock radio must report itself as readable")
+		}
+		if !res.boolAt(t, "radio.in_sync") {
+			t.Error("the mock radio diverged from the record it is derived from")
+		}
 	})
 
 	t.Run("system status aggregates the mocked layer", func(t *testing.T) {
@@ -482,6 +505,21 @@ func TestWiFiAndSystemEndpoints(t *testing.T) {
 		}
 		if res.num(t, "counts.devices") == 0 {
 			t.Error("status reports no devices")
+		}
+		if got := res.str(t, "preflight.backend"); got != "mock" {
+			t.Errorf("preflight.backend = %q, want mock", got)
+		}
+		if !res.boolAt(t, "preflight.ready") {
+			t.Error("the mock backend must always report the preflight as ready")
+		}
+		if res.str(t, "host.hostname") == "" {
+			t.Error("status reports no host info")
+		}
+		if !res.boolAt(t, "detection.stats_available") {
+			t.Error("status reports no IDS stats, so an empty alert list cannot be interpreted")
+		}
+		if res.num(t, "detection.rules_loaded") == 0 {
+			t.Error("status reports 0 rules loaded against a mock engine that has a ruleset")
 		}
 	})
 

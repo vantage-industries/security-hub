@@ -18,7 +18,8 @@ func onboardingFixture(t *testing.T) (*service.OnboardingService, *service.Devic
 	device := seedTopology(t, db)
 	deps := newDeps(t, db)
 
-	classification := service.NewClassificationService(deps)
+	rec := startReconciler(t, deps)
+	classification := service.NewClassificationService(deps, rec)
 	onboarding := service.NewOnboardingService(deps, classification)
 
 	pending := func() []models.Device {
@@ -28,7 +29,7 @@ func onboardingFixture(t *testing.T) (*service.OnboardingService, *service.Devic
 		}
 		return devices
 	}
-	return onboarding, service.NewDeviceService(deps), device, pending
+	return onboarding, service.NewDeviceService(deps, rec), device, pending
 }
 
 // TestPendingQueueReflectsDecisions pins a recorded defect. Without OnboardingState a rejected
@@ -57,7 +58,7 @@ func TestRejectRevokesThePSK(t *testing.T) {
 	onboarding, devices, device, _ := onboardingFixture(t)
 	ctx := context.Background()
 
-	if _, err := devices.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := devices.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
 
@@ -65,19 +66,52 @@ func TestRejectRevokesThePSK(t *testing.T) {
 		t.Fatalf("Reject: %v", err)
 	}
 
-	reloaded, err := devices.Get(ctx, device.ID)
+	// A refused device is withdrawn, not parked in quarantine: without a credential it can never
+	// associate again, so listing it shows an operator something neither connected nor
+	// connectable that still reads as "in quarantine".
+	if _, err := devices.Get(ctx, device.ID); !errors.Is(err, service.ErrDeviceNotFound) {
+		t.Errorf("rejected device is still listed: err = %v, want ErrDeviceNotFound", err)
+	}
+}
+
+// TestRejectReleasesTheMACSoTheDeviceCanBeEnrolledAgain: DeviceMAC.MAC is globally unique, so a
+// rejection that kept the address would meet the same hardware with 409 mac_in_use — closing off
+// the second chance a rejection is supposed to leave open.
+func TestRejectReleasesTheMACSoTheDeviceCanBeEnrolledAgain(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+	settings := models.WiFiSettings{
+		ID: models.WiFiSettingsID, SSID: "VantageOS", SecurityMode: "wpa2_wpa3_mixed",
+		PMFEnabled: true, MinPSKEntropy: 20, Channel: 6, Band: "dual",
+	}
+	if err := db.Create(&settings).Error; err != nil {
+		t.Fatalf("seed wifi settings: %v", err)
+	}
+
+	deps := newDeps(t, db)
+	rec := startReconciler(t, deps)
+	classification := service.NewClassificationService(deps, rec)
+	onboarding := service.NewOnboardingService(deps, classification)
+	devices := service.NewDeviceService(deps, rec)
+	ctx := context.Background()
+
+	mac := models.DeviceMAC{DeviceID: device.ID, MAC: "5ce931abcdef", FirstSeen: time.Now().UTC()}
+	if err := repository.CreateDeviceMAC(db, &mac); err != nil {
+		t.Fatalf("record mac: %v", err)
+	}
+
+	if err := onboarding.Reject(ctx, device.ID, testActor()); err != nil {
+		t.Fatalf("Reject: %v", err)
+	}
+
+	cred, err := devices.Enroll(ctx, service.EnrollRequest{
+		DisplayName: "test camera, second attempt", MAC: "5c:e9:31:ab:cd:ef", Actor: testActor(),
+	})
 	if err != nil {
-		t.Fatalf("reload: %v", err)
+		t.Fatalf("re-enrolling rejected hardware: %v", err)
 	}
-	if reloaded.PSKID != nil {
-		t.Errorf("rejected device kept PSK %q and could reassociate", *reloaded.PSKID)
-	}
-	if reloaded.OnboardingState != models.OnboardingRejected {
-		t.Errorf("OnboardingState = %q, want rejected", reloaded.OnboardingState)
-	}
-	// A rejected device stays in quarantine rather than being moved somewhere new.
-	if reloaded.VLANID != models.VLANQuarantine {
-		t.Errorf("rejected device was moved to VLAN %d; it should stay in quarantine", reloaded.VLANID)
+	if cred.Device.ID == device.ID {
+		t.Error("re-enrolment reused the withdrawn row rather than creating a new device")
 	}
 }
 
@@ -141,7 +175,7 @@ func TestIDSQuarantinedDeviceIsNotPendingOnboarding(t *testing.T) {
 	device := seedTopology(t, db)
 	deps := newDeps(t, db)
 
-	classification := service.NewClassificationService(deps)
+	classification := newClassifier(t, deps)
 	onboarding := service.NewOnboardingService(deps, classification)
 	alerts := service.NewAlertService(deps, classification)
 	ctx := context.Background()

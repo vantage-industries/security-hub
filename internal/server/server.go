@@ -29,6 +29,11 @@ func New(cfg *config.Config, deps handlers.Deps, mw *middleware.Set, logger *slo
 	e := echo.New()
 	e.HideBanner = true
 	e.HidePort = true
+	e.IPExtractor = echo.ExtractIPFromXFFHeader(
+		echo.TrustLoopback(true),
+		echo.TrustLinkLocal(false),
+		echo.TrustPrivateNet(false),
+	)
 
 	validator, err := middleware.NewValidator()
 	if err != nil {

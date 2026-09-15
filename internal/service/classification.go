@@ -17,9 +17,12 @@ import (
 )
 
 var (
-	ErrDeviceNotFound  = errors.New("device not found")
-	ErrVLANNotFound    = errors.New("vlan not found")
-	ErrVLANNotDeployed = errors.New("vlan is not deployed")
+	ErrDeviceNotFound    = errors.New("device not found")
+	ErrVLANNotFound      = errors.New("vlan not found")
+	ErrVLANNotDeployed   = errors.New("vlan is not deployed")
+	ErrVLANNotAssignable = errors.New(
+		"vlan is not a reclassification target: the guest segment is a separate SSID on its own " +
+			"radio and carries no per-device PSK, so a device cannot be moved into it")
 	ErrInvalidRule     = errors.New("invalid firewall rule")
 	ErrNoAddressesFree = errors.New("no addresses available in the target vlan pool")
 	ErrClassMismatch   = errors.New("classification does not match the target vlan")
@@ -27,23 +30,28 @@ var (
 )
 
 type Deps struct {
-	DB       *gorm.DB
-	Audit    *auth.Appender
-	Hostapd  system.HostapdManager
-	Firewall system.FirewallRenderer
-	DHCP     system.DHCPManager
-	Ipset    system.IpsetManager
-	OUI      system.OUIResolver
-	Suricata system.SuricataReader
-	Control  system.SystemController
+	DB            *gorm.DB
+	Audit         *auth.Appender
+	Hostapd       system.HostapdManager
+	Firewall      system.FirewallRenderer
+	DHCP          system.DHCPManager
+	Windows       system.InternetWindowManager
+	OUI           system.OUIResolver
+	Suricata      system.SuricataReader
+	Resolver      system.ResolverLogReader
+	Discovery     system.DiscoveryListener
+	Control       system.SystemController
+	Preflight     system.PreflightReporter
+	Vulnerability system.VulnerabilityCatalog
 }
 
 type ClassificationService struct {
 	deps Deps
+	rec  *FirewallReconciler
 }
 
-func NewClassificationService(deps Deps) *ClassificationService {
-	return &ClassificationService{deps: deps}
+func NewClassificationService(deps Deps, rec *FirewallReconciler) *ClassificationService {
+	return &ClassificationService{deps: deps, rec: rec}
 }
 
 type ClassifyRequest struct {
@@ -62,7 +70,8 @@ type ClassifyResult struct {
 	PreviousVLAN uint
 	NewLeaseIP   string
 	RulesApplied int
-	Generation   int
+	Generation   int         // the desired generation this move bumped
+	Sync         SyncOutcome // what the reconciler managed within the wait window
 }
 
 func (s *ClassificationService) Classify(ctx context.Context, req ClassifyRequest) (ClassifyResult, error) {
@@ -102,6 +111,12 @@ func (s *ClassificationService) Classify(ctx context.Context, req ClassifyReques
 			}
 		}
 
+		if previousVLAN != tgt.vid && device.ReservedIP != nil {
+			if err := repository.ClearReservedIP(tx, device.ID); err != nil {
+				return fmt.Errorf("clear reservation: %w", err)
+			}
+		}
+
 		// 2. Leases. A device with no current lease is normal — it may never have associated — so
 		// closing nothing is not an error.
 		if err := repository.CloseCurrentLease(tx, device.ID); err != nil {
@@ -130,16 +145,14 @@ func (s *ClassificationService) Classify(ctx context.Context, req ClassifyReques
 			return err
 		}
 
-		// 4. System layer. Both calls are mocked, but their errors are honoured: if the AP cannot
-		// be told about the new VLAN, the database must not claim the device moved.
-		if device.PSKID != nil {
-			if err := s.deps.Hostapd.AssignVLAN(txCtx, *device.PSKID, tgt.vid); err != nil {
-				return fmt.Errorf("assign vlan on the access point: %w", err)
-			}
-		}
-		generation, err := s.deps.Firewall.Apply(txCtx)
+		// 4. Bump the desired generation. The transaction records intent only; the reconciler
+		// converges the firewall and the access point toward it after commit. A rollback of
+		// this transaction rolls the bump back too, so nothing is ever reconciled toward
+		// state that never committed — and no system call ever runs while the single
+		// database connection is held (SYSTEM-INTEGRATION §1).
+		generation, err := repository.BumpDesiredFirewallGeneration(tx)
 		if err != nil {
-			return fmt.Errorf("apply firewall ruleset: %w", err)
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		// 5. Audit. Inside the transaction, so a rolled-back move leaves no record claiming it
@@ -171,6 +184,15 @@ func (s *ClassificationService) Classify(ctx context.Context, req ClassifyReques
 		return ClassifyResult{}, err
 	}
 
+	// Kick strictly after commit — earlier, the reconciler would race a still-open write
+	// transaction for the single connection. The wait lives here rather than in the handler
+	// so onboarding, quarantine release and IDS auto-quarantine stay on this identical flow;
+	// callers that do not care simply ignore Sync.
+	s.rec.Kick()
+	waitCtx, cancel := context.WithTimeout(ctx, s.rec.cfg.Wait)
+	result.Sync = s.rec.AwaitApplied(waitCtx, result.Generation)
+	cancel()
+
 	// Reload outside the transaction so the caller sees committed state with relations attached,
 	// rather than the pre-update struct the flow was working from.
 	device, err := repository.GetDevice(s.deps.DB.WithContext(ctx), req.DeviceID)
@@ -196,6 +218,9 @@ func (s *ClassificationService) resolveTarget(tx *gorm.DB, req ClassifyRequest) 
 	}
 	if !vlan.IsDeployed {
 		return target{}, ErrVLANNotDeployed
+	}
+	if !models.VLANAssignable(req.TargetVLANID) {
+		return target{}, ErrVLANNotAssignable
 	}
 
 	class, ok := models.ClassificationForVLAN(req.TargetVLANID)

@@ -11,6 +11,7 @@ type Permission string
 
 const (
 	PermDeviceRead      Permission = "device:read"
+	PermDeviceEnroll    Permission = "device:enroll"
 	PermDeviceUpdate    Permission = "device:update"
 	PermDeviceClassify  Permission = "device:classify"
 	PermDeviceDelete    Permission = "device:delete"
@@ -39,12 +40,18 @@ const (
 	PermQuarantineRead    Permission = "quarantine:read"
 	PermQuarantineRelease Permission = "quarantine:release"
 
+	PermCVERead    Permission = "cve:read"
+	PermCVEScan    Permission = "cve:scan"
+	PermCVEAck     Permission = "cve:acknowledge"
+	PermCVEDismiss Permission = "cve:dismiss"
+
 	PermDNSRead  Permission = "dns:read"
 	PermDNSTrust Permission = "dns:trust"
 	PermDNSBlock Permission = "dns:block"
 
-	PermWiFiRead   Permission = "wifi:read"
-	PermWiFiUpdate Permission = "wifi:update"
+	PermWiFiRead            Permission = "wifi:read"
+	PermWiFiUpdate          Permission = "wifi:update"
+	PermWiFiGuestSecretRead Permission = "wifi:guest_secret:read"
 
 	PermSystemRead         Permission = "system:read"
 	PermSystemReboot       Permission = "system:reboot"
@@ -69,6 +76,7 @@ var readPermissions = []Permission{
 	PermDNSRead,
 	PermWiFiRead,
 	PermSystemRead,
+	PermCVERead,
 }
 
 var operatorPermissions = []Permission{
@@ -79,10 +87,14 @@ var operatorPermissions = []Permission{
 	PermQuarantineRelease,
 	PermDNSTrust,
 	PermDNSBlock,
+	PermWiFiGuestSecretRead,
+	PermCVEScan,
+	PermCVEAck,
 }
 
 var adminPermissions = []Permission{
 	PermDeviceDelete,
+	PermDeviceEnroll,
 	PermDevicePSKRotate,
 	PermDevicePSKRevoke,
 	PermDeviceStaticIP,
@@ -93,6 +105,7 @@ var adminPermissions = []Permission{
 	PermFirewallApply,
 	PermWiFiUpdate,
 	PermAlertFalsePos,
+	PermCVEDismiss,
 	PermUserRead,
 	PermSessionReadAll,
 	PermAuditRead,

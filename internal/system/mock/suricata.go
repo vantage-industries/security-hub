@@ -2,23 +2,45 @@ package mock
 
 import (
 	"context"
-	"fmt"
+	"sync"
 	"time"
 
 	"security-hub/internal/system"
 )
 
-// SuricataReader is the mock system.SuricataReader. It never reads /var/log/suricata/ or parses
-// real EVE JSON; RecentEvents hands back opaque synthetic payloads, matching the
-// contract that real events are opaque too until a later parser exists.
-type SuricataReader struct{}
+const mockRulesLoaded = 24817
 
-// NewSuricataReader builds a SuricataReader.
-func NewSuricataReader() *SuricataReader { return &SuricataReader{} }
+const mockPacketsDecoded = 184023
+
+type SuricataReader struct {
+	mu     sync.Mutex
+	events []system.RawEvent
+	stats  system.IDSStats
+}
+
+func NewSuricataReader() *SuricataReader {
+	return &SuricataReader{stats: system.IDSStats{
+		At:              time.Now().UTC(),
+		Available:       true,
+		RulesLoaded:     mockRulesLoaded,
+		PacketsCaptured: mockPacketsDecoded,
+	}}
+}
 
 var _ system.SuricataReader = (*SuricataReader)(nil)
 
-// Status returns a plausible "everything is fine" service status.
+func (r *SuricataReader) Publish(events ...system.RawEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, events...)
+}
+
+func (r *SuricataReader) SetStats(stats system.IDSStats) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stats = stats
+}
+
 func (r *SuricataReader) Status(ctx context.Context) (system.ServiceStatus, error) {
 	// TODO(system): query suricatasc (or systemctl show) for the real running/enabled state and
 	// version.
@@ -33,27 +55,42 @@ func (r *SuricataReader) Status(ctx context.Context) (system.ServiceStatus, erro
 	}, nil
 }
 
-// RecentEvents returns up to limit synthetic raw events, most recent first. since is accepted for
-// interface conformance and to mirror what a real tail-and-filter implementation would take.
+func (r *SuricataReader) Stats(ctx context.Context) (system.IDSStats, error) {
+	// TODO(system): read the newest stats record out of eve.json.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stats, nil
+}
 func (r *SuricataReader) RecentEvents(ctx context.Context, since time.Time, limit int) ([]system.RawEvent, error) {
 	// TODO(system): tail and parse /var/log/suricata/eve.json, filtering by since and limit.
-	// Parsing real EVE JSON is out of scope this phase; RawEvent exists so a
-	// later parser has somewhere to land the opaque payload without touching this interface.
-	if limit <= 0 {
-		limit = 5
-	}
-	if limit > 20 {
-		limit = 20
-	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
-	now := time.Now().UTC()
-	events := make([]system.RawEvent, 0, limit)
-	for i := 0; i < limit; i++ {
-		events = append(events, system.RawEvent{
-			Timestamp: now.Add(-time.Duration(i) * time.Minute),
-			EventType: "alert",
-			Payload:   fmt.Sprintf(`{"event_type":"alert","mock":true,"seq":%d}`, i),
-		})
+	out := make([]system.RawEvent, 0, len(r.events))
+	for _, e := range r.events {
+		if e.Timestamp.After(since) {
+			out = append(out, e)
+		}
 	}
-	return events, nil
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
+func (r *SuricataReader) RecentTelemetry(ctx context.Context, since time.Time, limit int) ([]system.RawEvent, error) {
+	// TODO(system): tail eve.json for tls and http records.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	out := make([]system.RawEvent, 0)
+	for _, e := range r.events {
+		if (e.EventType == "tls" || e.EventType == "http") && e.Timestamp.After(since) {
+			out = append(out, e)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
 }

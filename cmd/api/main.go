@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,18 +18,20 @@ import (
 	"security-hub/internal/database"
 	"security-hub/internal/handlers"
 	"security-hub/internal/middleware"
+	"security-hub/internal/models"
 	"security-hub/internal/seed"
 	"security-hub/internal/server"
 	"security-hub/internal/service"
-	"security-hub/internal/system/mock"
+	"security-hub/internal/system"
+	"security-hub/internal/system/backend"
 )
 
 // version is stamped into GET /system/status.
 // TODO(migrations): set from build metadata (-ldflags) once there is a release pipeline.
-const version = "0.3.0-mockup"
+const version = "0.9.0"
 
 //	@title SecurityHub API
-//	@version 0.2.0-mockup
+//	@version 0.8.0
 //	@description Central security node for IoT networks: router, access point and IDS/IPS in one appliance.
 //	@description Devices are identified by a per-device PSK rather than a MAC address, land in the
 //	@description quarantine VLAN first, and are then classified into a target segment. The database is the
@@ -85,10 +88,17 @@ const version = "0.3.0-mockup"
 //	@tag.description Detection events.
 //	@tag.name quarantine
 //	@tag.description Devices in the quarantine VLAN, however they got there.
+//	@tag.name cve
+//	@tag.description Publicly known vulnerabilities matched to devices. The appliance's only outbound
+//	@tag.description connection. A finding is a vendor-and-model keyword match against a public catalogue,
+//	@tag.description with no firmware version in it, so it reports exposure rather than proving it — and
+//	@tag.description nothing here ever moves a device between segments.
 //	@tag.name dns
 //	@tag.description Observed domains per device.
 //	@tag.name wifi
-//	@tag.description Radio configuration. There is exactly one SSID by design.
+//	@tag.description Radio configuration. One SSID carries every classified segment, because a device is moved
+//	@tag.description between segments by changing the VLAN its PSK maps to. A separate guest-only SSID on its own
+//	@tag.description radio is the single approved exception; it is never a reclassification target.
 //	@tag.name system
 //	@tag.description Appliance status, OUI lookup and whole-appliance operations.
 
@@ -111,6 +121,15 @@ func main() {
 	}
 }
 
+func checkSecrets(secrets system.SecretProvider) error {
+	for _, purpose := range []string{system.PurposeCSRFSigning, system.PurposeTOTPEncryption} {
+		if _, err := secrets.DeviceKey(context.Background(), purpose); err != nil {
+			return fmt.Errorf("secret provider is not usable for %q: %w", purpose, err)
+		}
+	}
+	return nil
+}
+
 func run() error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -128,48 +147,147 @@ func run() error {
 		return err
 	}
 
-	secrets := mock.NewSecretProvider(cfg.Secrets.DeviceKey)
-	deps := service.Deps{
-		DB:       db,
-		Audit:    auth.NewAppender(),
-		Hostapd:  mock.NewHostapdManager(),
-		Firewall: mock.NewFirewallRenderer(db),
-		DHCP:     mock.NewDHCPManager(),
-		Ipset:    mock.NewIpsetManager(),
-		OUI:      mock.NewOUIResolver(db),
-		Suricata: mock.NewSuricataReader(),
-		Control:  mock.NewSystemController(hostname()),
+	if err := seed.Run(context.Background(), db); err != nil {
+		return err
+	}
+	if err := seed.MaterializeSeedRules(context.Background(), db); err != nil {
+		return err
+	}
+	if err := seed.BackfillVLANTopology(context.Background(), db); err != nil {
+		return err
+	}
+	if err := seed.MigrateLegacyAddressing(context.Background(), db); err != nil {
+		return err
+	}
+	if err := seed.MigrateOnboardingSSID(context.Background(), db); err != nil {
+		return err
+	}
+	if err := service.RescoreLegacyFingerprints(context.Background(), db); err != nil {
+		return err
 	}
 
-	sessions := auth.NewSessionManager(secrets,
-		cfg.Auth.SessionIdleMinutes, cfg.Auth.SessionAbsoluteHours)
-	totp := auth.NewTOTPManager(secrets)
+	managementIface, err := database.VLANInterface(db, cfg.Network.ManagementVLAN)
+	if err != nil {
+		slog.Warn("could not resolve the management VLAN's interface; "+
+			"the rendered ruleset will admit management only over the out-of-band path",
+			"vlan", cfg.Network.ManagementVLAN, "error", err)
+	}
 
-	classification := service.NewClassificationService(deps)
+	sys, err := backend.New(cfg.System.Backend, backend.Options{
+		DB:        db,
+		DeviceKey: cfg.Secrets.DeviceKey,
+		Hostname:  hostname(),
+		Network:   cfg.Network,
+		Paths:     cfg.System.Paths,
+		DBPath:    cfg.Database.Path,
+		Version:   version,
+
+		HostapdInterface:      cfg.System.HostapdInterface,
+		HostapdGuestInterface: cfg.System.HostapdGuestInterface,
+		NftFamily:             cfg.System.NftFamily,
+		NftTable:              cfg.System.NftTable,
+
+		ManagementVLANInterface: managementIface,
+		FirewallGenerationDir:   cfg.System.FirewallGenerationDir,
+		FirewallConfirmWindow:   cfg.System.FirewallConfirmWindow(),
+		RetireNftFamily:         cfg.System.RetireNftFamily,
+		RetireNftTable:          cfg.System.RetireNftTable,
+		CVE:                     cfg.CVE,
+	})
+	if err != nil {
+		return err
+	}
+
+	slog.Info("system backend resolved",
+		"backend", cfg.System.Backend,
+		"hostapd_psk_file", cfg.System.Paths.HostapdPSKFile,
+		"dnsmasq_reservations", cfg.System.Paths.DnsmasqReservations,
+		"dnsmasq_blocklist", cfg.System.Paths.DnsmasqBlocklist,
+		"dnsmasq_leases", cfg.System.Paths.DnsmasqLeases,
+		"hostapd_control", cfg.System.Paths.HostapdControl,
+		"config_file", cfg.SourceFile)
+
+	if err := checkSecrets(sys.Secrets); err != nil {
+		return err
+	}
+
+	if err := service.AdoptRadioSettings(context.Background(), db, sys.Hostapd); err != nil {
+		slog.Warn("could not reconcile the recorded radio settings with hostapd's config",
+			"error", err)
+	}
+
+	deps := service.Deps{
+		DB:            db,
+		Audit:         auth.NewAppender(),
+		Hostapd:       sys.Hostapd,
+		Firewall:      sys.Firewall,
+		DHCP:          sys.DHCP,
+		Windows:       sys.Windows,
+		OUI:           sys.OUI,
+		Suricata:      sys.Suricata,
+		Resolver:      sys.Resolver,
+		Discovery:     sys.Discovery,
+		Control:       sys.Control,
+		Preflight:     sys.Preflight,
+		Vulnerability: sys.Vulnerability,
+	}
+
+	sessions := auth.NewSessionManager(sys.Secrets,
+		cfg.Auth.SessionIdleMinutes, cfg.Auth.SessionAbsoluteHours)
+	totp := auth.NewTOTPManager(sys.Secrets)
+
+	rec := service.NewFirewallReconciler(deps, service.ReconcilerConfig{
+		Wait:     cfg.System.ReconcileWait(),
+		Interval: cfg.System.ReconcileInterval(),
+	})
+	obs := service.NewDeviceObserver(deps, service.ObserverConfig{
+		Interval: cfg.System.ObserveInterval(),
+	})
+
+	classification := service.NewClassificationService(deps, rec)
+	alerts := service.NewAlertService(deps, classification)
+	ids := service.NewIDSObserver(deps, alerts, service.IDSConfig{
+		Interval:           cfg.IDS.PollInterval(),
+		Lookback:           cfg.IDS.Lookback(),
+		MaxEvents:          cfg.IDS.MaxEventsPerPass,
+		AutoQuarantine:     cfg.IDS.AutoQuarantine,
+		QuarantineSeverity: models.Severity(cfg.IDS.QuarantineAtOr),
+	})
 	authSvc := service.NewAuthService(deps, sessions, totp, cfg.Auth)
 	setupSvc := service.NewSetupService(deps, cfg.Auth)
+
+	vulnerability := service.NewVulnerabilityService(deps, service.VulnerabilityConfig{
+		Enabled:    cfg.CVE.Enabled && cfg.CVE.Source != config.CVESourceNone,
+		MaxResults: cfg.CVE.MaxResultsPerDevice,
+		MinCVSS:    cfg.CVE.MinCVSS,
+	})
+	sweepInterval := time.Duration(0)
+	if cfg.CVE.SweepEnabled() {
+		sweepInterval = cfg.CVE.RefreshInterval()
+	}
+	cveSweep := service.NewCVEScanner(deps, vulnerability, service.CVEScannerConfig{
+		Interval: sweepInterval,
+		Batch:    cfg.CVE.SweepBatch,
+		Stale:    cfg.CVE.RefreshInterval(),
+	})
 
 	handlerDeps := handlers.Deps{
 		Config:         cfg,
 		Auth:           authSvc,
 		Setup:          setupSvc,
 		User:           service.NewUserService(deps, cfg.Auth),
-		Device:         service.NewDeviceService(deps),
+		Device:         service.NewDeviceService(deps, rec),
 		Classification: classification,
 		Onboarding:     service.NewOnboardingService(deps, classification),
-		Firewall:       service.NewFirewallService(deps),
-		Alert:          service.NewAlertService(deps, classification),
-		DNS:            service.NewDNSService(deps),
-		Network:        service.NewNetworkService(deps),
+		Firewall:       service.NewFirewallService(deps, rec),
+		Alert:          alerts,
+		DNS:            service.NewDNSService(deps, rec),
+		Network:        service.NewNetworkService(deps, rec),
 		Audit:          service.NewAuditService(deps),
-		System:         service.NewSystemService(deps, cfg.Database.Path, version),
-	}
-
-	if err := seed.Run(context.Background(), db); err != nil {
-		return err
-	}
-	if err := seed.MaterializeSeedRules(context.Background(), db); err != nil {
-		return err
+		Vulnerability:  vulnerability,
+		CVEScanner:     cveSweep,
+		System: service.NewSystemService(deps, cfg.Database.Path, version).
+			WithObserver(obs).WithIDSObserver(ids).WithVulnerability(vulnerability, cveSweep),
 	}
 
 	token, err := setupSvc.EnsureSetupToken(context.Background())
@@ -183,12 +301,31 @@ func run() error {
 		return err
 	}
 
-	return serve(srv, cfg)
+	return serve(srv, cfg, rec, obs, ids, cveSweep)
 }
 
-func serve(srv *server.Server, cfg *config.Config) error {
+func serve(srv *server.Server, cfg *config.Config,
+	rec *service.FirewallReconciler, obs *service.DeviceObserver, ids *service.IDSObserver,
+	cve *service.CVEScanner,
+) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	if err := rec.Start(ctx); err != nil {
+		return err
+	}
+
+	if err := obs.Start(ctx); err != nil {
+		return err
+	}
+
+	if err := ids.Start(ctx); err != nil {
+		return err
+	}
+
+	if err := cve.Start(ctx); err != nil {
+		return err
+	}
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -211,6 +348,18 @@ func serve(srv *server.Server, cfg *config.Config) error {
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return err
+	}
+	if err := rec.Stop(shutdownCtx); err != nil {
+		slog.Warn("reconciler did not stop cleanly", "error", err)
+	}
+	if err := obs.Stop(shutdownCtx); err != nil {
+		slog.Warn("observer did not stop cleanly", "error", err)
+	}
+	if err := ids.Stop(shutdownCtx); err != nil {
+		slog.Warn("ids observer did not stop cleanly", "error", err)
+	}
+	if err := cve.Stop(shutdownCtx); err != nil {
+		slog.Warn("cve sweep did not stop cleanly", "error", err)
 	}
 	slog.Info("graceful shutdown complete")
 	return nil

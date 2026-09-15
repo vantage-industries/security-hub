@@ -3,6 +3,7 @@ package dto
 import (
 	"security-hub/internal/models"
 	"security-hub/internal/service"
+	"security-hub/internal/system"
 )
 
 type VLAN struct {
@@ -211,39 +212,172 @@ func NewDeviations(d service.Deviations) DeviationsResponse {
 	return out
 }
 
+// FirewallSync reports what the reconciler managed within a handler's wait window: "applied"
+// when convergence completed, "pending" when it is still running, "failed" with the error when
+// the attempt broke. GET /firewall/status is the poll target for the last two.
+type FirewallSync struct {
+	Status            string `json:"status"` // applied|pending|failed
+	AppliedGeneration int    `json:"applied_generation"`
+	Error             string `json:"error,omitempty"`
+}
+
+func NewFirewallSync(s service.SyncOutcome) FirewallSync {
+	return FirewallSync{
+		Status:            string(s.Status),
+		AppliedGeneration: s.AppliedGeneration,
+		Error:             s.Error,
+	}
+}
+
 type ApplyFirewallResponse struct {
-	Generation int `json:"generation"`
+	Generation int          `json:"generation"` // the desired generation this apply recorded
+	Sync       FirewallSync `json:"sync"`
 }
 type RollbackRequest struct {
 	Generation int `json:"generation" validate:"required,gte=1"`
 }
 
+type FirewallStatusResponse struct {
+	DesiredGeneration int     `json:"desired_generation"`
+	AppliedGeneration int     `json:"applied_generation"`
+	InSync            bool    `json:"in_sync"`
+	RollbackHold      bool    `json:"rollback_hold"`
+	LastAppliedAt     *string `json:"last_applied_at"` // RFC3339 UTC
+	LastAttemptAt     *string `json:"last_attempt_at"`
+	LastError         string  `json:"last_error,omitempty"`
+	LastErrorAt       *string `json:"last_error_at,omitempty"`
+}
+
+func NewFirewallStatus(s service.FirewallSyncStatus) FirewallStatusResponse {
+	return FirewallStatusResponse{
+		DesiredGeneration: s.DesiredGeneration,
+		AppliedGeneration: s.AppliedGeneration,
+		InSync:            s.InSync,
+		RollbackHold:      s.RollbackHold,
+		LastAppliedAt:     TimestampPtr(s.LastAppliedAt),
+		LastAttemptAt:     TimestampPtr(s.LastAttemptAt),
+		LastError:         s.LastError,
+		LastErrorAt:       TimestampPtr(s.LastErrorAt),
+	}
+}
+
 type WiFiSettings struct {
-	SSID          string `json:"ssid"`
-	SecurityMode  string `json:"security_mode"`
-	PMFEnabled    bool   `json:"pmf_enabled"`
-	PMFRequired   bool   `json:"pmf_required"`
-	MinPSKEntropy int    `json:"min_psk_entropy"`
-	Channel       int    `json:"channel"`
-	Band          string `json:"band"`
-	UpdatedAt     string `json:"updated_at"`
+	SSID            string     `json:"ssid"`
+	SecurityMode    string     `json:"security_mode"`
+	PMFEnabled      bool       `json:"pmf_enabled"`
+	PMFRequired     bool       `json:"pmf_required"`
+	MinPSKEntropy   int        `json:"min_psk_entropy"`
+	DevicePSKLength int        `json:"device_psk_length"`
+	Channel         int        `json:"channel"`
+	Band            string     `json:"band"`
+	UpdatedAt       string     `json:"updated_at"`
+	ReadOnlyFields  []string   `json:"read_only_fields"`
+	Radio           *WiFiRadio `json:"radio"`
+	GuestRadio      *WiFiRadio `json:"guest_radio"`
+}
+
+type WiFiRadio struct {
+	Interface    string   `json:"interface"`
+	ConfigPath   string   `json:"config_path"`
+	Readable     bool     `json:"readable"`
+	Unreadable   string   `json:"unreadable,omitempty"`
+	SSID         string   `json:"ssid"`
+	SecurityMode string   `json:"security_mode"`
+	PMFEnabled   bool     `json:"pmf_enabled"`
+	PMFRequired  bool     `json:"pmf_required"`
+	Channel      int      `json:"channel"`
+	Band         string   `json:"band"`
+	InSync       bool     `json:"in_sync"`
+	Divergent    []string `json:"divergent_fields"`
 }
 
 func NewWiFiSettings(w models.WiFiSettings) WiFiSettings {
 	return WiFiSettings{
 		SSID: w.SSID, SecurityMode: w.SecurityMode,
 		PMFEnabled: w.PMFEnabled, PMFRequired: w.PMFRequired,
-		MinPSKEntropy: w.MinPSKEntropy, Channel: w.Channel, Band: w.Band,
-		UpdatedAt: Timestamp(w.UpdatedAt),
+		MinPSKEntropy: w.MinPSKEntropy, DevicePSKLength: w.DevicePSKLength,
+		Channel: w.Channel, Band: w.Band,
+		UpdatedAt:      Timestamp(w.UpdatedAt),
+		ReadOnlyFields: service.RadioReadOnlyFields(),
 	}
 }
 
+func NewWiFiReport(r service.WiFiReport) WiFiSettings {
+	out := NewWiFiSettings(r.Recorded)
+	divergent := r.Divergent
+	if divergent == nil {
+		divergent = []string{}
+	}
+	out.Radio = newWiFiRadio(r.Radio)
+	out.Radio.InSync, out.Radio.Divergent = r.Radio.Readable && len(r.Divergent) == 0, divergent
+
+	out.GuestRadio = newWiFiRadio(r.GuestRadio)
+	out.GuestRadio.InSync, out.GuestRadio.Divergent = r.GuestRadio.Readable, []string{}
+	return out
+}
+
+func newWiFiRadio(r system.RadioSettings) *WiFiRadio {
+	return &WiFiRadio{
+		Interface: r.Interface, ConfigPath: r.ConfigPath,
+		Readable: r.Readable, Unreadable: r.Unreadable,
+		SSID: r.SSID, SecurityMode: r.SecurityMode,
+		PMFEnabled: r.PMFEnabled, PMFRequired: r.PMFRequired,
+		Channel: r.Channel, Band: r.Band,
+	}
+}
+
+type GuestCredential struct {
+	SSID       string `json:"ssid"`
+	Passphrase string `json:"passphrase"`
+	QRPayload  string `json:"wifi_qr_payload"`
+	ConfigPath string `json:"config_path,omitempty"`
+}
+
+func NewGuestCredential(c service.GuestCredentialResult) GuestCredential {
+	return GuestCredential{
+		SSID: c.SSID, Passphrase: c.Passphrase,
+		QRPayload: c.QRPayload, ConfigPath: c.ConfigPath,
+	}
+}
+
+type GuestClient struct {
+	MAC        string `json:"mac"`
+	IPAddress  string `json:"ip_address"`
+	Hostname   string `json:"hostname,omitempty"`
+	Vendor     string `json:"vendor,omitempty"`
+	Randomized bool   `json:"is_randomized_mac"`
+	LeaseStart string `json:"lease_start"`
+	LeaseEnd   string `json:"lease_end,omitempty"`
+	IsStatic   bool   `json:"is_static"`
+}
+
+func NewGuestClient(c service.GuestClient) GuestClient {
+	out := GuestClient{
+		MAC: models.FormatMAC(c.MAC), IPAddress: c.IPAddress, Hostname: c.Hostname,
+		Vendor: c.Vendor, Randomized: c.Randomized, IsStatic: c.IsStatic,
+		LeaseStart: Timestamp(c.LeaseStart),
+	}
+	if !c.LeaseEnd.IsZero() {
+		out.LeaseEnd = Timestamp(c.LeaseEnd)
+	}
+	return out
+}
+
+func NewGuestClients(cs []service.GuestClient) []GuestClient {
+	out := make([]GuestClient, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, NewGuestClient(c))
+	}
+	return out
+}
+
 type UpdateWiFiRequest struct {
-	SSID          *string `json:"ssid" validate:"omitempty,min=1,max=32"`
-	SecurityMode  *string `json:"security_mode" validate:"omitempty,oneof=wpa2 wpa3 wpa2_wpa3_mixed"`
-	PMFEnabled    *bool   `json:"pmf_enabled"`
-	PMFRequired   *bool   `json:"pmf_required"`
-	MinPSKEntropy *int    `json:"min_psk_entropy" validate:"omitempty,gte=8,lte=63"`
-	Channel       *int    `json:"channel" validate:"omitempty,gte=0,lte=196"`
-	Band          *string `json:"band" validate:"omitempty,oneof=2_4 5 dual"`
+	SSID            *string `json:"ssid" validate:"omitempty,min=1,max=32"`
+	MinPSKEntropy   *int    `json:"min_psk_entropy" validate:"omitempty,gte=8,lte=63"`
+	DevicePSKLength *int    `json:"device_psk_length" validate:"omitempty,gte=8,lte=63"`
+	SecurityMode    *string `json:"security_mode"`
+	PMFEnabled      *bool   `json:"pmf_enabled"`
+	PMFRequired     *bool   `json:"pmf_required"`
+	Channel         *int    `json:"channel"`
+	Band            *string `json:"band"`
 }

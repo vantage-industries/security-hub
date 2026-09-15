@@ -1,0 +1,10 @@
+/var/log/suricata/*.log /var/log/suricata/*.json {
+    daily
+    rotate 7
+    maxsize 50M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}

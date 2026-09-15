@@ -1,0 +1,12 @@
+# copytruncate, not create + HUP: SIGHUP does not make dnsmasq reopen its log, so after a rename it
+# kept writing into dnsmasq.log.1 and the resolver observer read an empty file. Truncating in place
+# keeps the inode, and with it the securityhub group the API reads through.
+/var/log/dnsmasq.log {
+    weekly
+    rotate 4
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,14 +45,49 @@ func newServiceDB(t *testing.T) *gorm.DB {
 func newDeps(t *testing.T, db *gorm.DB) service.Deps {
 	t.Helper()
 	return service.Deps{
-		DB:       db,
-		Audit:    auth.NewAppender(),
-		Hostapd:  mock.NewHostapdManager(),
-		Firewall: mock.NewFirewallRenderer(db),
-		DHCP:     mock.NewDHCPManager(),
-		Ipset:    mock.NewIpsetManager(),
-		OUI:      mock.NewOUIResolver(db),
+		DB:      db,
+		Audit:   auth.NewAppender(),
+		Hostapd: mock.NewHostapdManager(db),
+		Firewall: mock.NewFirewallRenderer(db, mock.FirewallOptions{
+			WANInterface: "eth0", DNSInterception: true,
+			ManagementInterfaces:    []string{"tailscale0"},
+			ManagementVLANInterface: "br-vlan10", ManagementPorts: []int{22, 443},
+		}),
+		DHCP:    mock.NewDHCPManager(db),
+		Windows: mock.NewInternetWindowManager(),
+		OUI:     mock.NewOUIResolver(db),
 	}
+}
+
+// startReconciler runs a real reconciler with test-sized timings: a fast tick and a 10ms
+// backoff so retry paths converge inside the test deadline instead of the production 30s.
+func startReconciler(t *testing.T, deps service.Deps) *service.FirewallReconciler {
+	t.Helper()
+	rec := service.NewFirewallReconciler(deps, service.ReconcilerConfig{
+		Wait:     2 * time.Second,
+		Interval: 50 * time.Millisecond,
+		Backoff:  []time.Duration{10 * time.Millisecond},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := rec.Start(ctx); err != nil {
+		cancel()
+		t.Fatalf("start reconciler: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		stopCtx, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		if err := rec.Stop(stopCtx); err != nil {
+			t.Errorf("stop reconciler: %v", err)
+		}
+	})
+	return rec
+}
+
+// newClassifier is the common construction: deps, a running reconciler, the service.
+func newClassifier(t *testing.T, deps service.Deps) *service.ClassificationService {
+	t.Helper()
+	return service.NewClassificationService(deps, startReconciler(t, deps))
 }
 
 // seedTopology creates the quarantine and IoT VLANs, a profile with rules on the IoT VLAN, and one
@@ -73,19 +109,21 @@ func seedTopology(t *testing.T, db *gorm.DB) models.Device {
 
 	quarantine := models.VLAN{
 		VID: models.VLANQuarantine, Name: "quarantine", DisplayName: "Quarantine",
-		SubnetCIDR: "10.0.5.0/24", GatewayIP: "10.0.5.1",
-		DHCPPoolStart: "10.0.5.100", DHCPPoolEnd: "10.0.5.200", IsDeployed: true,
+		SubnetCIDR: "192.168.5.0/24", GatewayIP: "192.168.5.1",
+		DHCPPoolStart: "192.168.5.100", DHCPPoolEnd: "192.168.5.200", IsDeployed: true,
+		InterfaceName: "br-vlan5",
 	}
 	iot := models.VLAN{
 		VID: models.VLANIoT, Name: "iot", DisplayName: "IoT",
-		SubnetCIDR: "10.0.50.0/24", GatewayIP: "10.0.50.1",
-		DHCPPoolStart: "10.0.50.100", DHCPPoolEnd: "10.0.50.200",
+		SubnetCIDR: "192.168.50.0/24", GatewayIP: "192.168.50.1",
+		DHCPPoolStart: "192.168.50.100", DHCPPoolEnd: "192.168.50.200",
 		PolicyProfileID: &profile.ID, IsDeployed: true,
+		InterfaceName: "br-vlan50", IDSInspected: true,
 	}
 	// VLAN 99 is reserved and must never accept a device.
 	management := models.VLAN{
 		VID: models.VLANManagement, Name: "management", DisplayName: "Management",
-		SubnetCIDR: "10.0.99.0/24", GatewayIP: "10.0.99.1", IsDeployed: false,
+		SubnetCIDR: "192.168.99.0/24", GatewayIP: "192.168.99.1", IsDeployed: false,
 	}
 	for _, v := range []models.VLAN{quarantine, iot, management} {
 		if err := db.Create(&v).Error; err != nil {
@@ -113,7 +151,7 @@ func seedTopology(t *testing.T, db *gorm.DB) models.Device {
 	}
 
 	lease := models.IPLease{
-		DeviceID: device.ID, MAC: mac.MAC, IPAddress: "10.0.5.100",
+		DeviceID: device.ID, MAC: mac.MAC, IPAddress: "192.168.5.100",
 		VLANID: models.VLANQuarantine, IsCurrent: true, LeaseStart: time.Now().UTC().Add(-time.Hour),
 	}
 	if err := db.Create(&lease).Error; err != nil {
@@ -124,7 +162,7 @@ func seedTopology(t *testing.T, db *gorm.DB) models.Device {
 
 func testActor() auth.Actor {
 	id := "user-owner"
-	return auth.Actor{UserID: &id, Username: "owner", Role: string(models.RoleOwner), IPAddress: "10.0.10.5"}
+	return auth.Actor{UserID: &id, Username: "owner", Role: string(models.RoleOwner), IPAddress: "192.168.10.5"}
 }
 
 // classifyUnderDeadline runs Classify and fails on a hang rather than letting the suite stall.
@@ -157,7 +195,7 @@ func classifyUnderDeadline(t *testing.T, svc *service.ClassificationService, req
 func TestClassifyAppliesAllFiveSteps(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	svc := service.NewClassificationService(newDeps(t, db))
+	svc := newClassifier(t, newDeps(t, db))
 
 	name := "Kitchen Plug"
 	approved := models.OnboardingApproved
@@ -207,7 +245,7 @@ func TestClassifyAppliesAllFiveSteps(t *testing.T) {
 			if l.VLANID != models.VLANIoT {
 				t.Errorf("current lease is in VLAN %d, want %d", l.VLANID, models.VLANIoT)
 			}
-			if !strings.HasPrefix(l.IPAddress, "10.0.50.") {
+			if !strings.HasPrefix(l.IPAddress, "192.168.50.") {
 				t.Errorf("current lease IP %q is not in the IoT subnet", l.IPAddress)
 			}
 		} else {
@@ -283,7 +321,7 @@ func TestClassifyAppliesAllFiveSteps(t *testing.T) {
 func TestClassifyRejectsUndeployedVLAN(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	svc := service.NewClassificationService(newDeps(t, db))
+	svc := newClassifier(t, newDeps(t, db))
 
 	_, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
 		DeviceID: device.ID, TargetVLANID: models.VLANManagement,
@@ -304,7 +342,7 @@ func TestClassifyRejectsUndeployedVLAN(t *testing.T) {
 func TestClassifyRejectsUnknownVLANAndDevice(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	svc := service.NewClassificationService(newDeps(t, db))
+	svc := newClassifier(t, newDeps(t, db))
 
 	if _, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
 		DeviceID: device.ID, TargetVLANID: 4242, By: models.ByUser, Actor: testActor(),
@@ -324,7 +362,7 @@ func TestClassifyRejectsUnknownVLANAndDevice(t *testing.T) {
 func TestClassifyRejectsMismatchedClassification(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	svc := service.NewClassificationService(newDeps(t, db))
+	svc := newClassifier(t, newDeps(t, db))
 
 	_, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
 		DeviceID: device.ID, TargetVLANID: models.VLANIoT,
@@ -336,54 +374,125 @@ func TestClassifyRejectsMismatchedClassification(t *testing.T) {
 	}
 }
 
-// failingHostapd fails AssignVLAN, standing in for an access point that will not accept the change.
-type failingHostapd struct{ system.HostapdManager }
+// flakyHostapd fails AssignVLAN until healed, standing in for an access point that will not
+// accept the change — and then starts accepting it, so the retry path can be observed.
+type flakyHostapd struct {
+	system.HostapdManager
+	healed atomic.Bool
+}
 
-func (failingHostapd) AssignVLAN(context.Context, string, uint) error {
+func (f *flakyHostapd) SyncAssignments(ctx context.Context, assignments []system.PSKAssignment) error {
+	if f.healed.Load() {
+		return f.HostapdManager.SyncAssignments(ctx, assignments)
+	}
 	return errors.New("hostapd refused the VLAN assignment")
 }
 
-// TestClassifyRollsBackWhenSystemCallFails is the fault injection from the plan. If the AP cannot be
-// told about the move, the database must not claim the device moved — a device recorded in a segment
-// the AP has never heard of is exactly the inconsistency the single transaction exists to prevent.
-func TestClassifyRollsBackWhenSystemCallFails(t *testing.T) {
+// TestClassifyCommitsIntentWhenHostapdFails is the reconciliation model's defining property,
+// replacing the old rollback test whose premise it inverts: a refusing AP no longer aborts the
+// move. The database records intent and commits; the failure surfaces as observable drift —
+// desired ahead of applied, a named error, an audit record — and the reconciler converges the
+// moment the AP recovers. A device recorded in a segment the AP has not yet heard of is now a
+// *reported* intermediate state, not an inconsistency.
+func TestClassifyCommitsIntentWhenHostapdFails(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
 
 	deps := newDeps(t, db)
-	deps.Hostapd = failingHostapd{deps.Hostapd}
-	svc := service.NewClassificationService(deps)
+	flaky := &flakyHostapd{HostapdManager: deps.Hostapd}
+	deps.Hostapd = flaky
+	svc := service.NewClassificationService(deps, startReconciler(t, deps))
 
-	if _, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
+	result, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
 		DeviceID: device.ID, TargetVLANID: models.VLANIoT,
 		By: models.ByUser, Actor: testActor(),
-	}); err == nil {
-		t.Fatal("expected the failing system call to fail the whole transition")
+	})
+	if err != nil {
+		t.Fatalf("Classify must commit the intent even when the AP refuses: %v", err)
 	}
 
-	unmoved, err := repository.GetDevice(db, device.ID)
+	// The move itself committed.
+	moved, err := repository.GetDevice(db, device.ID)
 	if err != nil {
 		t.Fatalf("reload device: %v", err)
 	}
-	if unmoved.VLANID != models.VLANQuarantine {
-		t.Errorf("device is in VLAN %d after a rolled-back move, want %d",
-			unmoved.VLANID, models.VLANQuarantine)
-	}
-	if unmoved.Classification != models.ClassQuarantine {
-		t.Errorf("classification changed despite the rollback: %q", unmoved.Classification)
+	if moved.VLANID != models.VLANIoT {
+		t.Errorf("device is in VLAN %d, want the committed intent %d", moved.VLANID, models.VLANIoT)
 	}
 
-	leases, _, _ := repository.ListDeviceLeases(db, device.ID, 100, 0)
-	if len(leases) != 1 || !leases[0].IsCurrent || leases[0].VLANID != models.VLANQuarantine {
-		t.Errorf("lease state was not rolled back: %+v", leases)
+	// The failure is reported, not swallowed.
+	if result.Sync.Status != service.SyncFailed {
+		t.Fatalf("Sync.Status = %q, want failed", result.Sync.Status)
+	}
+	if !strings.Contains(result.Sync.Error, "hostapd") {
+		t.Errorf("Sync.Error = %q, want the hostapd phase named", result.Sync.Error)
+	}
+	state, err := repository.GetFirewallState(db)
+	if err != nil {
+		t.Fatalf("load firewall state: %v", err)
+	}
+	if state.InSync() {
+		t.Error("drift must be recorded while the AP refuses")
+	}
+	if !strings.Contains(state.LastError, "hostapd") {
+		t.Errorf("LastError = %q, want the hostapd phase named", state.LastError)
 	}
 
-	rules, _, _ := repository.ListFirewallRules(db, repository.FirewallRuleFilter{}, time.Now().UTC(), 100, 0)
-	if len(rules) != 0 {
-		t.Errorf("materialised %d firewall rules despite the rollback", len(rules))
+	// Exactly one failure record for this target — retries must not flood the chain.
+	failures := auditEntriesByAction(t, db, "firewall.apply_result")
+	if len(failures) != 1 || failures[0].Result != models.AuditFailure {
+		t.Fatalf("apply_result entries = %+v, want exactly one failure", failures)
+	}
+	if failures[0].ActorUserID != nil {
+		t.Error("the reconciler acts as the system, its audit entries carry no actor")
 	}
 
-	assertNoAuditEntries(t, db)
+	// Heal the AP; the backoff/tick converges without any new intent.
+	flaky.healed.Store(true)
+	deadline := time.Now().Add(testTimeout)
+	for {
+		state, err = repository.GetFirewallState(db)
+		if err != nil {
+			t.Fatalf("load firewall state: %v", err)
+		}
+		if state.InSync() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reconciler did not converge after the AP recovered: %+v", state)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if state.LastError != "" {
+		t.Errorf("LastError = %q after convergence, want empty", state.LastError)
+	}
+	if state.AppliedGeneration < result.Generation {
+		t.Errorf("applied %d < desired %d after convergence", state.AppliedGeneration, result.Generation)
+	}
+
+	// The recovery is marked, and the chain still verifies.
+	results := auditEntriesByAction(t, db, "firewall.apply_result")
+	var successes int
+	for _, e := range results {
+		if e.Result == models.AuditSuccess {
+			successes++
+		}
+	}
+	if successes != 1 {
+		t.Errorf("recovery success markers = %d, want exactly 1", successes)
+	}
+	if err := auth.VerifyChain(context.Background(), db); err != nil {
+		t.Errorf("audit chain broken: %v", err)
+	}
+}
+
+func auditEntriesByAction(t *testing.T, db *gorm.DB, action string) []models.AuditLog {
+	t.Helper()
+	entries, _, err := repository.ListAuditLogs(db, repository.AuditFilter{Action: action}, 100, 0)
+	if err != nil {
+		t.Fatalf("list audit for %s: %v", action, err)
+	}
+	return entries
 }
 
 // TestIDSQuarantineUsesTheSameFlow is the "do not duplicate this logic". The automatic
@@ -391,7 +500,7 @@ func TestClassifyRollsBackWhenSystemCallFails(t *testing.T) {
 func TestIDSQuarantineUsesTheSameFlow(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	svc := service.NewClassificationService(newDeps(t, db))
+	svc := newClassifier(t, newDeps(t, db))
 
 	// Admit the device first, then have the IDS pull it back into quarantine.
 	if _, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
@@ -441,7 +550,7 @@ func TestIDSQuarantineUsesTheSameFlow(t *testing.T) {
 func TestMaterializePreservesNonProfileRules(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	svc := service.NewClassificationService(newDeps(t, db))
+	svc := newClassifier(t, newDeps(t, db))
 
 	vid := models.VLANIoT
 	userRule := models.FirewallRule{
@@ -478,7 +587,7 @@ func TestMaterializePreservesNonProfileRules(t *testing.T) {
 func TestReclassifyTwiceDoesNotDuplicateProfileRules(t *testing.T) {
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	svc := service.NewClassificationService(newDeps(t, db))
+	svc := newClassifier(t, newDeps(t, db))
 
 	for i := 0; i < 3; i++ {
 		if _, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
@@ -500,7 +609,7 @@ func TestReclassifyTwiceDoesNotDuplicateProfileRules(t *testing.T) {
 func TestLeaseAddressesDoNotCollide(t *testing.T) {
 	db := newServiceDB(t)
 	first := seedTopology(t, db)
-	svc := service.NewClassificationService(newDeps(t, db))
+	svc := newClassifier(t, newDeps(t, db))
 
 	pskID := "psk-second"
 	second := models.Device{
@@ -581,4 +690,39 @@ func assertNoAuditEntries(t *testing.T, db *gorm.DB) {
 // testSecrets is the shared mock SecretProvider for tests that need session or TOTP keys.
 func testSecrets() *mock.SecretProvider {
 	return mock.NewSecretProvider("test-device-key-for-service-tests")
+}
+
+func TestClassifyDropsAReservationFromTheOldSegment(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+	svc := newClassifier(t, newDeps(t, db))
+
+	if err := repository.SetReservedIP(db, device.ID, "192.168.5.77", false); err != nil {
+		t.Fatalf("reserve ip: %v", err)
+	}
+
+	if _, err := classifyUnderDeadline(t, svc, service.ClassifyRequest{
+		DeviceID: device.ID, TargetVLANID: models.VLANIoT,
+		By: models.ByUser, Actor: testActor(),
+	}); err != nil {
+		t.Fatalf("classify: %v", err)
+	}
+
+	moved, err := repository.GetDevice(db, device.ID)
+	if err != nil {
+		t.Fatalf("reload device: %v", err)
+	}
+	if moved.ReservedIP != nil {
+		t.Errorf("reservation %q followed the device into VLAN %d", *moved.ReservedIP, moved.VLANID)
+	}
+
+	reservations, err := repository.StaticReservations(db)
+	if err != nil {
+		t.Fatalf("load reservations: %v", err)
+	}
+	for _, r := range reservations {
+		if r.IPAddress == "192.168.5.77" {
+			t.Errorf("hostsfile still offers %s to a device now in VLAN %d", r.IPAddress, moved.VLANID)
+		}
+	}
 }

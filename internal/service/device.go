@@ -17,14 +17,18 @@ import (
 
 type DeviceService struct {
 	deps Deps
+	rec  *FirewallReconciler
 }
 
-func NewDeviceService(deps Deps) *DeviceService { return &DeviceService{deps: deps} }
+func NewDeviceService(deps Deps, rec *FirewallReconciler) *DeviceService {
+	return &DeviceService{deps: deps, rec: rec}
+}
 
 var (
 	ErrIPOutsideSubnet = errors.New("address is outside the device's vlan subnet")
 	ErrIPInUse         = errors.New("address is already leased to another device")
 	ErrNoPSK           = errors.New("device has no active psk")
+	ErrNoReservation   = errors.New("device has no dhcp reservation")
 )
 
 func nowUTC() time.Time { return time.Now().UTC() }
@@ -95,62 +99,6 @@ func (s *DeviceService) Delete(ctx context.Context, id string, actor auth.Actor)
 	})
 }
 
-func (s *DeviceService) RotatePSK(ctx context.Context, deviceID string, actor auth.Actor) (string, error) {
-	var secret string
-
-	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
-		device, err := repository.GetDevice(tx, deviceID)
-		if err != nil {
-			return translateNotFound(err, ErrDeviceNotFound)
-		}
-
-		previous := device.PSKID
-		if previous != nil {
-			if err := s.revokeDevicePSK(txCtx, tx, device, "rotated"); err != nil {
-				return err
-			}
-		}
-
-		psk, pskID, err := s.deps.Hostapd.GeneratePSK(txCtx, deviceID)
-		if err != nil {
-			return fmt.Errorf("generate psk: %w", err)
-		}
-
-		record := models.DevicePSK{
-			DeviceID: deviceID, PSKID: pskID,
-			Status: models.PSKActive, CreatedAt: nowUTC(),
-		}
-		if err := repository.CreateDevicePSK(tx, &record); err != nil {
-			return fmt.Errorf("record psk: %w", err)
-		}
-		if err := repository.SetDevicePSKID(tx, deviceID, &pskID); err != nil {
-			return fmt.Errorf("point device at new psk: %w", err)
-		}
-
-		if err := s.deps.Hostapd.AssignVLAN(txCtx, pskID, device.VLANID); err != nil {
-			return fmt.Errorf("assign vlan for new psk: %w", err)
-		}
-
-		secret = psk
-		details, err := auth.CanonicalJSON(map[string]any{
-			"previous_psk_id": derefOrEmpty(previous),
-			"new_psk_id":      pskID,
-		})
-		if err != nil {
-			return err
-		}
-		_, err = s.deps.Audit.Append(txCtx, tx, auth.Entry{
-			Action: "device.psk_rotate", ResourceType: "device", ResourceID: deviceID,
-			Result: models.AuditSuccess, Details: details,
-		}.WithActor(actor))
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	return secret, nil
-}
-
 func (s *DeviceService) RevokePSK(ctx context.Context, deviceID string, actor auth.Actor) error {
 	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, deviceID)
@@ -179,7 +127,7 @@ func (s *DeviceService) RevokePSK(ctx context.Context, deviceID string, actor au
 }
 
 func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, actor auth.Actor) error {
-	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
+	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		device, err := repository.GetDevice(tx, deviceID)
 		if err != nil {
 			return translateNotFound(err, ErrDeviceNotFound)
@@ -200,12 +148,11 @@ func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, ac
 			return translateNotFound(err, ErrNoActiveLease)
 		}
 		before := lease.IPAddress
-
-		if err := repository.SetStaticIP(tx, deviceID, ip); err != nil {
-			return translateNotFound(err, ErrNoActiveLease)
+		if err := repository.SetReservedIP(tx, deviceID, ip, lease.IPAddress != ip); err != nil {
+			return translateNotFound(err, ErrDeviceNotFound)
 		}
-		if err := s.deps.DHCP.SetReservation(txCtx, lease.MAC, ip, device.VLANID); err != nil {
-			return fmt.Errorf("set dhcp reservation: %w", err)
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{"from": before, "to": ip})
@@ -218,22 +165,31 @@ func (s *DeviceService) SetStaticIP(ctx context.Context, deviceID, ip string, ac
 		}.WithActor(actor))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.rec.Kick()
+	return nil
 }
 
 func (s *DeviceService) ClearStaticIP(ctx context.Context, deviceID string, actor auth.Actor) error {
-	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
-		lease, err := repository.GetCurrentDeviceLease(tx, deviceID)
+	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
+		device, err := repository.GetDevice(tx, deviceID)
 		if err != nil {
-			return translateNotFound(err, ErrNoActiveLease)
+			return translateNotFound(err, ErrDeviceNotFound)
 		}
-		if err := repository.ClearStaticIP(tx, deviceID); err != nil {
-			return translateNotFound(err, ErrNoActiveLease)
+		if device.ReservedIP == nil {
+			return ErrNoReservation
 		}
-		if err := s.deps.DHCP.RemoveReservation(txCtx, lease.MAC); err != nil {
-			return fmt.Errorf("remove dhcp reservation: %w", err)
+		released := *device.ReservedIP
+		if err := repository.ClearReservedIP(tx, deviceID); err != nil {
+			return translateNotFound(err, ErrDeviceNotFound)
+		}
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
-		details, err := auth.CanonicalJSON(map[string]any{"released": lease.IPAddress})
+		details, err := auth.CanonicalJSON(map[string]any{"released": released})
 		if err != nil {
 			return err
 		}
@@ -243,6 +199,11 @@ func (s *DeviceService) ClearStaticIP(ctx context.Context, deviceID string, acto
 		}.WithActor(actor))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.rec.Kick()
+	return nil
 }
 
 func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string, minutes int, actor auth.Actor) (models.FirewallRule, error) {
@@ -262,7 +223,7 @@ func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string
 		id := deviceID
 		rule = models.FirewallRule{
 			Scope: models.ScopeDevice, DeviceID: &id,
-			Origin: models.OriginUser, Priority: 100,
+			Origin: models.OriginUser, Priority: PriorityInternetWindow,
 			Direction: models.DirectionEgress, DstZone: "internet",
 			DstIP: lease.IPAddress, Action: models.ActionAccept,
 			ExpiresAt: &expires, Enabled: true,
@@ -275,8 +236,8 @@ func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string
 		if err := repository.CreateFirewallRule(tx, &rule); err != nil {
 			return fmt.Errorf("create window rule: %w", err)
 		}
-		if err := s.deps.Ipset.GrantInternetWindow(txCtx, lease.IPAddress, ttl); err != nil {
-			return fmt.Errorf("grant ipset window: %w", err)
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		details, err := auth.CanonicalJSON(map[string]any{
@@ -292,23 +253,25 @@ func (s *DeviceService) GrantInternetWindow(ctx context.Context, deviceID string
 		}.WithActor(actor))
 		return err
 	})
-	return rule, err
+	if err != nil {
+		return models.FirewallRule{}, err
+	}
+	s.rec.Kick()
+	return rule, nil
 }
 
 func (s *DeviceService) RevokeInternetWindow(ctx context.Context, deviceID string, actor auth.Actor) error {
-	return database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
-		lease, leaseErr := repository.GetCurrentDeviceLease(tx, deviceID)
+	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		if err := tx.Model(&models.FirewallRule{}).
 			Where("scope = ? AND device_id = ? AND origin = ? AND expires_at IS NOT NULL AND enabled = ?",
 				models.ScopeDevice, deviceID, models.OriginUser, true).
 			Update("enabled", false).Error; err != nil {
 			return fmt.Errorf("disable window rules: %w", err)
 		}
-
-		if leaseErr == nil {
-			if err := s.deps.Ipset.RevokeInternetWindow(txCtx, lease.IPAddress); err != nil {
-				return fmt.Errorf("revoke ipset window: %w", err)
-			}
+		// Disabling the rules is the whole revocation as far as truth goes; the reconciler
+		// removes the kernel elements that no longer have a rule behind them.
+		if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+			return fmt.Errorf("bump desired firewall generation: %w", err)
 		}
 
 		_, err := s.deps.Audit.Append(txCtx, tx, auth.Entry{
@@ -317,15 +280,21 @@ func (s *DeviceService) RevokeInternetWindow(ctx context.Context, deviceID strin
 		}.WithActor(actor))
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	s.rec.Kick()
+	return nil
 }
 
 func (s *DeviceService) revokeDevicePSK(ctx context.Context, tx *gorm.DB, device models.Device, reason string) error {
 	if device.PSKID == nil {
 		return nil
 	}
-	if err := s.deps.Hostapd.RevokePSK(ctx, *device.PSKID); err != nil {
-		return fmt.Errorf("revoke psk on the access point: %w", err)
-	}
+	// The access point learns of the revocation through the reconciler, which renders the
+	// wpa_psk_file from the PSKs still active in the database: a revoked credential is simply
+	// absent from the next render. Calling hostapd here would put a file write and a daemon
+	// reload inside the caller's transaction.
 	if err := repository.RevokeDevicePSK(tx, *device.PSKID, reason, nowUTC()); err != nil &&
 		!errors.Is(err, repository.ErrNotFound) {
 		return fmt.Errorf("record psk revocation: %w", err)
@@ -344,6 +313,16 @@ func (s *DeviceService) assertAddressFree(tx *gorm.DB, vid uint, ip, exceptDevic
 		Count(&count).Error
 	if err != nil {
 		return fmt.Errorf("check address availability: %w", err)
+	}
+	if count > 0 {
+		return ErrIPInUse
+	}
+
+	err = tx.Model(&models.Device{}).
+		Where("vlan_id = ? AND reserved_ip = ? AND id <> ?", vid, ip, exceptDeviceID).
+		Count(&count).Error
+	if err != nil {
+		return fmt.Errorf("check reserved addresses: %w", err)
 	}
 	if count > 0 {
 		return ErrIPInUse

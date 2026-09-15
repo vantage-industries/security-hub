@@ -40,7 +40,7 @@ func authTestDB(t *testing.T) *gorm.DB {
 func TestIssueStoresOnlyHashes(t *testing.T) {
 	m := testSessionManager()
 
-	issued, err := m.Issue(context.Background(), "user-1", "10.0.10.5", "curl/8")
+	issued, err := m.Issue(context.Background(), "user-1", "192.168.10.5", "curl/8")
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}

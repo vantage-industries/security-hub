@@ -6,7 +6,7 @@
 environment: development
 
 server:
-  host: 0.0.0.0
+  host: 127.0.0.1
   port: 8080
   read_timeout_seconds: 15
   write_timeout_seconds: 30
@@ -17,7 +17,6 @@ database:
   path: securityhub.db
 
 cors:
-  # Exact origins only. A wildcard is invalid with credentials and must never be used.
   allowed_origins:
     - http://localhost:5173
     - http://localhost:3000
@@ -25,7 +24,6 @@ cors:
 auth:
   session_idle_minutes: 30
   session_absolute_hours: 12
-  # Constant floor for login responses, so account existence cannot be timed.
   login_timing_floor_ms: 750
   # Per-account lockout.
   lockout_threshold: 10
@@ -40,8 +38,58 @@ auth:
 audit:
   retention_days: 365
 
+system:
+  backend: mock
+  hostapd_interface: wlan1
+  hostapd_guest_interface: wlan0
+  nft_family: inet
+  nft_table: securityhub
+  retire_nft_family: ip
+  retire_nft_table: vantageos
+  firewall_generation_dir: /var/lib/securityhub/generations
+  firewall_confirm_seconds: 60
+  reconcile_wait_ms: 2000
+  reconcile_interval_seconds: 30
+  observe_interval_seconds: 15
+  paths:
+    dnsmasq_leases: /var/lib/misc/dnsmasq.leases
+    dnsmasq_reservations: /var/lib/securityhub/rendered/reservations
+    dnsmasq_blocklist: /var/lib/securityhub/rendered/blocked-domains
+    suricata_eve: /var/log/suricata/eve.json
+    dnsmasq_log: /var/log/dnsmasq.log
+    hostapd_control: /var/run/hostapd
+    hostapd_psk_file: /var/lib/securityhub/rendered/wpa-psk
+
+network:
+  wan_interface: eth0
+  dns_interception: true
+  management_interfaces:
+    - tailscale0
+  management_vlan: 10
+  management_ports:
+    - 22
+    - 443
+  ids_queue: 0
+
+ids:
+  poll_seconds: 15
+  lookback_seconds: 300
+  max_events_per_pass: 500
+  auto_quarantine: true
+  auto_quarantine_severity: critical
+
+cve:
+  enabled: true
+  source: nvd
+  nvd_base_url: https://services.nvd.nist.gov/rest/json/cves/2.0
+  # Optional. NVD works unauthenticated at 5 requests per rolling 30 seconds; a key raises that to
+  # 50 and is free from nvd.nist.gov/developers/request-an-api-key.
+  nvd_api_key: ""
+  request_timeout_seconds: 20
+  max_results_per_device: 50
+  min_cvss: 0.0
+  refresh_hours: 24
+  sweep_batch: 10
+
 secrets:
-  # Root secret for the mock SecretProvider. Every device-local key (TOTP encryption, CSRF
-  # signing) is derived from this via HKDF with a per-purpose info string.
-  # TODO(system): derive from hardware-bound storage (CPU serial or TPM) instead of config.
   device_key: "CHANGE-ME-development-only-device-key"

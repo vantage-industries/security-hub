@@ -19,7 +19,8 @@ func deviceFixture(t *testing.T) (*gorm.DB, *service.DeviceService, models.Devic
 	t.Helper()
 	db := newServiceDB(t)
 	device := seedTopology(t, db)
-	return db, service.NewDeviceService(newDeps(t, db)), device
+	deps := newDeps(t, db)
+	return db, service.NewDeviceService(deps, startReconciler(t, deps)), device
 }
 
 // TestRotatePSKNeverPersistsTheSecret is the storage discipline for the PSK path. The secret is returned
@@ -29,15 +30,21 @@ func deviceFixture(t *testing.T) (*gorm.DB, *service.DeviceService, models.Devic
 func TestRotatePSKNeverPersistsTheSecret(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 
-	secret, err := svc.RotatePSK(context.Background(), device.ID, testActor())
+	cred, err := svc.RotatePSK(context.Background(), service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()})
 	if err != nil {
 		t.Fatalf("RotatePSK: %v", err)
 	}
+	secret := cred.PSK
 	if secret == "" {
 		t.Fatal("RotatePSK returned an empty secret")
 	}
 
 	assertSecretAbsentFromDatabase(t, db, secret)
+	// The QR payload embeds the same secret, so it is the same category of data and must not have
+	// been stored either.
+	if cred.QRPayload != "" {
+		assertSecretAbsentFromDatabase(t, db, cred.QRPayload)
+	}
 
 	// The identifier, by contrast, must be recorded — otherwise RevokePSK has no argument.
 	reloaded, err := repository.GetDevice(db, device.ID)
@@ -92,12 +99,12 @@ func TestRotatePSKRetiresThePrevious(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	if _, err := svc.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := svc.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("first rotation: %v", err)
 	}
 	first, _ := repository.GetActiveDevicePSK(db, device.ID)
 
-	if _, err := svc.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := svc.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("second rotation: %v", err)
 	}
 	second, _ := repository.GetActiveDevicePSK(db, device.ID)
@@ -121,7 +128,7 @@ func TestRevokePSKLeavesNullNotEmptyString(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	if _, err := svc.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := svc.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
 	if err := svc.RevokePSK(ctx, device.ID, testActor()); err != nil {
@@ -212,19 +219,28 @@ func TestSetStaticIPValidatesSubnetAndCollision(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	if err := svc.SetStaticIP(ctx, device.ID, "10.0.99.50", testActor()); !errors.Is(err, service.ErrIPOutsideSubnet) {
+	if err := svc.SetStaticIP(ctx, device.ID, "192.168.99.50", testActor()); !errors.Is(err, service.ErrIPOutsideSubnet) {
 		t.Errorf("out-of-subnet address: got %v, want ErrIPOutsideSubnet", err)
 	}
 	if err := svc.SetStaticIP(ctx, device.ID, "not-an-ip", testActor()); !errors.Is(err, service.ErrIPOutsideSubnet) {
 		t.Errorf("malformed address: got %v, want ErrIPOutsideSubnet", err)
 	}
 
-	if err := svc.SetStaticIP(ctx, device.ID, "10.0.5.120", testActor()); err != nil {
+	if err := svc.SetStaticIP(ctx, device.ID, "192.168.5.120", testActor()); err != nil {
 		t.Fatalf("valid in-subnet address: %v", err)
 	}
+	// The reservation is recorded on the device; the lease keeps the address actually held, since
+	// dnsmasq only hands the reserved one over at the next lease.
+	reserved, err := repository.GetDevice(db, device.ID)
+	if err != nil {
+		t.Fatalf("reload device: %v", err)
+	}
+	if reserved.ReservedIP == nil || *reserved.ReservedIP != "192.168.5.120" {
+		t.Errorf("reservation not recorded: %v", reserved.ReservedIP)
+	}
 	lease, _ := repository.GetCurrentDeviceLease(db, device.ID)
-	if !lease.IsStatic || lease.IPAddress != "10.0.5.120" {
-		t.Errorf("reservation not applied: %+v", lease)
+	if lease.IPAddress == "192.168.5.120" {
+		t.Error("the lease was rewritten to the reservation; the device has not taken it up yet")
 	}
 
 	// A second device holding an address must block a duplicate reservation.
@@ -237,14 +253,14 @@ func TestSetStaticIPValidatesSubnetAndCollision(t *testing.T) {
 		t.Fatalf("create second device: %v", err)
 	}
 	otherLease := models.IPLease{
-		DeviceID: other.ID, IPAddress: "10.0.5.130", VLANID: models.VLANQuarantine,
+		DeviceID: other.ID, IPAddress: "192.168.5.130", VLANID: models.VLANQuarantine,
 		IsCurrent: true, LeaseStart: time.Now().UTC(),
 	}
 	if err := db.Create(&otherLease).Error; err != nil {
 		t.Fatalf("create second lease: %v", err)
 	}
 
-	if err := svc.SetStaticIP(ctx, device.ID, "10.0.5.130", testActor()); !errors.Is(err, service.ErrIPInUse) {
+	if err := svc.SetStaticIP(ctx, device.ID, "192.168.5.130", testActor()); !errors.Is(err, service.ErrIPInUse) {
 		t.Errorf("duplicate address: got %v, want ErrIPInUse", err)
 	}
 }
@@ -256,7 +272,7 @@ func TestUpdateDoesNotRevertTheSegment(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	classification := service.NewClassificationService(newDeps(t, db))
+	classification := newClassifier(t, newDeps(t, db))
 	if _, err := classifyUnderDeadline(t, classification, service.ClassifyRequest{
 		DeviceID: device.ID, TargetVLANID: models.VLANIoT, By: models.ByUser, Actor: testActor(),
 	}); err != nil {
@@ -286,7 +302,7 @@ func TestDeleteUnwindsEverything(t *testing.T) {
 	db, svc, device := deviceFixture(t)
 	ctx := context.Background()
 
-	if _, err := svc.RotatePSK(ctx, device.ID, testActor()); err != nil {
+	if _, err := svc.RotatePSK(ctx, service.RotatePSKRequest{DeviceID: device.ID, Actor: testActor()}); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
 	if _, err := svc.GrantInternetWindow(ctx, device.ID, 60, testActor()); err != nil {
@@ -342,7 +358,7 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 	// A closed lease from a previous segment, more recent than the current one so a query that
 	// forgets to filter on is_current would pick it up first.
 	stale := models.IPLease{
-		DeviceID: device.ID, MAC: "5ce931aabbcc", IPAddress: "10.0.50.42",
+		DeviceID: device.ID, MAC: "5ce931aabbcc", IPAddress: "192.168.50.42",
 		VLANID: models.VLANIoT, IsCurrent: false, LeaseStart: time.Now().UTC(),
 	}
 	if err := db.Create(&stale).Error; err != nil {
@@ -360,8 +376,8 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 	}
 	view := dto.NewDevice(loaded)
 
-	if view.IPAddress != "10.0.5.100" {
-		t.Errorf("IPAddress = %q, want the current lease 10.0.5.100", view.IPAddress)
+	if view.IPAddress != "192.168.5.100" {
+		t.Errorf("IPAddress = %q, want the current lease 192.168.5.100", view.IPAddress)
 	}
 	if len(view.IPAddresses) != 1 {
 		t.Fatalf("IPAddresses = %v, want exactly the current lease", view.IPAddresses)
@@ -378,12 +394,13 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 	if len(devices) != 1 {
 		t.Fatalf("List returned %d devices, want 1", len(devices))
 	}
-	if got := dto.NewDevice(devices[0]).IPAddress; got != "10.0.5.100" {
-		t.Errorf("List IPAddress = %q, want 10.0.5.100", got)
+	if got := dto.NewDevice(devices[0]).IPAddress; got != "192.168.5.100" {
+		t.Errorf("List IPAddress = %q, want 192.168.5.100", got)
 	}
 
-	// A reservation is visible as such, so the UI can distinguish it from a pool address.
-	if err := svc.SetStaticIP(ctx, device.ID, "10.0.5.50", testActor()); err != nil {
+	// A pending reservation is visible as intent without displacing the address in use: the device
+	// answers on 192.168.5.100 until dnsmasq hands over 192.168.5.50, and the view says both.
+	if err := svc.SetStaticIP(ctx, device.ID, "192.168.5.50", testActor()); err != nil {
 		t.Fatalf("set static ip: %v", err)
 	}
 	reserved, err := svc.Get(ctx, device.ID)
@@ -391,8 +408,13 @@ func TestDeviceCarriesItsCurrentAddress(t *testing.T) {
 		t.Fatalf("get after reservation: %v", err)
 	}
 	view = dto.NewDevice(reserved)
-	if view.IPAddress != "10.0.5.50" || !view.IsStaticIP {
-		t.Errorf("after reservation: IPAddress = %q, IsStaticIP = %v; want 10.0.5.50 and true",
-			view.IPAddress, view.IsStaticIP)
+	if view.IPAddress != "192.168.5.100" {
+		t.Errorf("after reservation: IPAddress = %q, want the held 192.168.5.100", view.IPAddress)
+	}
+	if view.ReservedIP != "192.168.5.50" {
+		t.Errorf("after reservation: ReservedIP = %q, want 192.168.5.50", view.ReservedIP)
+	}
+	if view.IsStaticIP {
+		t.Error("IsStaticIP is true while the reservation has not been taken up")
 	}
 }

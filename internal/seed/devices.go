@@ -17,60 +17,58 @@ func seedDevices(tx *gorm.DB) (map[string]models.Device, error) {
 	specs := []deviceSpec{
 		// VLAN 40: cameras.
 		{key: "tapo_c200", name: "Living Room Camera", vendor: "TP-Link Technologies", model: "Tapo C200",
-			vlan: models.VLANCam, mac: "5ce931a1b2c3", ip: "10.0.40.101",
+			vlan: models.VLANCam, mac: "5ce931a1b2c3", ip: "192.168.40.11",
 			firstSeen: ago(60 * 24 * time.Hour), classifiedAgo: 59 * 24 * time.Hour},
 		{key: "eufy_2k", name: "Hallway Camera", vendor: "Anker Innovations (eufy)", model: "Indoor Cam 2K",
-			vlan: models.VLANCam, mac: "8c85c1d4e5f6", ip: "10.0.40.102",
+			vlan: models.VLANCam, mac: "8c85c1d4e5f6", ip: "192.168.40.12",
 			firstSeen: ago(45 * 24 * time.Hour), classifiedAgo: 44 * 24 * time.Hour},
 
 		// VLAN 50: offline / hybrid IoT.
 		{key: "tapo_p100", name: "Kitchen Plug", vendor: "TP-Link Technologies", model: "Tapo P100",
-			vlan: models.VLANIoT, mac: "a42bb01a2b3c", ip: "10.0.50.101",
+			vlan: models.VLANIoT, mac: "a42bb01a2b3c", ip: "192.168.50.11",
 			firstSeen: ago(90 * 24 * time.Hour), classifiedAgo: 89 * 24 * time.Hour},
 		{key: "aqara_lock", name: "Front Door Lock", vendor: "Lumi United Technology (Aqara)", model: "Smart Lock U200 Lite",
-			vlan: models.VLANIoT, mac: "54ef44aabbcc", ip: "10.0.50.102",
+			vlan: models.VLANIoT, mac: "54ef44aabbcc", ip: "192.168.50.12",
 			firstSeen: ago(30 * 24 * time.Hour), classifiedAgo: 29 * 24 * time.Hour},
 
 		// VLAN 30: genuinely needs a vendor cloud.
 		{key: "xiaomi_vacuum", name: "Robot Vacuum", vendor: "Xiaomi Communications", model: "Robot Vacuum X20+",
-			vlan: models.VLANCloudNative, mac: "286c07112233", ip: "10.0.30.101",
+			vlan: models.VLANCloudNative, mac: "286c07112233", ip: "192.168.30.11",
 			firstSeen: ago(120 * 24 * time.Hour), classifiedAgo: 119 * 24 * time.Hour},
 
 		// VLAN 10: trusted. The two phones randomise their MACs.
 		{key: "phone_a", name: "Phone (Anna)", vendor: "", model: "",
-			vlan: models.VLANTrusted, mac: "6a3f2e1d0c9b", randomized: true, ip: "10.0.10.101",
+			vlan: models.VLANTrusted, mac: "6a3f2e1d0c9b", randomized: true, ip: "192.168.10.11",
 			firstSeen: ago(200 * 24 * time.Hour), classifiedAgo: 199 * 24 * time.Hour,
 			classifiedBy: models.ByAutoFingerprint},
 		{key: "phone_b", name: "Phone (Marek)", vendor: "", model: "",
-			vlan: models.VLANTrusted, mac: "ee11aa22bb33", randomized: true, ip: "10.0.10.102",
+			vlan: models.VLANTrusted, mac: "ee11aa22bb33", randomized: true, ip: "192.168.10.12",
 			firstSeen: ago(180 * 24 * time.Hour), classifiedAgo: 179 * 24 * time.Hour,
 			classifiedBy: models.ByAutoFingerprint},
 		{key: "laptop", name: "Laptop", vendor: "Google", model: "Pixelbook",
-			vlan: models.VLANTrusted, mac: "001a11445566", ip: "10.0.10.103",
+			vlan: models.VLANTrusted, mac: "001a11445566", ip: "192.168.10.13",
 			firstSeen: ago(150 * 24 * time.Hour), classifiedAgo: 149 * 24 * time.Hour},
 		{key: "nas", name: "NAS", vendor: "Synology", model: "DS923+",
-			vlan: models.VLANTrusted, mac: "f0272d778899", ip: "10.0.10.104",
+			vlan: models.VLANTrusted, mac: "f0272d778899", ip: "192.168.10.14",
 			firstSeen: ago(300 * 24 * time.Hour), classifiedAgo: 299 * 24 * time.Hour},
 
-		// VLAN 20: guest.
-		{key: "guest_phone", name: "Guest Device", vendor: "Xiaomi Communications", model: "Redmi Note",
-			vlan: models.VLANGuest, mac: "7811dcaabb01", ip: "10.0.20.101",
-			firstSeen: ago(3 * 24 * time.Hour), classifiedAgo: 3 * 24 * time.Hour},
+		// VLAN 20 has no devices: the guest SSID carries no per-device PSK, so there is nothing to
+		// anchor a device row to. Guests appear as leases under GET /wifi/guest/clients.
 
 		// VLAN 60: local services.
 		{key: "home_assistant", name: "Home Assistant", vendor: "Raspberry Pi Foundation", model: "Raspberry Pi 4",
-			vlan: models.VLANServices, mac: "b827eb010203", ip: "10.0.60.101",
+			vlan: models.VLANServices, mac: "b827eb010203", ip: "192.168.60.10",
 			firstSeen: ago(250 * 24 * time.Hour), classifiedAgo: 249 * 24 * time.Hour},
 
 		// VLAN 5: two awaiting onboarding (never classified), one placed there by the IDS.
 		{key: "unknown_1", name: "", vendor: "Precision IoT Modules (MA-S)", model: "",
-			vlan: models.VLANQuarantine, mac: "8c1f64c1a001", ip: "10.0.5.101",
+			vlan: models.VLANQuarantine, mac: "8c1f64c1a001", ip: "192.168.5.11",
 			firstSeen: ago(2 * time.Hour), pending: true},
 		{key: "unknown_2", name: "", vendor: "Shenzhen Sensor Works (MA-M)", model: "",
-			vlan: models.VLANQuarantine, mac: "8c1f64c20002", ip: "10.0.5.102",
+			vlan: models.VLANQuarantine, mac: "8c1f64c20002", ip: "192.168.5.12",
 			firstSeen: ago(20 * time.Minute), pending: true},
 		{key: "ids_quarantined", name: "Garage Sensor", vendor: "Lumi United Technology (Aqara)", model: "Motion Sensor P1",
-			vlan: models.VLANQuarantine, mac: "54ef44ddeeff", ip: "10.0.5.103",
+			vlan: models.VLANQuarantine, mac: "54ef44ddeeff", ip: "192.168.5.13",
 			firstSeen: ago(40 * 24 * time.Hour), classifiedAgo: 6 * time.Hour,
 			classifiedBy: models.ByIDSQuarantine},
 

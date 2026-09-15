@@ -13,8 +13,13 @@ type DeviceFilter struct {
 	VLANID         *uint
 	Classification *models.Classification
 	Active         *bool
+	Connected      *bool
+	SeenSince      *time.Time
 	Search         string // matches DisplayName, VendorName or ModelName
 }
+
+const openSessionExists = `EXISTS (SELECT 1 FROM device_sessions
+	WHERE device_sessions.device_id = devices.id AND device_sessions.disconnected_at IS NULL)`
 
 func (f DeviceFilter) apply(db *gorm.DB) *gorm.DB {
 	if f.VLANID != nil {
@@ -25,6 +30,16 @@ func (f DeviceFilter) apply(db *gorm.DB) *gorm.DB {
 	}
 	if f.Active != nil {
 		db = db.Where("is_active = ?", *f.Active)
+	}
+	if f.Connected != nil {
+		if *f.Connected {
+			db = db.Where(openSessionExists)
+		} else {
+			db = db.Where("NOT " + openSessionExists)
+		}
+	}
+	if f.SeenSince != nil {
+		db = db.Where("last_seen IS NOT NULL AND last_seen >= ?", *f.SeenSince)
 	}
 	if f.Search != "" {
 		like := "%" + f.Search + "%"
@@ -37,6 +52,9 @@ func withDeviceRelations(db *gorm.DB) *gorm.DB {
 	return db.Preload("VLAN").Preload("MACs").
 		Preload("Leases", func(tx *gorm.DB) *gorm.DB {
 			return tx.Scopes(CurrentLease).Order("lease_start DESC")
+		}).
+		Preload("Sessions", func(tx *gorm.DB) *gorm.DB {
+			return tx.Where("disconnected_at IS NULL").Order("connected_at DESC")
 		})
 }
 
@@ -112,6 +130,11 @@ func SoftDelete(db *gorm.DB, deviceID string) error {
 	}
 
 	if err := db.Where("device_id = ?", deviceID).Delete(&models.DeviceMAC{}).Error; err != nil {
+		return translate(err)
+	}
+
+	if err := db.Model(&models.Device{}).Where("id = ?", deviceID).
+		Update("is_active", false).Error; err != nil {
 		return translate(err)
 	}
 
@@ -257,11 +280,12 @@ func SetDevicePSKID(db *gorm.DB, deviceID string, pskID *string) error {
 	return nil
 }
 
-func SetStaticIP(db *gorm.DB, deviceID, ip string) error {
-	res := db.Model(&models.IPLease{}).
-		Where("device_id = ?", deviceID).
-		Scopes(CurrentLease).
-		Updates(map[string]any{"is_static": true, "ip_address": ip})
+func SetReservedIP(db *gorm.DB, deviceID, ip string, requestRenewal bool) error {
+	updates := map[string]any{"reserved_ip": ip, "renewal_requested_at": nil}
+	if requestRenewal {
+		updates["renewal_requested_at"] = time.Now().UTC()
+	}
+	res := db.Model(&models.Device{}).Where("id = ?", deviceID).Updates(updates)
 	if res.Error != nil {
 		return translate(res.Error)
 	}
@@ -271,11 +295,9 @@ func SetStaticIP(db *gorm.DB, deviceID, ip string) error {
 	return nil
 }
 
-func ClearStaticIP(db *gorm.DB, deviceID string) error {
-	res := db.Model(&models.IPLease{}).
-		Where("device_id = ?", deviceID).
-		Scopes(CurrentLease).
-		Update("is_static", false)
+func ClearReservedIP(db *gorm.DB, deviceID string) error {
+	res := db.Model(&models.Device{}).Where("id = ?", deviceID).
+		Updates(map[string]any{"reserved_ip": nil, "renewal_requested_at": nil})
 	if res.Error != nil {
 		return translate(res.Error)
 	}
@@ -283,4 +305,68 @@ func ClearStaticIP(db *gorm.DB, deviceID string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func ClearRenewalRequest(db *gorm.DB, deviceID string) error {
+	return translate(db.Model(&models.Device{}).Where("id = ?", deviceID).
+		Update("renewal_requested_at", nil).Error)
+}
+
+func MarkLeaseStatic(db *gorm.DB, leaseID uint, static bool) error {
+	return translate(db.Model(&models.IPLease{}).Where("id = ?", leaseID).
+		Update("is_static", static).Error)
+}
+
+type PendingRenewal struct {
+	DeviceID   string
+	PSKID      string
+	ReservedIP string
+	HeldIP     string
+}
+
+func DevicesAwaitingRenewal(db *gorm.DB) ([]PendingRenewal, error) {
+	var out []PendingRenewal
+	err := db.Model(&models.Device{}).
+		Select("devices.id as device_id, COALESCE(devices.psk_id, '') as psk_id, "+
+			"COALESCE(devices.reserved_ip, '') as reserved_ip, "+
+			"COALESCE(leases.ip_address, '') as held_ip").
+		Joins("LEFT JOIN ip_leases leases ON leases.device_id = devices.id AND leases.is_current = 1").
+		Where("devices.deleted_at IS NULL AND devices.is_active = ?", true).
+		Where("devices.renewal_requested_at IS NOT NULL").
+		Order("devices.id asc").
+		Scan(&out).Error
+	return out, translate(err)
+}
+
+type PendingSetupWindow struct {
+	DeviceID  string
+	IPAddress string
+}
+
+func DevicesAwaitingSetupWindow(db *gorm.DB) ([]PendingSetupWindow, error) {
+	var out []PendingSetupWindow
+	err := db.Model(&models.Device{}).
+		Select("devices.id as device_id, leases.ip_address as ip_address").
+		Joins("JOIN ip_leases leases ON leases.device_id = devices.id AND leases.is_current = 1").
+		Where("devices.deleted_at IS NULL").
+		Where("devices.setup_window_requested = ? AND devices.setup_window_armed_at IS NULL", true).
+		Where("leases.ip_address <> ''").
+		Order("devices.id asc").
+		Scan(&out).Error
+	return out, translate(err)
+}
+
+func MarkSetupWindowArmed(tx *gorm.DB, deviceID string, at time.Time) error {
+	return translate(tx.Model(&models.Device{}).
+		Where("id = ?", deviceID).
+		Update("setup_window_armed_at", at).Error)
+}
+
+func RequestSetupWindow(tx *gorm.DB, deviceID string) error {
+	return translate(tx.Model(&models.Device{}).
+		Where("id = ?", deviceID).
+		Updates(map[string]any{
+			"setup_window_requested": true,
+			"setup_window_armed_at":  nil,
+		}).Error)
 }

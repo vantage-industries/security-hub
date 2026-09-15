@@ -3,6 +3,7 @@ package dto
 import (
 	"security-hub/internal/models"
 	"security-hub/internal/service"
+	"security-hub/internal/system"
 )
 
 type Alert struct {
@@ -86,6 +87,104 @@ type SystemStatus struct {
 	Services      ServicesStatus `json:"services"`
 	Counts        Counts         `json:"counts"`
 	Firewall      FirewallStatus `json:"firewall"`
+	Observation   Observation    `json:"observation"`
+	Detection     Detection      `json:"detection"`
+	Vulnerability CVEStatus      `json:"vulnerability"`
+	Preflight     Preflight      `json:"preflight"`
+	Host          HostInfo       `json:"host"`
+}
+
+type Detection struct {
+	Running        bool    `json:"running"`
+	At             *string `json:"at"`
+	Error          string  `json:"error,omitempty"`
+	EventsRead     int     `json:"events_read"`
+	AlertsRecorded int     `json:"alerts_recorded"`
+	Duplicates     int     `json:"duplicates"`
+	Unattributed   int     `json:"unattributed"`
+	Ignored        int     `json:"ignored"`
+	Quarantined    int     `json:"quarantined"`
+
+	StatsAvailable  bool   `json:"stats_available"`
+	RulesLoaded     int    `json:"rules_loaded"`
+	RulesFailed     int    `json:"rules_failed"`
+	PacketsCaptured uint64 `json:"packets_captured"`
+	PacketsDropped  uint64 `json:"packets_dropped"`
+}
+
+func NewDetection(s service.DetectionStatus) Detection {
+	out := Detection{
+		Running: s.Running, Error: s.Error,
+		EventsRead: s.Last.EventsRead, AlertsRecorded: s.Last.AlertsRecorded,
+		Duplicates: s.Last.Duplicates, Unattributed: s.Last.Unattributed,
+		Ignored: s.Last.Ignored, Quarantined: s.Last.Quarantined,
+
+		StatsAvailable: s.Stats.Available, RulesLoaded: s.Stats.RulesLoaded,
+		RulesFailed:     s.Stats.RulesFailed,
+		PacketsCaptured: s.Stats.PacketsCaptured, PacketsDropped: s.Stats.PacketsDropped,
+	}
+	if !s.Last.At.IsZero() {
+		at := Timestamp(s.Last.At)
+		out.At = &at
+	}
+	return out
+}
+
+type Observation struct {
+	Running         bool    `json:"running"`
+	At              *string `json:"at"`
+	Error           string  `json:"error,omitempty"`
+	Stations        int     `json:"stations"`
+	Leases          int     `json:"leases"`
+	MACsLearned     int     `json:"macs_learned"`
+	SessionsOpened  int     `json:"sessions_opened"`
+	SessionsClosed  int     `json:"sessions_closed"`
+	LeasesRecorded  int     `json:"leases_recorded"`
+	UnknownStations int     `json:"unknown_stations"`
+	UnknownLeases   int     `json:"unknown_leases"`
+}
+
+func NewObservation(s service.ObservationStatus) Observation {
+	out := Observation{
+		Running: s.Running, Error: s.Error,
+		Stations: s.Last.Stations, Leases: s.Last.Leases,
+		MACsLearned:    s.Last.MACsLearned,
+		SessionsOpened: s.Last.SessionsOpened, SessionsClosed: s.Last.SessionsClosed,
+		LeasesRecorded:  s.Last.LeasesRecorded,
+		UnknownStations: s.Last.UnknownStations, UnknownLeases: s.Last.UnknownLeases,
+	}
+	if !s.Last.At.IsZero() {
+		at := Timestamp(s.Last.At)
+		out.At = &at
+	}
+	return out
+}
+
+type HostInfo struct {
+	Version        string  `json:"version"`
+	Hostname       string  `json:"hostname"`
+	BootedAt       string  `json:"booted_at"` // RFC3339 UTC
+	UptimeSeconds  int64   `json:"uptime_seconds"`
+	LoadAvg1       float64 `json:"load_avg_1"`
+	MemTotalBytes  uint64  `json:"mem_total_bytes"`
+	MemFreeBytes   uint64  `json:"mem_free_bytes"` // MemAvailable where the kernel reports it
+	DiskTotalBytes uint64  `json:"disk_total_bytes"`
+	DiskFreeBytes  uint64  `json:"disk_free_bytes"`
+}
+
+type Preflight struct {
+	Backend  string           `json:"backend"`
+	Ready    bool             `json:"ready"`
+	ProbedAt string           `json:"probed_at"` // RFC3339 UTC
+	Checks   []PreflightCheck `json:"checks"`
+}
+
+type PreflightCheck struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // binary|module|path|capability|backend
+	OK       bool   `json:"ok"`
+	Optional bool   `json:"optional"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 type DatabaseStatus struct {
@@ -149,7 +248,37 @@ func NewSystemStatus(s service.Status) SystemStatus {
 			LastGeneration: s.Firewall.LastGeneration,
 			AppliedAt:      TimestampPtr(s.Firewall.AppliedAt),
 		},
+		Observation:   NewObservation(s.Observation),
+		Detection:     NewDetection(s.Detection),
+		Vulnerability: NewCVEStatus(s.Vulnerability),
+		Preflight:     NewPreflight(s.Preflight),
+		Host: HostInfo{
+			Version:        s.Host.Version,
+			Hostname:       s.Host.Hostname,
+			BootedAt:       Timestamp(s.Host.BootedAt),
+			UptimeSeconds:  int64(s.Host.Uptime.Seconds()),
+			LoadAvg1:       s.Host.LoadAvg1,
+			MemTotalBytes:  s.Host.MemTotal,
+			MemFreeBytes:   s.Host.MemFree,
+			DiskTotalBytes: s.Host.DiskTotal,
+			DiskFreeBytes:  s.Host.DiskFree,
+		},
 	}
+}
+
+func NewPreflight(r system.PreflightReport) Preflight {
+	out := Preflight{
+		Backend:  r.Backend,
+		Ready:    r.Ready,
+		ProbedAt: Timestamp(r.ProbedAt),
+		Checks:   make([]PreflightCheck, 0, len(r.Checks)),
+	}
+	for _, c := range r.Checks {
+		out.Checks = append(out.Checks, PreflightCheck{
+			Name: c.Name, Kind: c.Kind, OK: c.OK, Optional: c.Optional, Detail: c.Detail,
+		})
+	}
+	return out
 }
 
 type VerifyAuditResponse struct {

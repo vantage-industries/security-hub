@@ -203,7 +203,7 @@ func TestDeviceCarriesItsAddress(t *testing.T) {
 	if got := detail.str(t, "ip_address"); got != ip {
 		t.Errorf("detail ip_address = %q, list said %q", got, ip)
 	}
-	if want := "10.0.40."; len(ip) < len(want) || ip[:len(want)] != want {
+	if want := "192.168.40."; len(ip) < len(want) || ip[:len(want)] != want {
 		t.Errorf("ip_address = %q, want an address in the camera segment %s0/24", ip, want)
 	}
 }
@@ -221,7 +221,7 @@ func TestDeviceAddressFollowsReclassification(t *testing.T) {
 
 	after := owner.get(t, "/api/v1/devices/"+device).expect(t, http.StatusOK)
 	ip := after.str(t, "ip_address")
-	if want := "10.0.50."; len(ip) < len(want) || ip[:len(want)] != want {
-		t.Errorf("ip_address = %q after a move to the IoT segment, want an address in 10.0.50.0/24", ip)
+	if want := "192.168.50."; len(ip) < len(want) || ip[:len(want)] != want {
+		t.Errorf("ip_address = %q after a move to the IoT segment, want an address in 192.168.50.0/24", ip)
 	}
 }

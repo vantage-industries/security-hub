@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/labstack/echo/v4"
 
@@ -19,13 +20,23 @@ type DeviceHandler struct {
 func NewDeviceHandler(deps Deps) *DeviceHandler { return &DeviceHandler{deps: deps} }
 
 // @Summary		List devices
-// @Description	Requires `device:read`. Soft-deleted devices are excluded. The current IP address is deliberately
-// @Description	not a field here — see GET /devices/{id}/leases.
+// @Description	Requires `device:read`. Soft-deleted devices are excluded.
+// @Description
+// @Description	Three different questions can be asked of this list, and they are deliberately separate filters:
+// @Description	`active` is the **administrative** flag — whether the device is enabled at all. `connected` is
+// @Description	**observed** — whether hostapd reports an open association right now, maintained by the device
+// @Description	observer. `seen_since` is **historical** — devices whose `last_seen` falls at or after an RFC3339
+// @Description	timestamp, which is how you ask "what has been on this network in the last week".
+// @Description
+// @Description	A device that has never associated has a null `last_seen` and matches no `seen_since`. Most IoT
+// @Description	hardware sleeps, so `active=true&connected=false` is the normal state, not a fault.
 // @Tags			devices
 // @Produce		json
 // @Param			vlan			query		int		false	"Filter by VLAN ID"
 // @Param			classification	query		string	false	"Filter by classification"	Enums(quarantine, trusted, guest, cloud_native, cam, iot, services)
-// @Param			active			query		bool	false	"Filter by whether the device is currently active"
+// @Param			active			query		bool	false	"Filter by the administrative enabled flag"
+// @Param			connected		query		bool	false	"Filter by an open association — on the network right now"
+// @Param			seen_since		query		string	false	"Only devices last seen at or after this RFC3339 timestamp"
 // @Param			search			query		string	false	"Substring match on display name, vendor or model"
 // @Param			limit			query		int		false	"Page size (default 50, max 500)"
 // @Param			offset			query		int		false	"Rows to skip (default 0)"
@@ -37,8 +48,19 @@ func NewDeviceHandler(deps Deps) *DeviceHandler { return &DeviceHandler{deps: de
 // @Router			/devices [get]
 func (h *DeviceHandler) List(c echo.Context) error {
 	p := page(c)
-	filter := repository.DeviceFilter{Search: c.QueryParam("search"), Active: boolQuery(c, "active")}
+	filter := repository.DeviceFilter{
+		Search:    c.QueryParam("search"),
+		Active:    boolQuery(c, "active"),
+		Connected: boolQuery(c, "connected"),
+	}
 
+	if raw := c.QueryParam("seen_since"); raw != "" {
+		since, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return apiBadRequest(codeInvalidRequest, "seen_since must be an RFC3339 timestamp.")
+		}
+		filter.SeenSince = &since
+	}
 	if raw := c.QueryParam("vlan"); raw != "" {
 		vid, err := uintQuery(raw)
 		if err != nil {
@@ -177,11 +199,7 @@ func (h *DeviceHandler) Classify(c echo.Context) error {
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.ClassifyResponse{
-		Device: dto.NewDevice(result.Device), PreviousVLAN: result.PreviousVLAN,
-		NewLeaseIP: result.NewLeaseIP, RulesApplied: result.RulesApplied,
-		Generation: result.Generation,
-	})
+	return c.JSON(http.StatusOK, dto.NewClassifyResponse(result))
 }
 
 // @Summary		List a device's association history
@@ -207,34 +225,101 @@ func (h *DeviceHandler) Sessions(c echo.Context) error {
 	return c.JSON(http.StatusOK, dto.NewListResponse(dto.NewDeviceSessions(sessions), int(total), p.Limit, p.Offset))
 }
 
+// @Summary		Enrol a new device and issue its credential
+// @Description	Requires `device:enroll`. **This is how a device joins the appliance.** Because identity is anchored
+// @Description	to a per-device PSK, and hostapd refuses to associate a station whose passphrase is not already in
+// @Description	`wpa_psk_file`, a device cannot appear on the network and be discovered afterwards — the credential is
+// @Description	minted first and the device then arrives holding it.
+// @Description
+// @Description	The device is created in the **quarantine** segment with no classification, so it appears immediately
+// @Description	under GET /onboarding/pending with `awaiting_first_connection: true`. Once it associates, the observer
+// @Description	records its MAC, session and lease, `last_seen` starts moving, and the operator places it with
+// @Description	POST /onboarding/{id}/approve. The target segment is deliberately **not** an input here.
+// @Description
+// @Description	`mac` is optional and is only a convenience — it resolves the vendor from the OUI table up front and
+// @Description	is rejected if another device already holds it. It is never the device's identity.
+// @Description
+// @Description	`psk` is optional. Omit it and the appliance generates a key at `device_psk_length` from
+// @Description	GET /wifi/settings — 12 lowercase characters by default, drawn from an alphabet with `0`/`O` and
+// @Description	`1`/`l`/`I` removed, because someone has to retype it on a phone keyboard with no paste. Supply one
+// @Description	for a device whose vendor app will not accept anything else; it must be 8–63 printable ASCII
+// @Description	characters, must not begin or end with whitespace, and is refused if it is one of the most commonly
+// @Description	used passwords.
+// @Description
+// @Description	**The response contains a live credential**, shown exactly once and stored nowhere: it reaches no log
+// @Description	and no audit entry, only the `wpa_psk_file` the access point reads. Check `credential_sync` — anything
+// @Description	other than `applied` means hostapd has not learned the key yet and the device cannot associate with
+// @Description	it yet.
+// @Tags			devices
+// @Accept			json
+// @Produce		json
+// @Param			request	body		dto.EnrollDeviceRequest	true	"Label, and optionally the MAC printed on the device"
+// @Success		201		{object}	dto.CredentialResponse	"The device, and its key shown once"
+// @Failure		400		{object}	dto.ErrorResponse	"validation_failed, invalid_mac, invalid_device_passphrase or weak_device_passphrase"
+// @Failure		401		{object}	dto.ErrorResponse	"unauthenticated"
+// @Failure		403		{object}	dto.ErrorResponse	"permission_denied or csrf_token_invalid"
+// @Failure		409		{object}	dto.ErrorResponse	"mac_in_use or vlan_not_deployed"
+// @Security		CookieAuth
+// @Security		CSRFToken
+// @Router			/devices/enroll [post]
+func (h *DeviceHandler) Enroll(c echo.Context) error {
+	var req dto.EnrollDeviceRequest
+	if err := middleware.Bind(c, &req); err != nil {
+		return err
+	}
+	cred, err := h.deps.Device.Enroll(c.Request().Context(), service.EnrollRequest{
+		DisplayName: req.DisplayName, MAC: req.MAC, Notes: req.Notes,
+		PSK: req.PSK, NeedsInternetForSetup: req.NeedsInternetForSetup, Actor: actor(c),
+	})
+	if err != nil {
+		return translate(err)
+	}
+	return c.JSON(http.StatusCreated, dto.NewCredentialResponse(cred))
+}
+
 // @Summary		Rotate a device's PSK
 // @Description	Requires `device:psk:rotate`. Device identity is anchored to a per-device PSK rather than to a MAC
 // @Description	address, because MAC randomisation breaks MAC-anchored identity — rotating this key is therefore how a
-// @Description	device's credential is replaced, and the previous one is marked revoked.
+// @Description	device's credential is replaced, and the previous one is marked revoked. The device keeps its segment,
+// @Description	its history and its rules; only the passphrase changes.
 // @Description
-// @Description	**This is the only response in the API that contains a live credential.** The key is shown exactly
-// @Description	once: nothing persists it and it never reaches a log or the audit trail, so it cannot be retrieved
-// @Description	again. If it is lost, rotate again.
+// @Description	**This response contains a live credential.** The key is shown exactly once: nothing persists it and
+// @Description	it never reaches a log or the audit trail, so it cannot be retrieved again. If it is lost, rotate
+// @Description	again. `credential_sync` reports whether the access point has learned it — until it has, the device
+// @Description	cannot associate with the new key.
+// @Description
+// @Description	The body is optional: send none and the appliance generates a typable key at the configured
+// @Description	length, exactly as enrolment does. Send `{"psk": "..."}` to set one of your own.
 // @Tags			devices
+// @Accept			json
 // @Produce		json
-// @Param			id	path		string					true	"Device UUID"
-// @Success		200	{object}	dto.RotatePSKResponse	"The new key, shown once"
-// @Failure		401	{object}	dto.ErrorResponse		"unauthenticated"
-// @Failure		403	{object}	dto.ErrorResponse		"permission_denied or csrf_token_invalid"
-// @Failure		404	{object}	dto.ErrorResponse		"device_not_found"
+// @Param			id		path		string					true	"Device UUID"
+// @Param			request	body		dto.RotatePSKRequest	false	"Optionally, a key of your own"
+// @Success		200		{object}	dto.CredentialResponse	"The new key, shown once"
+// @Failure		400		{object}	dto.ErrorResponse		"invalid_device_passphrase or weak_device_passphrase"
+// @Failure		401		{object}	dto.ErrorResponse		"unauthenticated"
+// @Failure		403		{object}	dto.ErrorResponse		"permission_denied or csrf_token_invalid"
+// @Failure		404		{object}	dto.ErrorResponse		"device_not_found"
 // @Security		CookieAuth
 // @Security		CSRFToken
 // @Router			/devices/{id}/psk/rotate [post]
 func (h *DeviceHandler) RotatePSK(c echo.Context) error {
-	psk, err := h.deps.Device.RotatePSK(c.Request().Context(), c.Param("id"), actor(c))
+	// The body is optional: no body at all means "generate one for me", which is what the
+	// overwhelming majority of rotations are.
+	var req dto.RotatePSKRequest
+	if c.Request().ContentLength > 0 {
+		if err := middleware.Bind(c, &req); err != nil {
+			return err
+		}
+	}
+	cred, err := h.deps.Device.RotatePSK(c.Request().Context(), service.RotatePSKRequest{
+		DeviceID: c.Param("id"), PSK: req.PSK,
+		NeedsInternetForSetup: req.NeedsInternetForSetup, Actor: actor(c),
+	})
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.RotatePSKResponse{
-		PSK: psk,
-		Warning: "This key is shown once and is not stored. " +
-			"Configure the device now or rotate again.",
-	})
+	return c.JSON(http.StatusOK, dto.NewCredentialResponse(cred))
 }
 
 // @Summary		Revoke a device's PSK
@@ -260,7 +345,13 @@ func (h *DeviceHandler) RevokePSK(c echo.Context) error {
 
 // @Summary		Reserve a fixed address for a device
 // @Description	Requires `device:static_ip:manage`. Creates a DHCP reservation. The address must lie inside the
-// @Description	device's current VLAN subnet and must not already be leased to another device.
+// @Description	device's current VLAN subnet and must not already be leased or reserved to another device.
+// @Description
+// @Description	The reservation is intent: dnsmasq hands the address over at the device's next lease, so
+// @Description	`ip_address` keeps reporting the address in use and `reserved_ip` reports the one promised. The
+// @Description	reconciler shortens the wait by deauthenticating the station once the reservation has reached
+// @Description	dnsmasq — the device reassociates within seconds and requests the reserved address — after which
+// @Description	`is_static_ip` becomes true. A device that is switched off simply takes it up when it returns.
 // @Tags			devices
 // @Accept			json
 // @Produce		json
@@ -288,7 +379,9 @@ func (h *DeviceHandler) SetStaticIP(c echo.Context) error {
 }
 
 // @Summary		Drop a device's address reservation
-// @Description	Requires `device:static_ip:manage`. The device returns to dynamic allocation from its VLAN's pool.
+// @Description	Requires `device:static_ip:manage`. The device returns to dynamic allocation from its VLAN's pool
+// @Description	at its next lease; the address it currently holds is left alone. Reclassifying a device drops its
+// @Description	reservation too, since the address belongs to the segment being left.
 // @Tags			devices
 // @Produce		json
 // @Param			id	path	string	true	"Device UUID"
@@ -296,6 +389,7 @@ func (h *DeviceHandler) SetStaticIP(c echo.Context) error {
 // @Failure		401	{object}	dto.ErrorResponse	"unauthenticated"
 // @Failure		403	{object}	dto.ErrorResponse	"permission_denied or csrf_token_invalid"
 // @Failure		404	{object}	dto.ErrorResponse	"device_not_found"
+// @Failure		409	{object}	dto.ErrorResponse	"no_reservation"
 // @Security		CookieAuth
 // @Security		CSRFToken
 // @Router			/devices/{id}/static-ip [delete]
@@ -415,11 +509,7 @@ func (h *DeviceHandler) ApproveOnboarding(c echo.Context) error {
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.ClassifyResponse{
-		Device: dto.NewDevice(result.Device), PreviousVLAN: result.PreviousVLAN,
-		NewLeaseIP: result.NewLeaseIP, RulesApplied: result.RulesApplied,
-		Generation: result.Generation,
-	})
+	return c.JSON(http.StatusOK, dto.NewClassifyResponse(result))
 }
 
 // @Summary		Reject a device awaiting onboarding
@@ -494,11 +584,7 @@ func (h *DeviceHandler) ReleaseQuarantine(c echo.Context) error {
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.ClassifyResponse{
-		Device: dto.NewDevice(result.Device), PreviousVLAN: result.PreviousVLAN,
-		NewLeaseIP: result.NewLeaseIP, RulesApplied: result.RulesApplied,
-		Generation: result.Generation,
-	})
+	return c.JSON(http.StatusOK, dto.NewClassifyResponse(result))
 }
 
 // @Summary		List a device's address history

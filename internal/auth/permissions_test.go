@@ -48,6 +48,9 @@ func TestRoleMatrixMatchesSpec(t *testing.T) {
 		{auth.PermDNSBlock, O, O, O, x},
 
 		// Network and security control — admin and above.
+		// Enrolment mints a credential for the onboarding SSID: the same authority as rotating
+		// one, deliberately not an operator's to hand out.
+		{auth.PermDeviceEnroll, O, O, x, x},
 		{auth.PermDevicePSKRotate, O, O, x, x},
 		{auth.PermDevicePSKRevoke, O, O, x, x},
 		{auth.PermDeviceStaticIP, O, O, x, x},
@@ -124,7 +127,7 @@ func isReadPermission(p auth.Permission) bool {
 	switch p {
 	case auth.PermDeviceRead, auth.PermOnboardingRead, auth.PermVLANRead, auth.PermPolicyRead,
 		auth.PermFirewallRead, auth.PermAlertRead, auth.PermQuarantineRead, auth.PermDNSRead,
-		auth.PermWiFiRead, auth.PermSystemRead:
+		auth.PermWiFiRead, auth.PermSystemRead, auth.PermCVERead:
 		return true
 	}
 	return false

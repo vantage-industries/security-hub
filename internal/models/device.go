@@ -27,6 +27,11 @@ type Device struct {
 	IsActive  bool `gorm:"not null;default:true"`
 	Notes     string
 
+	SetupWindowRequested bool `gorm:"not null;default:false;index"`
+	SetupWindowArmedAt   *time.Time
+	ReservedIP           *string `gorm:"index"`
+	RenewalRequestedAt   *time.Time
+
 	MACs         []DeviceMAC         `gorm:"constraint:OnDelete:CASCADE"`
 	Leases       []IPLease           `gorm:"constraint:OnDelete:CASCADE"`
 	Sessions     []DeviceSession     `gorm:"constraint:OnDelete:CASCADE"`
@@ -76,6 +81,7 @@ const (
 	FingerprintDHCPOpt60 = "dhcp_opt60"
 	FingerprintMDNS      = "mdns"
 	FingerprintSSDP      = "ssdp"
+	FingerprintTLSJA3    = "tls_ja3"
 	FingerprintTLSJA4    = "tls_ja4"
 	FingerprintHTTPUA    = "http_ua"
 )

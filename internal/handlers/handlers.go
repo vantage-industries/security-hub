@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 
@@ -12,6 +13,7 @@ import (
 	"security-hub/internal/config"
 	"security-hub/internal/dto"
 	"security-hub/internal/middleware"
+	"security-hub/internal/models"
 	"security-hub/internal/service"
 )
 
@@ -29,6 +31,8 @@ type Deps struct {
 	Network        *service.NetworkService
 	Audit          *service.AuditService
 	System         *service.SystemService
+	Vulnerability  *service.VulnerabilityService
+	CVEScanner     *service.CVEScanner
 }
 
 const (
@@ -84,14 +88,24 @@ func translate(err error) error {
 		return apierr.NotFound(codeDomainNotFound, "DNS domain not found.")
 	case errors.Is(err, service.ErrProfileNotFound):
 		return apierr.NotFound(codeProfileNotFound, "Policy profile not found.")
+	case errors.Is(err, service.ErrFindingNotFound):
+		return apierr.NotFound("cve_finding_not_found", "Vulnerability finding not found.")
 	case errors.Is(err, service.ErrGenerationNotFound):
 		return apierr.NotFound("firewall_generation_not_found", "Firewall generation not found.")
 	case errors.Is(err, service.ErrWiFiNotConfigured):
 		return apierr.NotFound("wifi_not_configured", "WiFi settings have not been initialised.")
+	case errors.Is(err, service.ErrGuestSecretUnreadable):
+		return apierr.NotFound("guest_secret_unreadable",
+			"The guest passphrase could not be read from hostapd's configuration: "+
+				strings.TrimPrefix(err.Error(), service.ErrGuestSecretUnreadable.Error()+": ")+".")
 
 	case errors.Is(err, service.ErrVLANNotDeployed):
 		return apierr.Conflict(codeVLANNotDeployed,
 			"That VLAN is reserved and not deployed; devices cannot be placed in it.")
+	case errors.Is(err, service.ErrVLANNotAssignable):
+		return apierr.Conflict("vlan_not_assignable",
+			"The guest segment is a separate SSID on its own radio and carries no per-device PSK, "+
+				"so a device cannot be moved into it. Guests join the guest network directly.")
 	case errors.Is(err, service.ErrNoActiveLease):
 		return apierr.Conflict(codeNoActiveLease, "The device has no active lease.")
 	case errors.Is(err, service.ErrNotPendingOnboarding):
@@ -101,6 +115,20 @@ func translate(err error) error {
 		return apierr.Conflict("not_in_quarantine", "That device is not in quarantine.")
 	case errors.Is(err, service.ErrAlreadyAcknowledged):
 		return apierr.Conflict("already_acknowledged", "That alert is already acknowledged.")
+	case errors.Is(err, service.ErrFindingAcknowledged):
+		return apierr.Conflict("already_acknowledged", "That finding is already acknowledged.")
+	case errors.Is(err, service.ErrDeviceNotIdentified):
+		return apierr.Conflict("device_not_identifiable",
+			"That device records neither a vendor nor a model, so there is nothing to search a "+
+				"vulnerability catalogue with. Set them on the device first.")
+	case errors.Is(err, service.ErrCatalogDisabled):
+		return apierr.Conflict("cve_catalog_disabled",
+			"No vulnerability catalogue is configured on this appliance (cve.enabled is false or "+
+				"cve.source is \"none\").")
+	case errors.Is(err, service.ErrCatalogUnreachable):
+		return apierr.New(http.StatusBadGateway, "cve_catalog_unreachable",
+			"The vulnerability catalogue could not be reached: "+
+				strings.TrimPrefix(err.Error(), service.ErrCatalogUnreachable.Error()+": ")+".")
 	case errors.Is(err, service.ErrUsernameTaken):
 		return apierr.Conflict("username_taken", "That username is already taken.")
 	case errors.Is(err, service.ErrSetupAlreadyCompleted):
@@ -114,6 +142,15 @@ func translate(err error) error {
 		return apierr.Conflict("no_active_psk", "The device has no active PSK.")
 	case errors.Is(err, service.ErrIPInUse):
 		return apierr.Conflict("ip_in_use", "That address is already leased to another device.")
+	case errors.Is(err, service.ErrNoReservation):
+		return apierr.Conflict("no_reservation", "That device has no DHCP reservation to release.")
+	case errors.Is(err, service.ErrMACInUse):
+		return apierr.Conflict("mac_in_use",
+			"Another device already holds that MAC address. Rotate that device's PSK instead of "+
+				"enrolling it twice.")
+	case errors.Is(err, service.ErrQuarantineClosed):
+		return apierr.Conflict(codeVLANNotDeployed,
+			"The quarantine segment is not deployed, so no device can be enrolled into it.")
 	case errors.Is(err, service.ErrProfileRuleEdit):
 		return apierr.Conflict("profile_rule_immutable",
 			"Profile-derived rules are managed by their policy profile; edit the profile instead.")
@@ -129,8 +166,24 @@ func translate(err error) error {
 		return apierr.BadRequest("invalid_username", err.Error())
 	case errors.Is(err, service.ErrInvalidWiFi):
 		return apierr.BadRequest("invalid_wifi_settings", err.Error())
+	case errors.Is(err, service.ErrRadioReadOnly):
+		return apierr.BadRequest("wifi_radio_read_only",
+			"Those settings come from hostapd's own configuration, which this appliance's image "+
+				"owns and this API does not write: "+
+				strings.TrimPrefix(err.Error(), service.ErrRadioReadOnly.Error()+": ")+
+				". GET /wifi/settings reports the live values under \"radio\".")
 	case errors.Is(err, service.ErrIPOutsideSubnet):
 		return apierr.BadRequest("ip_outside_subnet", err.Error())
+	case errors.Is(err, models.ErrInvalidMAC), errors.Is(err, service.ErrMACNotUnicast):
+		return apierr.BadRequest("invalid_mac", "That is not a valid station MAC address.")
+	case errors.Is(err, service.ErrPassphraseCommon):
+		return apierr.BadRequest("weak_device_passphrase",
+			"That passphrase is one of the most commonly used passwords. Choose another.")
+	case errors.Is(err, service.ErrPassphraseLength),
+		errors.Is(err, service.ErrPassphraseCharset),
+		errors.Is(err, service.ErrPassphraseSurrounded),
+		errors.Is(err, service.ErrPassphraseEntropy):
+		return apierr.BadRequest("invalid_device_passphrase", err.Error())
 	case errors.Is(err, service.ErrClassMismatch):
 		return apierr.BadRequest("classification_mismatch", err.Error())
 	case errors.Is(err, service.ErrInvalidSetupToken):

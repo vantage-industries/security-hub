@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -11,19 +14,30 @@ import (
 	"security-hub/internal/database"
 	"security-hub/internal/models"
 	"security-hub/internal/repository"
+	"security-hub/internal/system"
 )
 
 type NetworkService struct {
 	deps Deps
+	rec  *FirewallReconciler
 }
 
-func NewNetworkService(deps Deps) *NetworkService { return &NetworkService{deps: deps} }
+func NewNetworkService(deps Deps, rec *FirewallReconciler) *NetworkService {
+	return &NetworkService{deps: deps, rec: rec}
+}
 
 var (
 	ErrProfileNotFound   = errors.New("policy profile not found")
 	ErrWiFiNotConfigured = errors.New("wifi settings have not been initialised")
 	ErrInvalidWiFi       = errors.New("invalid wifi settings")
+	ErrRadioReadOnly     = errors.New("that radio setting is owned by hostapd's own configuration")
 )
+
+var radioReadOnlyFields = []string{"security_mode", "pmf_enabled", "pmf_required", "channel", "band"}
+
+func RadioReadOnlyFields() []string {
+	return append([]string(nil), radioReadOnlyFields...)
+}
 
 func (s *NetworkService) ListVLANs(ctx context.Context) ([]models.VLAN, int64, error) {
 	return repository.ListVLANs(s.deps.DB.WithContext(ctx))
@@ -89,8 +103,10 @@ func (s *NetworkService) UpdateVLAN(ctx context.Context, vid uint, req UpdateVLA
 			if _, err := MaterializeVLANRules(txCtx, tx, vid); err != nil {
 				return err
 			}
-			if _, err := s.deps.Firewall.Apply(txCtx); err != nil {
-				return fmt.Errorf("apply ruleset after profile change: %w", err)
+			// Intent only; the reconciler converges after commit. This response carries no
+			// generation, so there is nothing to wait for either.
+			if _, err := repository.BumpDesiredFirewallGeneration(tx); err != nil {
+				return fmt.Errorf("bump desired firewall generation: %w", err)
 			}
 		}
 
@@ -110,6 +126,9 @@ func (s *NetworkService) UpdateVLAN(ctx context.Context, vid uint, req UpdateVLA
 		}.WithActor(req.Actor))
 		return err
 	})
+	if err == nil {
+		s.rec.Kick()
+	}
 	return updated, err
 }
 
@@ -140,20 +159,44 @@ func (s *NetworkService) GetWiFiSettings(ctx context.Context) (models.WiFiSettin
 	return settings, nil
 }
 
-// UpdateWiFiRequest carries the mutable WiFi fields.
 type UpdateWiFiRequest struct {
-	SSID          *string
-	SecurityMode  *string
-	PMFEnabled    *bool
-	PMFRequired   *bool
-	MinPSKEntropy *int
-	Channel       *int
-	Band          *string
-	Actor         auth.Actor
+	SSID            *string
+	SecurityMode    *string
+	PMFEnabled      *bool
+	PMFRequired     *bool
+	MinPSKEntropy   *int
+	DevicePSKLength *int
+	Channel         *int
+	Band            *string
+	Actor           auth.Actor
+}
+
+func (r UpdateWiFiRequest) readOnlyFields() []string {
+	var refused []string
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"security_mode", r.SecurityMode != nil},
+		{"pmf_enabled", r.PMFEnabled != nil},
+		{"pmf_required", r.PMFRequired != nil},
+		{"channel", r.Channel != nil},
+		{"band", r.Band != nil},
+	} {
+		if f.set {
+			refused = append(refused, f.name)
+		}
+	}
+	return refused
 }
 
 func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) (models.WiFiSettings, error) {
 	var updated models.WiFiSettings
+
+	if refused := req.readOnlyFields(); len(refused) > 0 {
+		return models.WiFiSettings{}, fmt.Errorf("%w: %s", ErrRadioReadOnly,
+			strings.Join(refused, ", "))
+	}
 
 	err := database.Tx(ctx, s.deps.DB, func(txCtx context.Context, tx *gorm.DB) error {
 		settings, err := repository.GetWiFiSettings(tx)
@@ -168,42 +211,16 @@ func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) 
 			}
 			settings.SSID = *req.SSID
 		}
-		if req.SecurityMode != nil {
-			switch *req.SecurityMode {
-			case "wpa2", "wpa3", "wpa2_wpa3_mixed":
-				settings.SecurityMode = *req.SecurityMode
-			default:
-				return fmt.Errorf("%w: unknown security mode %q", ErrInvalidWiFi, *req.SecurityMode)
-			}
-		}
-		if req.PMFEnabled != nil {
-			settings.PMFEnabled = *req.PMFEnabled
-		}
-		if req.PMFRequired != nil {
-			settings.PMFRequired = *req.PMFRequired
-		}
 		if req.MinPSKEntropy != nil {
 			settings.MinPSKEntropy = *req.MinPSKEntropy
 		}
-		if req.Channel != nil {
-			settings.Channel = *req.Channel
-		}
-		if req.Band != nil {
-			switch *req.Band {
-			case "2_4", "5", "dual":
-				settings.Band = *req.Band
-			default:
-				return fmt.Errorf("%w: unknown band %q", ErrInvalidWiFi, *req.Band)
-			}
+		if req.DevicePSKLength != nil {
+			settings.DevicePSKLength = *req.DevicePSKLength
 		}
 
-		// PMF is mandatory for WPA3 (802.11w is part of the SAE requirement), so a configuration
-		// that requires WPA3 while disabling PMF is not merely odd — the radio would refuse it.
-		if settings.SecurityMode == "wpa3" && !settings.PMFEnabled {
-			return fmt.Errorf("%w: wpa3 requires pmf to be enabled", ErrInvalidWiFi)
-		}
-		if settings.PMFRequired && !settings.PMFEnabled {
-			return fmt.Errorf("%w: pmf cannot be required while disabled", ErrInvalidWiFi)
+		if err := ValidateDevicePSKLength(
+			DevicePSKLength(settings), settings.MinPSKEntropy); err != nil {
+			return fmt.Errorf("%w: %s", ErrInvalidWiFi, err)
 		}
 
 		settings.UpdatedAt = nowUTC()
@@ -211,10 +228,6 @@ func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) 
 			return fmt.Errorf("update wifi settings: %w", err)
 		}
 		updated = settings
-
-		if err := s.deps.Hostapd.Reload(txCtx); err != nil {
-			return fmt.Errorf("reload hostapd: %w", err)
-		}
 
 		details, err := auth.CanonicalJSON(map[string]any{
 			"changes": auth.DiffMap("wifi", before, wifiFields(settings)),
@@ -231,11 +244,117 @@ func (s *NetworkService) UpdateWiFi(ctx context.Context, req UpdateWiFiRequest) 
 	return updated, err
 }
 
+type WiFiReport struct {
+	Recorded   models.WiFiSettings
+	Radio      system.RadioSettings
+	GuestRadio system.RadioSettings
+	Divergent  []string
+}
+
+func (s *NetworkService) WiFiReport(ctx context.Context) (WiFiReport, error) {
+	recorded, err := s.GetWiFiSettings(ctx)
+	if err != nil {
+		return WiFiReport{}, err
+	}
+	report := WiFiReport{Recorded: recorded}
+
+	if guest, err := s.deps.Hostapd.GuestRadioSettings(ctx); err != nil {
+		slog.WarnContext(ctx, "wifi: could not read the guest radio configuration", "error", err)
+	} else {
+		report.GuestRadio = guest
+	}
+
+	radio, err := s.deps.Hostapd.RadioSettings(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "wifi: could not read the radio configuration", "error", err)
+		return report, nil
+	}
+	report.Radio = radio
+	if radio.Readable {
+		report.Divergent = RadioDivergence(recorded, radio)
+	}
+	return report, nil
+}
+
+func AdoptRadioSettings(ctx context.Context, db *gorm.DB, ap system.HostapdManager) error {
+	radio, err := ap.RadioSettings(ctx)
+	if err != nil {
+		return fmt.Errorf("read radio settings: %w", err)
+	}
+	if !radio.Readable {
+		return nil
+	}
+
+	settings, err := repository.GetWiFiSettings(db.WithContext(ctx))
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		return fmt.Errorf("load wifi settings: %w", err)
+	}
+
+	var adopted []string
+	for _, field := range RadioDivergence(settings, radio) {
+		if !slices.Contains(radioReadOnlyFields, field) {
+			continue
+		}
+		switch field {
+		case "security_mode":
+			settings.SecurityMode = radio.SecurityMode
+		case "pmf_enabled":
+			settings.PMFEnabled = radio.PMFEnabled
+		case "pmf_required":
+			settings.PMFRequired = radio.PMFRequired
+		case "channel":
+			settings.Channel = radio.Channel
+		case "band":
+			settings.Band = radio.Band
+		}
+		adopted = append(adopted, field)
+	}
+	if len(adopted) == 0 {
+		return nil
+	}
+
+	settings.UpdatedAt = nowUTC()
+	if err := repository.UpdateWiFiSettings(db.WithContext(ctx), &settings); err != nil {
+		return fmt.Errorf("adopt radio settings: %w", err)
+	}
+	slog.WarnContext(ctx, "adopted the radio's own values for settings this API does not write; "+
+		"the record had drifted from the image", "fields", adopted, "config", radio.ConfigPath)
+	return nil
+}
+
+func RadioDivergence(recorded models.WiFiSettings, actual system.RadioSettings) []string {
+	var out []string
+	if actual.SSID != "" && actual.SSID != recorded.SSID {
+		out = append(out, "ssid")
+	}
+	if actual.SecurityMode != "" && actual.SecurityMode != recorded.SecurityMode {
+		out = append(out, "security_mode")
+	}
+	if actual.PMFEnabled != recorded.PMFEnabled {
+		out = append(out, "pmf_enabled")
+	}
+	if actual.PMFRequired != recorded.PMFRequired {
+		out = append(out, "pmf_required")
+	}
+	if actual.Channel != 0 && recorded.Channel != 0 && actual.Channel != recorded.Channel {
+		out = append(out, "channel")
+	}
+	if actual.Band != "" && recorded.Band != "" && recorded.Band != "dual" &&
+		actual.Band != recorded.Band {
+		out = append(out, "band")
+	}
+	return out
+}
+
 func wifiFields(s models.WiFiSettings) map[string]any {
 	return map[string]any{
 		"ssid": s.SSID, "security_mode": s.SecurityMode,
 		"pmf_enabled": s.PMFEnabled, "pmf_required": s.PMFRequired,
-		"min_psk_entropy": s.MinPSKEntropy, "channel": s.Channel, "band": s.Band,
+		"min_psk_entropy": s.MinPSKEntropy, "device_psk_length": s.DevicePSKLength,
+		"channel": s.Channel, "band": s.Band,
 	}
 }
 
