@@ -1,8 +1,12 @@
-.PHONY: run build docs seed-dev reset tidy lint arm install-arm install-config install-all check-prod-config check-hub-daemons check-deploy-agrees check-unit-agrees install-nginx test all
+.PHONY: run build docs seed-dev reset tidy lint arm install install-arm install-display test-display install-config install-all check-prod-config check-hub-daemons check-deploy-agrees check-unit-agrees install-nginx test all
 
 DB_PATH ?= securityhub.db
 BIN ?= bin/securityhub-api
 INSTALL_PATH ?= /usr/bin/security-hub-api
+DISPLAY_DIR ?= display
+DISPLAY_BIN ?= $(DISPLAY_DIR)/bin/security-hub-display
+DISPLAY_BIN_ARM ?= $(DISPLAY_DIR)/bin/security-hub-display-linux-arm64
+DISPLAY_INSTALL_PATH ?= /usr/bin/security-hub-display
 HUB ?= security_hub_ip
 
 
@@ -13,6 +17,9 @@ run:
 
 build:
 	go build -o $(BIN) ./cmd/api
+	@if [ -d "$(DISPLAY_DIR)" ]; then \
+		$(MAKE) -C $(DISPLAY_DIR) build; \
+	fi
 
 docs:
 	go tool swag init -g cmd/api/main.go -o docs --parseDependency --parseInternal --useStructName
@@ -53,10 +60,20 @@ check-secret-leak:
 
 arm:
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o $(BIN)-arm64 ./cmd/api
+	@if [ -d "$(DISPLAY_DIR)" ]; then \
+		$(MAKE) -C $(DISPLAY_DIR) build-linux-arm64; \
+	fi
+
+install: install-arm
 
 install-arm: arm
 	scp -O $(BIN)-arm64 root@$(HUB):$(INSTALL_PATH).new
 	ssh root@$(HUB) 'mv $(INSTALL_PATH).new $(INSTALL_PATH) && chmod 0755 $(INSTALL_PATH)'
+	@if [ -f "$(DISPLAY_BIN_ARM)" ]; then \
+		scp -O $(DISPLAY_BIN_ARM) root@$(HUB):$(DISPLAY_INSTALL_PATH).new; \
+		ssh root@$(HUB) 'mv $(DISPLAY_INSTALL_PATH).new $(DISPLAY_INSTALL_PATH) && chmod 0755 $(DISPLAY_INSTALL_PATH)'; \
+		scp -O deploy/security-hub-display.service root@$(HUB):/etc/systemd/system/; \
+	fi
 	ssh root@$(HUB) 'mkdir -p /etc/securityhub'
 	scp -O deploy/security-hub-api.service root@$(HUB):/etc/systemd/system/
 	scp -O deploy/security-hub-keygen.service root@$(HUB):/etc/systemd/system/
@@ -73,14 +90,25 @@ install-arm: arm
 	@echo "  systemd-tmpfiles --create"
 	@echo "  systemctl daemon-reload"
 	@echo "  systemctl enable --now security-hub-keygen.service   # writes the device key, once"
+	@echo "  systemctl enable --now security-hub-display.service  # OLED display service"
 	@echo "  systemctl restart dnsmasq.service"
 	@echo "  systemctl restart suricata.service"
 	@echo "  systemctl restart security-hub-api.service"
+	@echo "  systemctl restart security-hub-display.service"
 	@echo
 	@echo "Then confirm the two ends agree -- GET /system/status, preflight.checks:"
 	@echo "  hostapd:wpa_psk_file and dnsmasq:dhcp-hostsfile must both be ok"
 	@echo "  path:/var/log/dnsmasq.log must be ok -- unreadable means no domains and no"
 	@echo "  fingerprints, which reads as an empty list rather than as an error"
+
+install-display: arm
+	scp -O $(DISPLAY_BIN_ARM) root@$(HUB):$(DISPLAY_INSTALL_PATH).new
+	ssh root@$(HUB) 'mv $(DISPLAY_INSTALL_PATH).new $(DISPLAY_INSTALL_PATH) && chmod 0755 $(DISPLAY_INSTALL_PATH)'
+	scp -O deploy/security-hub-display.service root@$(HUB):/etc/systemd/system/
+	ssh root@$(HUB) 'systemctl daemon-reload && systemctl enable --now security-hub-display.service && systemctl restart security-hub-display.service'
+
+test-display:
+	ssh root@$(HUB) '$(DISPLAY_INSTALL_PATH) test'
 
 
 # Fixes world hunger

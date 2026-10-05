@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -26,10 +29,19 @@ type SystemService struct {
 	ids      *IDSObserver
 	cve      *VulnerabilityService
 	sweep    *CVEScanner
+
+	displayMu     sync.RWMutex
+	displayTurnOn bool
 }
 
 func NewSystemService(deps Deps, dbPath, version string) *SystemService {
-	return &SystemService{deps: deps, dbPath: dbPath, version: version, started: nowUTC()}
+	return &SystemService{
+		deps:          deps,
+		dbPath:        dbPath,
+		version:       version,
+		started:       nowUTC(),
+		displayTurnOn: true,
+	}
 }
 
 func (s *SystemService) WithObserver(obs *DeviceObserver) *SystemService {
@@ -336,4 +348,82 @@ func (s *SystemService) Reboot(ctx context.Context, actor auth.Actor) error {
 
 func (s *SystemService) LookupOUI(ctx context.Context, mac string) (vendor string, randomized bool, err error) {
 	return s.deps.OUI.Lookup(ctx, mac)
+}
+
+func (s *SystemService) GetDisplay(ctx context.Context) bool {
+	s.displayMu.RLock()
+	defer s.displayMu.RUnlock()
+	return s.displayTurnOn
+}
+
+func (s *SystemService) SetDisplay(ctx context.Context, turnOn bool) error {
+	s.displayMu.Lock()
+	s.displayTurnOn = turnOn
+	s.displayMu.Unlock()
+
+	go notifyDisplayDaemon(turnOn)
+	return nil
+}
+
+func (s *SystemService) GetDisplayInfo(ctx context.Context) (int64, string, bool, error) {
+	var count int64
+	_ = s.deps.DB.WithContext(ctx).Model(&models.Device{}).Where("is_active = ?", true).Count(&count).Error
+
+	turnOn := s.GetDisplay(ctx)
+	ip := detectOutboundOrGatewayIP()
+	return count, ip, turnOn, nil
+}
+
+func notifyDisplayDaemon(turnOn bool) {
+	sockPath := "/run/securityhub-display.sock"
+	if _, err := os.Stat(sockPath); os.IsNotExist(err) {
+		sockPath = filepath.Join(os.TempDir(), "securityhub-display.sock")
+	}
+	conn, err := net.DialTimeout("unix", sockPath, 300*time.Millisecond)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	cmd := "OFF\n"
+	if turnOn {
+		cmd = "ON\n"
+	}
+	_, _ = conn.Write([]byte(cmd))
+}
+
+func detectOutboundOrGatewayIP() string {
+	conn, err := net.DialTimeout("udp", "8.8.8.8:80", 200*time.Millisecond)
+	if err == nil {
+		defer conn.Close()
+		localAddr := conn.LocalAddr().(*net.UDPAddr)
+		return localAddr.IP.String()
+	}
+
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return "192.168.10.1"
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip != nil && !ip.IsLoopback() && ip.To4() != nil {
+				return ip.String()
+			}
+		}
+	}
+	return "192.168.10.1"
 }

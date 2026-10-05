@@ -816,6 +816,43 @@ func (h *EventsHandler) LookupOUI(c echo.Context) error {
 	})
 }
 
+// @Summary		Get display status
+// @Description	Returns whether the hardware OLED display is currently turned on.
+// @Tags			system
+// @Produce		json
+// @Success		200	{object}	dto.DisplayControlResponse
+// @Failure		401	{object}	dto.ErrorResponse	"unauthenticated"
+// @Failure		403	{object}	dto.ErrorResponse	"permission_denied"
+// @Security		CookieAuth
+// @Router			/system/display [get]
+func (h *EventsHandler) GetDisplay(c echo.Context) error {
+	turnOn := h.deps.System.GetDisplay(c.Request().Context())
+	return c.JSON(http.StatusOK, dto.DisplayControlResponse{TurnOn: turnOn})
+}
+
+// @Summary		Turn the OLED display on or off
+// @Description	Controls power to the hardware OLED display (turn_on: true / false).
+// @Tags			system
+// @Accept			json
+// @Produce		json
+// @Param			request	body		dto.DisplayControlRequest	true	"turn_on: true to turn on, false to turn off"
+// @Success		200		{object}	dto.DisplayControlResponse
+// @Failure		400		{object}	dto.ErrorResponse	"validation_failed"
+// @Failure		401		{object}	dto.ErrorResponse	"unauthenticated"
+// @Failure		403		{object}	dto.ErrorResponse	"permission_denied"
+// @Security		CookieAuth
+// @Router			/system/display [post]
+func (h *EventsHandler) SetDisplay(c echo.Context) error {
+	var req dto.DisplayControlRequest
+	if err := middleware.Bind(c, &req); err != nil {
+		return err
+	}
+	if err := h.deps.System.SetDisplay(c.Request().Context(), req.TurnOn); err != nil {
+		return translate(err)
+	}
+	return c.JSON(http.StatusOK, dto.DisplayControlResponse{TurnOn: req.TurnOn})
+}
+
 func (h *EventsHandler) Healthz(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
 }

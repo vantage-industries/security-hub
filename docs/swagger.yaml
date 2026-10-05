@@ -615,6 +615,16 @@ definitions:
         maxLength: 500
         type: string
     type: object
+  DisplayControlRequest:
+    properties:
+      turn_on:
+        type: boolean
+    type: object
+  DisplayControlResponse:
+    properties:
+      turn_on:
+        type: boolean
+    type: object
   EnrollDeviceRequest:
     properties:
       display_name:
@@ -1368,7 +1378,13 @@ definitions:
     type: object
   SetupStatusResponse:
     properties:
+      connected_devices:
+        type: integer
+      ip_address:
+        type: string
       setup_required:
+        type: boolean
+      turn_on:
         type: boolean
     type: object
   StaticIPRequest:
@@ -1627,7 +1643,7 @@ info:
   license:
     name: Proprietary
   title: SecurityHub API
-  version: 0.9.0
+  version: 0.9.1
 paths:
   /alerts:
     get:
@@ -4554,6 +4570,64 @@ paths:
       summary: Report whether the appliance needs bootstrapping
       tags:
       - setup
+  /system/display:
+    get:
+      description: Returns whether the hardware OLED display is currently turned on.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/DisplayControlResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Get display status
+      tags:
+      - system
+    post:
+      consumes:
+      - application/json
+      description: 'Controls power to the hardware OLED display (turn_on: true / false).'
+      parameters:
+      - description: 'turn_on: true to turn on, false to turn off'
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/DisplayControlRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/DisplayControlResponse'
+        "400":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: unauthenticated
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: permission_denied
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - CookieAuth: []
+      summary: Turn the OLED display on or off
+      tags:
+      - system
   /system/factory-reset:
     post:
       consumes:

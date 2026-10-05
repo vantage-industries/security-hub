@@ -32,7 +32,19 @@ func (h *AuthHandler) SetupStatus(c echo.Context) error {
 	if err != nil {
 		return translate(err)
 	}
-	return c.JSON(http.StatusOK, dto.SetupStatusResponse{SetupRequired: required})
+	resp := dto.SetupStatusResponse{
+		SetupRequired: required,
+		TurnOn:        true,
+	}
+	if h.deps.System != nil {
+		devCount, ip, turnOn, err := h.deps.System.GetDisplayInfo(c.Request().Context())
+		if err == nil {
+			resp.ConnectedDevices = devCount
+			resp.IPAddress = ip
+			resp.TurnOn = turnOn
+		}
+	}
+	return c.JSON(http.StatusOK, resp)
 }
 
 // @Summary		Create the first owner account
