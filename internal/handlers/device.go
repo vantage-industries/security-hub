@@ -127,7 +127,11 @@ func (h *DeviceHandler) Update(c echo.Context) error {
 		return err
 	}
 	device, err := h.deps.Device.Update(c.Request().Context(), c.Param("id"), service.UpdateRequest{
-		DisplayName: req.DisplayName, Notes: req.Notes, Actor: actor(c),
+		DisplayName: req.DisplayName,
+		VendorName:  req.VendorName,
+		ModelName:   req.ModelName,
+		Notes:       req.Notes,
+		Actor:       actor(c),
 	})
 	if err != nil {
 		return translate(err)
@@ -268,8 +272,10 @@ func (h *DeviceHandler) Enroll(c echo.Context) error {
 		return err
 	}
 	cred, err := h.deps.Device.Enroll(c.Request().Context(), service.EnrollRequest{
-		DisplayName: req.DisplayName, MAC: req.MAC, Notes: req.Notes,
-		PSK: req.PSK, NeedsInternetForSetup: req.NeedsInternetForSetup, Actor: actor(c),
+		DisplayName: req.DisplayName, MAC: req.MAC,
+		VendorName: req.VendorName, ModelName: req.ModelName,
+		Notes: req.Notes, PSK: req.PSK,
+		NeedsInternetForSetup: req.NeedsInternetForSetup, Actor: actor(c),
 	})
 	if err != nil {
 		return translate(err)

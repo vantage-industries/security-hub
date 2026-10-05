@@ -632,6 +632,9 @@ definitions:
         type: string
       mac:
         type: string
+      model_name:
+        maxLength: 128
+        type: string
       needs_internet_for_setup:
         type: boolean
       notes:
@@ -640,6 +643,9 @@ definitions:
       psk:
         maxLength: 63
         minLength: 8
+        type: string
+      vendor_name:
+        maxLength: 128
         type: string
     required:
     - display_name
@@ -1424,8 +1430,14 @@ definitions:
       display_name:
         maxLength: 128
         type: string
+      model_name:
+        maxLength: 128
+        type: string
       notes:
         maxLength: 2048
+        type: string
+      vendor_name:
+        maxLength: 128
         type: string
     type: object
   UpdateFirewallRuleRequest:

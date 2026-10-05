@@ -6241,6 +6241,10 @@ const docTemplate = `{
                 "mac": {
                     "type": "string"
                 },
+                "model_name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
                 "needs_internet_for_setup": {
                     "type": "boolean"
                 },
@@ -6252,6 +6256,10 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 63,
                     "minLength": 8
+                },
+                "vendor_name": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -7439,9 +7447,17 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 128
                 },
+                "model_name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
                 "notes": {
                     "type": "string",
                     "maxLength": 2048
+                },
+                "vendor_name": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },

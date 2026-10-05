@@ -104,9 +104,10 @@ func splitSyslogPrefix(line string, now time.Time) (time.Time, string, bool) {
 	if err != nil {
 		return time.Time{}, "", false
 	}
-	at = time.Date(now.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(), 0, time.UTC)
+	loc := now.Location()
+	at = time.Date(now.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(), 0, loc).UTC()
 	// A log entry cannot be from the future; if it looks like one, it belongs to last year.
-	if at.After(now.Add(24 * time.Hour)) {
+	if at.After(now.UTC().Add(24 * time.Hour)) {
 		at = at.AddDate(-1, 0, 0)
 	}
 

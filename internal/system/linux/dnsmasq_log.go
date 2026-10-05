@@ -61,5 +61,5 @@ func (r *ResolverLog) Observations(ctx context.Context, since time.Time, limit i
 		return system.ResolverObservations{}, fmt.Errorf("read resolver log %s: %w", r.path, err)
 	}
 
-	return FilterResolverObservations(ParseResolverLog(raw, time.Now().UTC()), since, limit), nil
+	return FilterResolverObservations(ParseResolverLog(raw, time.Now()), since, limit), nil
 }

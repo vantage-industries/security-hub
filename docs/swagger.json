@@ -6239,6 +6239,10 @@
                 "mac": {
                     "type": "string"
                 },
+                "model_name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
                 "needs_internet_for_setup": {
                     "type": "boolean"
                 },
@@ -6250,6 +6254,10 @@
                     "type": "string",
                     "maxLength": 63,
                     "minLength": 8
+                },
+                "vendor_name": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -7437,9 +7445,17 @@
                     "type": "string",
                     "maxLength": 128
                 },
+                "model_name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
                 "notes": {
                     "type": "string",
                     "maxLength": 2048
+                },
+                "vendor_name": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
