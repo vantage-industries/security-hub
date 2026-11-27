@@ -636,6 +636,32 @@ func TestTimedWindowIsConstrainedToItsDestination(t *testing.T) {
 	}
 }
 
+// A grant in a segment without an internet drop referenced an undeclared set and nft -c refused
+// the whole ruleset.
+func TestTimedWindowSetIsDeclaredWhereverItIsReferenced(t *testing.T) {
+	db := newServiceDB(t)
+	device := seedTopology(t, db)
+	deps := newDeps(t, db)
+	rec := startReconciler(t, deps)
+
+	if _, err := service.NewDeviceService(deps, rec).
+		GrantInternetWindow(context.Background(), device.ID, 15, testActor()); err != nil {
+		t.Fatalf("GrantInternetWindow: %v", err)
+	}
+
+	ruleset, err := deps.Firewall.Render(context.Background())
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !strings.Contains(ruleset, "@quarantine_window") {
+		t.Fatalf("grant did not render as set membership:\n%s", ruleset)
+	}
+	if !strings.Contains(ruleset, "set quarantine_window {") {
+		t.Errorf("ruleset references @quarantine_window without declaring it, which nft -c "+
+			"rejects:\n%s", ruleset)
+	}
+}
+
 // TestInterVLANRuleDoesNotBlockAllEgress pins a rule that read correctly and behaved as something
 // much broader. Direction inter_vlan with DstZone "any" rendered as a bare `iifname X drop`,
 // because "any" contributes no match and inter_vlan was handled identically to egress — so a rule

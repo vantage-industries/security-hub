@@ -4,7 +4,7 @@ Documentation=https://github.com/vantage-industries/security-hub
 After=network-online.target systemd-networkd.service dnsmasq.service
 Wants=network-online.target
 After=vantageos-router.service
-Requires=security-hub-keygen.service
+Wants=security-hub-keygen.service
 After=security-hub-keygen.service
 Wants=time-sync.target
 After=time-sync.target
@@ -17,8 +17,8 @@ ExecStart=/usr/bin/security-hub-api
 EnvironmentFile=-/etc/securityhub/device_key.env
 ExecStartPre=+/bin/sh -c 'touch /var/log/dnsmasq.log && chgrp securityhub /var/log/dnsmasq.log && chmod 0640 /var/log/dnsmasq.log'
 ExecStartPre=+/bin/sh -c 'd=/var/log/suricata; [ -d $$d ] || exit 0; chgrp securityhub $$d && chmod g+rx $$d; [ -f $$d/eve.json ] || exit 0; chgrp securityhub $$d/eve.json && chmod g+r $$d/eve.json'
-ExecStartPre=+/bin/sh -c 'chgrp securityhub /var/lib/securityhub/rendered /var/lib/securityhub/rendered/wpa-psk /var/lib/securityhub/rendered/reservations && chmod 0751 /var/lib/securityhub/rendered && chmod 0660 /var/lib/securityhub/rendered/wpa-psk && chmod 0644 /var/lib/securityhub/rendered/reservations'
-ExecStartPre=+/bin/sh -c 'chgrp securityhub /etc/hostapd/vantageos-hostapd-guest.conf && chmod 0640 /etc/hostapd/vantageos-hostapd-guest.conf'
+ExecStartPre=+/bin/sh -c 'mkdir -p /var/lib/securityhub/rendered && chgrp securityhub /var/lib/securityhub/rendered && chmod 0751 /var/lib/securityhub/rendered; for f in /var/lib/securityhub/rendered/wpa-psk /var/lib/securityhub/rendered/reservations; do [ -f $$f ] || touch $$f; chgrp securityhub $$f; done; chmod 0660 /var/lib/securityhub/rendered/wpa-psk && chmod 0644 /var/lib/securityhub/rendered/reservations'
+ExecStartPre=-+/bin/sh -c 'f=/etc/hostapd/vantageos-hostapd-guest.conf; [ -f $$f ] || exit 0; chgrp securityhub $$f && chmod 0640 $$f'
 Restart=on-failure
 RestartSec=5s
 User=securityhub
