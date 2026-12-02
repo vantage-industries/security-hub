@@ -293,3 +293,11 @@ func NewVerifyAudit(v service.VerifyResult) VerifyAuditResponse {
 		Valid: v.Valid, BrokenAtID: v.BrokenAtID, Reason: v.Reason, Checked: v.Checked,
 	}
 }
+
+type DisplayControlRequest struct {
+	TurnOn bool `json:"turn_on"`
+}
+
+type DisplayControlResponse struct {
+	TurnOn bool `json:"turn_on"`
+}

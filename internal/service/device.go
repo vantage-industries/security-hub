@@ -47,6 +47,8 @@ func (s *DeviceService) Get(ctx context.Context, id string) (models.Device, erro
 
 type UpdateRequest struct {
 	DisplayName *string
+	VendorName  *string
+	ModelName   *string
 	Notes       *string
 	Actor       auth.Actor
 }
@@ -60,14 +62,30 @@ func (s *DeviceService) Update(ctx context.Context, id string, req UpdateRequest
 			return translateNotFound(err, ErrDeviceNotFound)
 		}
 
-		before := map[string]any{"display_name": device.DisplayName, "notes": device.Notes}
+		before := map[string]any{
+			"display_name": device.DisplayName,
+			"vendor_name":  device.VendorName,
+			"model_name":   device.ModelName,
+			"notes":        device.Notes,
+		}
 		if req.DisplayName != nil {
 			device.DisplayName = *req.DisplayName
+		}
+		if req.VendorName != nil {
+			device.VendorName = *req.VendorName
+		}
+		if req.ModelName != nil {
+			device.ModelName = *req.ModelName
 		}
 		if req.Notes != nil {
 			device.Notes = *req.Notes
 		}
-		after := map[string]any{"display_name": device.DisplayName, "notes": device.Notes}
+		after := map[string]any{
+			"display_name": device.DisplayName,
+			"vendor_name":  device.VendorName,
+			"model_name":   device.ModelName,
+			"notes":        device.Notes,
+		}
 
 		if err := repository.UpdateDevice(tx, &device); err != nil {
 			return fmt.Errorf("update device: %w", err)

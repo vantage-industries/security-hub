@@ -36,6 +36,8 @@ type Credential struct {
 type EnrollRequest struct {
 	DisplayName           string
 	MAC                   string
+	VendorName            string
+	ModelName             string
 	Notes                 string
 	PSK                   string
 	NeedsInternetForSetup bool
@@ -75,9 +77,14 @@ func (s *DeviceService) Enroll(ctx context.Context, req EnrollRequest) (Credenti
 		}
 
 		now := nowUTC()
+		vendorName := req.VendorName
+		if vendorName == "" {
+			vendorName = vendor
+		}
 		device := models.Device{
 			DisplayName:     req.DisplayName,
-			VendorName:      vendor,
+			VendorName:      vendorName,
+			ModelName:       req.ModelName,
 			Notes:           req.Notes,
 			VLANID:          models.VLANQuarantine,
 			Classification:  models.ClassQuarantine,

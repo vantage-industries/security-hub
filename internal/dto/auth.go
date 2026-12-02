@@ -78,7 +78,10 @@ type RecoveryRequest struct {
 	NewPassword  string `json:"new_password" validate:"required,min=12,max=256"`
 }
 type SetupStatusResponse struct {
-	SetupRequired bool `json:"setup_required"`
+	SetupRequired    bool   `json:"setup_required"`
+	ConnectedDevices int64  `json:"connected_devices,omitempty"`
+	IPAddress        string `json:"ip_address,omitempty"`
+	TurnOn           bool   `json:"turn_on"`
 }
 
 type BootstrapRequest struct {

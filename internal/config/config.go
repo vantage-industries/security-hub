@@ -306,7 +306,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("network.dns_interception", true)
 	v.SetDefault("network.management_interfaces", []string{"tailscale0"})
 	v.SetDefault("network.management_vlan", 10)
-	v.SetDefault("network.management_ports", []int{22, 443})
+	v.SetDefault("network.management_ports", []int{22, 80, 443})
 	v.SetDefault("network.ids_queue", 0)
 
 	v.SetDefault("ids.poll_seconds", 15)

@@ -140,9 +140,10 @@ func (f *FirewallRenderer) Render(ctx context.Context) (string, error) {
 	// time on an unrelated firewall change. The reconciler fills them, and refills them after an
 	// apply — nft replaces a table wholesale, which empties every set it contains.
 	//
-	// A segment that permits the internet outright needs no set: there is nothing to grant.
+	// A segment that permits the internet outright needs no set unless a grant names it.
+	referenced := windowSetsReferenced(rules, vlans, deviceAddr)
 	for _, vlan := range vlanRows {
-		if !segmentUsesWindows(vlan, rules) {
+		if !segmentUsesWindows(vlan, rules) && !referenced[vlan.VID] {
 			continue
 		}
 		fmt.Fprintf(&b, "\tset %s_window {\n", vlan.Name)
@@ -487,6 +488,20 @@ func segmentUsesWindows(vlan models.VLAN, rules []models.FirewallRule) bool {
 		}
 	}
 	return false
+}
+
+// nft -c rejects a reference to an undeclared set, so every segment a grant names needs one.
+func windowSetsReferenced(rules []models.FirewallRule, vlans map[uint]models.VLAN, deviceAddr map[string]string) map[uint]bool {
+	out := make(map[uint]bool)
+	for _, r := range rules {
+		if !isTimedWindow(r) {
+			continue
+		}
+		if vlan, ok := windowVLANFor(r, vlans, deviceAddr); ok {
+			out[vlan.VID] = true
+		}
+	}
+	return out
 }
 
 // isTimedWindow reports whether a rule is a timed grant the renderer should express as set

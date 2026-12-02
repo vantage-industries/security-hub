@@ -1,0 +1,3 @@
+[submodule "display"]
+	path = display
+	url = https://github.com/vantage-industries/security-hub-display

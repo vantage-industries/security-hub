@@ -42,6 +42,23 @@ func TestParseResolverLogExtractsQueries(t *testing.T) {
 	}
 }
 
+func TestParseResolverLogConvertsLocalTimezoneToUTC(t *testing.T) {
+	// dnsmasq syslog timestamps carry no timezone offset and are written in the host's
+	// local timezone (e.g. CEST / UTC+2).
+	cest := time.FixedZone("CEST", 2*60*60)
+	now := time.Date(2026, 10, 6, 1, 0, 0, 0, cest)
+	log := "Oct  6 00:58:24 hub dnsmasq[1234]: query[A] example.com from 192.168.1.50\n"
+
+	obs := linux.ParseResolverLog([]byte(log), now)
+	if len(obs.Queries) != 1 {
+		t.Fatalf("got %d queries, want 1", len(obs.Queries))
+	}
+	wantUTC := time.Date(2026, 10, 5, 22, 58, 24, 0, time.UTC)
+	if !obs.Queries[0].At.Equal(wantUTC) {
+		t.Errorf("timestamp = %s, want %s (converted from CEST to UTC)", obs.Queries[0].At, wantUTC)
+	}
+}
+
 // TestParseResolverLogCorrelatesOptionsToAMAC is the awkward part of this format: the option
 // lines name no client at all, only a transaction id shared with the DHCP message that does.
 func TestParseResolverLogCorrelatesOptionsToAMAC(t *testing.T) {

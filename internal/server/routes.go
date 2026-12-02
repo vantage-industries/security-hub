@@ -199,6 +199,8 @@ func registerUserRoutes(g *echo.Group, h *handlers.EventsHandler, a *handlers.Au
 func registerSystemRoutes(g *echo.Group, h *handlers.EventsHandler, mw *middleware.Set) {
 	system := g.Group("/system")
 	system.GET("/status", h.SystemStatus, mw.RequirePermission(auth.PermSystemRead))
+	system.GET("/display", h.GetDisplay, mw.RequirePermission(auth.PermSystemRead))
+	system.POST("/display", h.SetDisplay, mw.RequirePermission(auth.PermSystemReboot))
 	system.POST("/factory-reset", h.FactoryReset, mw.RequirePermission(auth.PermSystemFactoryReset))
 	system.POST("/reboot", h.Reboot, mw.RequirePermission(auth.PermSystemReboot))
 

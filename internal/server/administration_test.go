@@ -225,3 +225,48 @@ func TestDeviceAddressFollowsReclassification(t *testing.T) {
 		t.Errorf("ip_address = %q after a move to the IoT segment, want an address in 192.168.50.0/24", ip)
 	}
 }
+
+// TestDisplayControlRoundTrip verifies that GET and POST /api/v1/system/display
+// control the display power state, enforces authorization, and updates status.
+func TestDisplayControlRoundTrip(t *testing.T) {
+	app, owner := bootstrapped(t)
+	admin := signIn(t, app, owner, "admin", models.RoleAdmin)
+	operator := signIn(t, app, owner, "operator", models.RoleOperator)
+
+	t.Run("default state is turned on", func(t *testing.T) {
+		res := owner.get(t, "/api/v1/system/display").expect(t, http.StatusOK)
+		if turnOn, ok := res.at(t, "turn_on").(bool); !ok || !turnOn {
+			t.Errorf("expected turn_on to be true by default, got %v", res.at(t, "turn_on"))
+		}
+	})
+
+	t.Run("admin can toggle display off", func(t *testing.T) {
+		res := admin.post(t, "/api/v1/system/display", map[string]any{
+			"turn_on": false,
+		}).expect(t, http.StatusOK)
+		if turnOn, ok := res.at(t, "turn_on").(bool); !ok || turnOn {
+			t.Errorf("expected turn_on to be false after toggle, got %v", res.at(t, "turn_on"))
+		}
+
+		getRes := operator.get(t, "/api/v1/system/display").expect(t, http.StatusOK)
+		if turnOn, ok := getRes.at(t, "turn_on").(bool); !ok || turnOn {
+			t.Errorf("expected turn_on to be false on GET, got %v", getRes.at(t, "turn_on"))
+		}
+	})
+
+	t.Run("operator cannot toggle display", func(t *testing.T) {
+		operator.post(t, "/api/v1/system/display", map[string]any{
+			"turn_on": true,
+		}).expectError(t, http.StatusForbidden, "permission_denied")
+	})
+
+	t.Run("owner can toggle display back on", func(t *testing.T) {
+		res := owner.post(t, "/api/v1/system/display", map[string]any{
+			"turn_on": true,
+		}).expect(t, http.StatusOK)
+		if turnOn, ok := res.at(t, "turn_on").(bool); !ok || !turnOn {
+			t.Errorf("expected turn_on to be true after re-enabling, got %v", res.at(t, "turn_on"))
+		}
+	})
+}
+

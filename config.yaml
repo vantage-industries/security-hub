@@ -68,6 +68,7 @@ network:
   management_vlan: 10
   management_ports:
     - 22
+    - 80
     - 443
   ids_queue: 0
 

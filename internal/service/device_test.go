@@ -296,6 +296,27 @@ func TestUpdateDoesNotRevertTheSegment(t *testing.T) {
 	}
 }
 
+func TestUpdateVendorAndModel(t *testing.T) {
+	db, svc, device := deviceFixture(t)
+	ctx := context.Background()
+
+	vendor := "OnePlus"
+	model := "12"
+	if _, err := svc.Update(ctx, device.ID, service.UpdateRequest{
+		VendorName: &vendor, ModelName: &model, Actor: testActor(),
+	}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	reloaded, _ := repository.GetDevice(db, device.ID)
+	if reloaded.VendorName != vendor {
+		t.Errorf("VendorName = %q, want %q", reloaded.VendorName, vendor)
+	}
+	if reloaded.ModelName != model {
+		t.Errorf("ModelName = %q, want %q", reloaded.ModelName, model)
+	}
+}
+
 // TestDeleteUnwindsEverything: soft delete must not leave a live PSK, an active lease or enabled
 // device rules behind, since CASCADE is inert for a soft delete.
 func TestDeleteUnwindsEverything(t *testing.T) {

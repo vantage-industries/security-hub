@@ -119,6 +119,8 @@ func NewDevices(devices []models.Device) []Device {
 
 type UpdateDeviceRequest struct {
 	DisplayName *string `json:"display_name" validate:"omitempty,max=128"`
+	VendorName  *string `json:"vendor_name" validate:"omitempty,max=128"`
+	ModelName   *string `json:"model_name" validate:"omitempty,max=128"`
 	Notes       *string `json:"notes" validate:"omitempty,max=2048"`
 }
 type ClassifyDeviceRequest struct {
@@ -145,6 +147,8 @@ func NewClassifyResponse(r service.ClassifyResult) ClassifyResponse {
 type EnrollDeviceRequest struct {
 	DisplayName           string `json:"display_name" validate:"required,max=128"`
 	MAC                   string `json:"mac" validate:"omitempty,mac"`
+	VendorName            string `json:"vendor_name" validate:"omitempty,max=128"`
+	ModelName             string `json:"model_name" validate:"omitempty,max=128"`
 	Notes                 string `json:"notes" validate:"omitempty,max=2048"`
 	PSK                   string `json:"psk" validate:"omitempty,min=8,max=63"`
 	NeedsInternetForSetup bool   `json:"needs_internet_for_setup"`

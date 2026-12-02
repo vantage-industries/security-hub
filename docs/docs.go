@@ -4141,6 +4141,98 @@ const docTemplate = `{
                 }
             }
         },
+        "/system/display": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Returns whether the hardware OLED display is currently turned on.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Get display status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/DisplayControlResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Controls power to the hardware OLED display (turn_on: true / false).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Turn the OLED display on or off",
+                "parameters": [
+                    {
+                        "description": "turn_on: true to turn on, false to turn off",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DisplayControlRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/DisplayControlResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "permission_denied",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/system/factory-reset": {
             "post": {
                 "security": [
@@ -6120,6 +6212,22 @@ const docTemplate = `{
                 }
             }
         },
+        "DisplayControlRequest": {
+            "type": "object",
+            "properties": {
+                "turn_on": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "DisplayControlResponse": {
+            "type": "object",
+            "properties": {
+                "turn_on": {
+                    "type": "boolean"
+                }
+            }
+        },
         "EnrollDeviceRequest": {
             "type": "object",
             "required": [
@@ -6133,6 +6241,10 @@ const docTemplate = `{
                 "mac": {
                     "type": "string"
                 },
+                "model_name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
                 "needs_internet_for_setup": {
                     "type": "boolean"
                 },
@@ -6144,6 +6256,10 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 63,
                     "minLength": 8
+                },
+                "vendor_name": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -7261,7 +7377,16 @@ const docTemplate = `{
         "SetupStatusResponse": {
             "type": "object",
             "properties": {
+                "connected_devices": {
+                    "type": "integer"
+                },
+                "ip_address": {
+                    "type": "string"
+                },
                 "setup_required": {
+                    "type": "boolean"
+                },
+                "turn_on": {
                     "type": "boolean"
                 }
             }
@@ -7322,9 +7447,17 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 128
                 },
+                "model_name": {
+                    "type": "string",
+                    "maxLength": 128
+                },
                 "notes": {
                     "type": "string",
                     "maxLength": 2048
+                },
+                "vendor_name": {
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -7631,7 +7764,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "0.9.0",
+	Version:          "0.9.1",
 	Host:             "localhost:8080",
 	BasePath:         "/api/v1",
 	Schemes:          []string{"http", "https"},
